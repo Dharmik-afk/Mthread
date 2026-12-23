@@ -13,7 +13,7 @@ This directory stores the authoritative engineering roadmap, C++23 modules-first
 | Version | Milestone | Status | Git Ref |
 |---|---|---|---|
 | `v0.0.1` | Bootstrap & `import std;` Proof-of-Life | Completed & Verified Locally | `v0.0.1` (`5e0b651`) |
-| `v0.0.2` | Core Foundations (`mthread.core`, formatters, layout audit, compile-fail) | Completed & Verified Locally | — |
+| `v0.0.2` | Core Foundations (`mthread.core`, formatters, layout audit, compile-fail) | Prerelease Tagged (`v0.0.2-alpha`) | `v0.0.2-alpha` |
 | `v0.0.3` | Sync Basics & Stacktrace Seed (`mthread.sync`, `mthread.diag`) | Planned | — |
 | `v0.1.0` | Baseline Thread Pool & Blocking Separation (`mthread.exec` MVP) | Planned | — |
 | `v0.1.5` | Work-Stealing, Eventcount & NUMA Affinity | Planned | — |
