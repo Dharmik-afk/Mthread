@@ -12,8 +12,8 @@ SRC_DIR = ROOT / "src"
 LAYOUT_TEST = ROOT / "tests" / "unit" / "test_layout.cpp"
 
 REQUIRED_LAYOUT_ASSERTS = [
-    "sizeof(mthread::error) == 8",
-    "alignof(mthread::error) == 8",
+    "sizeof(mthread::error) == 1",
+    "alignof(mthread::error) == 1",
     "std::atomic<mthread::error>::is_always_lock_free",
     "mthread::cache_line_size",
 ]

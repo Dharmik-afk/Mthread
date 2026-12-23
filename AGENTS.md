@@ -1,20 +1,20 @@
 # AGENTS.md
 
-Guidance for AI coding agents and contributors working in **Mthread (`mthread`)** — a C++23 modules-first (`import std;`) multithreading, structured concurrency, synchronization, and async I/O library built with **CMake 4.5+** and **Ninja**.
+Guidance for AI coding agents and contributors working in **Mthread (`mthread`)** — a C++23 modules-first (`import std;`) multithreading, cooperative cancellation, synchronization, and worker pool library built with **CMake 4.5+** and **Ninja**.
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.0.2` (Core Foundations: `mthread.core` and `mthread.diag:formatters`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.1.0` (Reworked public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters`, umbrella `mthread`, and `examples/`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
-  - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and mandatory promotion gates.
-  - [plan/architecture.md](plan/architecture.md) — full target repository tree, subsystem rationale, and architectural micro-details.
+  - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
+  - [plan/architecture.md](plan/architecture.md) — repository tree, subsystem rationale, and architectural micro-details.
   - [plan/implementation-guide.md](plan/implementation-guide.md) — CMake 4.5+ module rules, `Mtest` / `-fno-exceptions` rules, and local toolchain probe findings.
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.0.2`) vs. Planned Roadmap (`v0.0.3`–`v1.0.0`):**
-> `mthread.core` (all foundational partitions), `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, layout/unit/no-except/compile-fail suites, and `scripts/check_cache_lines.py` exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.sync`, `mthread.exec`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, `benchmarks/`, and `examples/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
+> **Current State (`v0.1.0`) vs. Planned Roadmap (`v0.1.5`–`v1.0.0`):**
+> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/check_cache_lines.py` exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
 
@@ -68,7 +68,7 @@ cmake --install build/dev --prefix build/install-test
 
 ```bash
 # Check formatting across the repository (.clang-format)
-find src include tests -type f \( -name '*.cpp' -o -name '*.cppm' -o -name '*.hpp' \) \
+find src include tests examples -type f \( -name '*.cpp' -o -name '*.cppm' -o -name '*.hpp' \) \
   | xargs clang-format --dry-run --Werror
 
 # Build module BMIs BEFORE running clang-tidy
@@ -77,13 +77,20 @@ cmake --build --preset dev
 clang-tidy --warnings-as-errors='*' -p build/dev \
   src/mthread/core/core.cpp \
   src/mthread/core/detail_arch.cpp \
-  src/mthread/core/stop_token.cpp \
-  src/mthread/core/context.cpp \
+  src/mthread/core/stop.cpp \
+  src/mthread/sync/sync.cpp \
+  src/mthread/exec/exec.cpp \
   src/mthread/diag/diag.cpp \
   src/mthread/mthread.cpp \
   tests/unit/test_bootstrap.cpp \
   tests/unit/test_layout.cpp \
-  tests/unit/test_core.cpp
+  tests/unit/test_core.cpp \
+  tests/unit/test_sync.cpp \
+  tests/unit/test_exec.cpp \
+  examples/01_tasks_and_cancellation.cpp \
+  examples/02_worker_pool.cpp \
+  examples/03_sync_primitives.cpp \
+  examples/04_producer_consumer_queue.cpp
 clang-tidy --warnings-as-errors='*' -p build/no-except tests/unit/test_no_except_parity.cpp
 ```
 
@@ -92,65 +99,145 @@ clang-tidy --warnings-as-errors='*' -p build/no-except tests/unit/test_no_except
 Observed with Clang `21.1.8` (`libc++`), CMake `4.5.2`, Ninja `1.13.2`:
 - Feature probes ([cmake/FeatureOptions.cmake](cmake/FeatureOptions.cmake)): `MTHREAD_HAS_STD_MDSPAN=1`, `MTHREAD_HAS_STD_MOVE_ONLY_FUNCTION=0`, `MTHREAD_HAS_STD_STACKTRACE=0`.
 - Platform probes ([cmake/PlatformBackends.cmake](cmake/PlatformBackends.cmake)): `MTHREAD_HAS_EPOLL=1`, `MTHREAD_HAS_LIBURING=0`, `MTHREAD_HAS_LIBNUMA=0`.
-- Android Bionic behavior: [cmake/Sanitizers.cmake](cmake/Sanitizers.cmake) automatically sets `ASAN_OPTIONS=detect_leaks=0` in `MTHREAD_TEST_ENV` because Bionic lacks out-of-the-box LeakSanitizer; `tsan` / `fuzz` presets may fail toolchain compile/link probes on hosts lacking those sanitizer runtimes; future thread-affinity code must use `sched_setaffinity(gettid(), ...)` on Android rather than `pthread_setaffinity_np`.
+- Android Bionic behavior: [cmake/Sanitizers.cmake](cmake/Sanitizers.cmake) automatically sets `ASAN_OPTIONS=detect_leaks=0` in `MTHREAD_TEST_ENV` because Bionic lacks out-of-the-box LeakSanitizer; `tsan` / `fuzz` presets may fail toolchain compile/link probes on hosts lacking those sanitizer runtimes; `wait_until` timeouts saturate and sleep in `<= 24h` slices to avoid Bionic `pthread_cond_timedwait` `EINVAL`.
 
 ---
 
-## Repository Layout & Module Architecture
+## Repository Source Inventory (Ordered by Importance)
 
-### Current Repository Map (`v0.0.2`)
+Every tracked source, build, test, example, script, CI, and documentation file in the repository is listed below, ranked from highest architectural impact (**Tier 1**) to supporting metadata (**Tier 6**).
 
-| Path | Role |
-| :--- | :--- |
-| `VERSION` | Single SemVer source of truth (`0.0.2`) validated by `CMakeLists.txt`. |
-| `CMakeLists.txt` | Top-level CMake 4.5+ config, `mthread_configure_submodule()`, `mthread_core` (`mthread::core`), `mthread_diag` (`mthread::diag`), `mthread` (`mthread::mthread`), and `MTHREAD_INSTALL` rules. |
-| `CMakePresets.json` | Ninja presets: `dev`, `release`, `asan`, `tsan`, `no-except`, `fuzz`, `bench`. |
-| `cmake/StdModuleConfig.cmake` | Enforces Ninja generator, minimum Clang/GCC/MSVC versions, and `import std;` discovery. |
-| `cmake/FeatureOptions.cmake` | Build options (`MTHREAD_NO_EXCEPTIONS`, `MTHREAD_ENABLE_IO`, `MTHREAD_ENABLE_DIAG`, `MTHREAD_BUILD_TESTS`, `MTHREAD_BUILD_EXAMPLES`, `MTHREAD_BUILD_BENCHMARKS`, `MTHREAD_INSTALL`, `MTHREAD_WERROR`), C++23 library probes, visibility, and target-scoped `-fno-exceptions -fno-rtti`. |
-| `cmake/CompilerWarnings.cmake` | Implements `mthread_apply_warnings(target [NO_WERROR])` (`-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wnon-virtual-dtor` / `/W4 /permissive-`). |
-| `cmake/Sanitizers.cmake` | Configures `MTHREAD_SANITIZER` (`None`, `ASanUBSan`, `TSan`, `MSan`, `LibFuzzer`), Android `ASAN_OPTIONS=detect_leaks=0`, and `mthread_apply_sanitizers()`. |
-| `cmake/PlatformBackends.cmake` | Probes `sys/epoll.h`, `liburing.h` + `uring`, `numa.h` + `numa`, `sys/event.h`, and `winsock2.h`. |
-| `cmake/MthreadConfig.cmake.in` | Relocatable package template exporting `MthreadTargets.cmake` (`mthread::core`, `mthread::diag`, `mthread::mthread`). |
-| `include/mthread/macros.hpp` | Macro-only header: `MTHREAD_*_API` visibility macros, `MTHREAD_ASSERT`, `MTHREAD_CO_TRY`, `MTHREAD_CO_TRY_VOID` (zero standard/OS headers). |
-| `include/mthread/version.hpp.in` | Configured into `generated/include/mthread/version.hpp` (`MTHREAD_VERSION_*` `#define`s). |
-| `src/mthread/core/core.cppm` | Public module `export module mthread.core;` (`version_info`, `library_version()`, re-exporting `:cache_line`, `:intrusive`, `:result`, `:stop_token`, `:clock`, `:context`, `:concepts`). |
-| `src/mthread/core/detail_cache_line.cppm` & `detail_arch.cpp` | `cache_line_size`, `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `on_assert_fail()`, and GMF arch intrinsics. |
-| `src/mthread/core/detail_intrusive.cppm` | `mthread::core::detail` intrusive `spin_backoff`, `intrusive_slist`, and `intrusive_dlist`. |
-| `src/mthread/core/result.cppm` | 8-byte lock-free `mthread::error`, `errc`, `error_domain`, `result<T>`, `ok`/`fail`, and `#if !MTHREAD_NO_EXCEPTIONS` exception bridge. |
-| `src/mthread/core/stop_token.cppm` & `stop_token.cpp` | Zero-alloc `never_stop_token`, `inplace_stop_source`, `inplace_stop_token`, `inplace_stop_callback`, `stop_callback_for_t`, `linked_stop_source`, and `std_stop_bridge`. |
-| `src/mthread/core/clock.cppm` | RTTI-safe ops-table `clock_source`, `clock_source_base`, and `steady_clock()`. |
-| `src/mthread/core/context.cppm` & `context.cpp` | `trace_id`, `span_id`, `task_context`, `thread_context_guard`, and `thread_cancellation_shield`. |
-| `src/mthread/core/concepts.cppm` | `stop_token_like`, `operation_state`, `receiver`, `receiver_of`, `sender`, `sender_to`, `scheduler`, `awaiter`, `awaitable`, `async_stream`, and P2300 CPOs. |
-| `src/mthread/core/core.cpp` | Private implementation `module mthread.core;` (`on_assert_fail`, portable `strerror_r`/`strerror_s`, `error` messaging/`error_exception`, `steady_clock()`). |
-| `src/mthread/diag/diag.cppm`, `formatters.cppm`, `diag.cpp` | `export module mthread.diag;` providing `diag_abi_version()` and `std::formatter` specializations (`version_info`, `error_domain`, `errc`, `error`, `clock_source::time_point`, `inplace_stop_token`, `task_context`). |
-| `src/mthread/mthread.cppm.in` | Configured into `generated/src/mthread/mthread.cppm` (`export module mthread;`, re-exports `mthread.core` and enabled `mthread.diag`). |
-| `src/mthread/mthread.cpp` | Private implementation `module mthread;` defining `umbrella_abi_version()` for clean shared/DLL exports. |
-| `tests/CMakeLists.txt` & `tests/compile_fail/` | Wires `mtest`, `mthread_test_bootstrap`, `mthread_test_layout`, `mthread_test_core`, `mthread_test_no_except_parity`, and negative compile-fail tests (`run_compile_fail.cmake`). |
-| `tests/unit/test_bootstrap.cpp`, `test_layout.cpp`, `test_core.cpp`, `test_no_except_parity.cpp` | Unit, compile-time layout, and `-fno-exceptions -fno-rtti` zero-alloc parity suites. |
-| `scripts/check_cache_lines.py` | Static cache-line layout and `.cppm` module hygiene audit script. |
-| `.github/workflows/` | `ci-matrix.yml`, `ci-sanitizers.yml`, and `ci-layout-audit.yml`. |
-| `.github/CODEOWNERS`, `tsan.supp`, `.clang-format`, `.clang-tidy`, `.editorconfig`, `.gitattributes`, `.gitignore`, `CHANGELOG.md`, `SECURITY.md` | Ownership, TSan suppression placeholder, formatting/lint rules, LF/indentation policies, changelog, and security reporting policy. |
-| `plan/` | Authoritative roadmap, architecture blueprint, and implementation guide for `v0.0.1`–`v1.0.0`. |
+### Tier 1 — Critical Build Root, Core Vocabulary & Execution Spine
+
+Changes here affect the entire module graph, ABI stability, cancellation semantics, or scheduler correctness.
+
+| File | Importance | Description |
+| :--- | :--- | :--- |
+| `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()`, defines `mthread_core` (`mthread::core`), `mthread_sync` (`mthread::sync`), `mthread_exec` (`mthread::exec`), optional `mthread_diag` (`mthread::diag`), umbrella `mthread` (`mthread::mthread`), wires `tests/` and `examples/`, and exports `MthreadTargets.cmake`. |
+| `VERSION` | Critical | Single canonical SemVer (`0.1.0`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
+| `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining DLL visibility macros (`MTHREAD_*_API` for all current and planned sub-modules), `MTHREAD_ASSERT`, `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
+| `src/mthread/core/result.cppm` | Critical | Module partition `mthread.core:result`: 1-byte lock-free `errc` and `error`, `result<T>` (`std::expected<T, error>`), `ok`/`fail` helpers, and `#if !MTHREAD_NO_EXCEPTIONS` `error_exception`, `value_or_throw()`, and `error_from_current_exception()`. |
+| `src/mthread/core/stop.cppm` | Critical | Module partition `mthread.core:stop`: public `stop_source`, copyable `stop_token` (`.requested()`, `.sleep()`, `.check()`, `.on_request()`), movable RAII `stop_hook`, `wait_options`, and overflow-safe `core::detail::wait_with_options()`. |
+| `src/mthread/core/stop.cpp` | Critical | Out-of-line pimpl `stop_state` state machine (`mtx`/`cv`, serialized callback execution, cross-callback-safe `unregister_callback`, 24h-capped `sleep_for`), `make_wakeup_hook()`, and `MTHREAD_CORE_API` methods for `stop_source`, `stop_token`, and `stop_hook`. |
+| `src/mthread/core/core.cppm` | Critical | Primary module interface `export module mthread.core;` exporting `version_info` / `library_version()` and re-exporting `:cache_line`, `:time`, `:result`, `:unique_fn`, and `:stop`. |
+| `src/mthread/core/core.cpp` | Critical | `mthread.core` implementation unit defining `core::detail::on_assert_fail()` and `#if !MTHREAD_NO_EXCEPTIONS` `error_exception` / `error_from_current_exception()`. |
+| `src/mthread/core/detail_unique_fn.cppm` | Critical | Module partition `mthread.core:unique_fn`: non-virtual, RTTI-safe, move-only 48-byte SBO callable wrapper (`core::detail::unique_fn`) with heap fallback, replacing `std::function` to support move-only captures across `-fno-rtti` boundaries. |
+| `src/mthread/core/time.cppm` | Critical | Module partition `mthread.core:time`: defines `mthread::clock` (`std::chrono::steady_clock`), `duration` (`std::chrono::nanoseconds`), `time_point`, and `core::detail::saturating_deadline()`. |
+| `src/mthread/exec/task.cppm` | Critical | Module partition `mthread.exec:task`: defines `task_state`, `is_final()`, non-polymorphic `task_shared_base` / `task_shared<T>`, RAII `task_handle_lifetime`, `task<T>` (copyable repeatable `wait()` or single-consume move-only `wait()`), and `mthread::run()` with `stop_token` injection and `result<T>` unwrapping. |
+| `src/mthread/exec/worker_pool.cppm` | Critical | Module partition `mthread.exec:worker_pool`: defines `pool_state`, `priority` (`low`, `normal`, `high`), `worker_pool` (`.run()`, `.run_after()`, `.run_at()`, `.run_every()`, `.close()`, `.stop()`), and `mthread::workers(count)`. |
+| `src/mthread/exec/exec.cpp` | Critical | `mthread.exec` execution engine: opaque `pool_shared` / `pool_lifetime` (breaking worker reference cycles), min-heap timer queue (`std::ranges::push_heap`/`pop_heap`), priority aging (`100ms`/`250ms`), non-final `run_every` rescheduling, immutable `worker_ids` misuse detection, off-lock task disposal, and `exec_abi_version()`. |
+| `src/mthread/exec/exec.cppm` | Critical | Public module `export module mthread.exec;` transitively exporting `mthread.core`, `:task`, `:worker_pool`, and `exec::detail::exec_abi_version()`. |
+| `src/mthread/mthread.cppm.in` | Critical | Template configured into `generated/src/mthread/mthread.cppm` (`export module mthread;`) re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and conditional `mthread.diag`, plus `detail::umbrella_abi_version()`. |
+| `src/mthread/mthread.cpp` | Critical | Umbrella implementation defining `MTHREAD_API umbrella_abi_version()` so `BUILD_SHARED_LIBS=ON` builds emit a valid import library on Windows. |
+
+### Tier 2 — Public Synchronization Primitives, Hardware Layout & Diagnostics
+
+Core user-facing synchronization modules, hardware alignment primitives, and optional `std::formatter` diagnostics.
+
+| File | Importance | Description |
+| :--- | :--- | :--- |
+| `src/mthread/sync/sync.cppm` | High | Public module `export module mthread.sync;` transitively exporting `mthread.core`, `:lock`, `:limit`, `:queue`, `:event`, and `sync::detail::sync_abi_version()`. |
+| `src/mthread/sync/sync.cpp` | High | `mthread.sync` implementation defining `sync_abi_version()` and opaque pimpl states (`lock_state`, `limit_state`, `event_state`) with `wait_options` / `stop_hook` coordination and lock/limit RAII release helpers. |
+| `src/mthread/sync/lock.cppm` | High | Module partition `mthread.sync:lock`: non-reentrant `lock` (detecting same-thread re-entry with `errc::misuse`), movable RAII `lock_guard`, and `make_lock()`. |
+| `src/mthread/sync/limit.cppm` | High | Module partition `mthread.sync:limit`: counting semaphore `limit`, movable RAII `limit_guard`, and `make_limit(n)`. |
+| `src/mthread/sync/queue.cppm` | High | Module partition `mthread.sync:queue`: thread-safe bounded MPMC `queue<T>` and `make_queue<T>(size)` supporting move-only and non-default-constructible types via `std::optional<T>` and close-draining semantics. |
+| `src/mthread/sync/event.cppm` | High | Module partition `mthread.sync:event`: manual-reset `event` (`set()`, `reset()`, `wait()` returning `false` on timeout or `errc::cancelled` on stop) and `make_event()`. |
+| `src/mthread/core/detail_cache_line.cppm` | High | Module partition `mthread.core:cache_line`: defines `cache_line_size` (128B on Apple Silicon, 64B elsewhere), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, and `core::detail::on_assert_fail()`. |
+| `src/mthread/core/detail_arch.cpp` | High | Private GMF unit implementing `mthread::cpu_pause()` using architecture intrinsics (`_mm_pause`, `__builtin_ia32_pause`, ARM `yield`). |
+| `src/mthread/diag/diag.cppm` | High | Optional module `export module mthread.diag;` (`MTHREAD_ENABLE_DIAG=ON`) exporting `mthread.core`, `mthread.exec`, `:formatters`, and `diag::detail::diag_abi_version()`. |
+| `src/mthread/diag/formatters.cppm` | High | Module partition `mthread.diag:formatters`: exception-free `std::formatter` specializations for `version_info`, `errc`, `error`, `time_point`, `stop_token`, `task_state`, `pool_state`, and `priority`. |
+| `src/mthread/diag/diag.cpp` | High | `mthread.diag` implementation defining `MTHREAD_DIAG_API diag_abi_version()` for clean shared-library exports. |
+| `include/mthread/version.hpp.in` | High | Macro-only header template configured into `generated/include/mthread/version.hpp` providing `MTHREAD_VERSION_MAJOR`, `MINOR`, `PATCH`, and `STRING`. |
+
+### Tier 3 — CMake Toolchain Modules, Presets & Packaging
+
+Build configuration, compiler/module enforcement, target-scoped `-fno-exceptions -fno-rtti`, sanitizers, and relocatable install metadata.
+
+| File | Importance | Description |
+| :--- | :--- | :--- |
+| `CMakePresets.json` | High | Defines Ninja configure, build, and test presets: `dev`, `release`, `asan`, `tsan`, `no-except`, `fuzz`, and `bench`. |
+| `cmake/StdModuleConfig.cmake` | High | Enforces Ninja generator, validates minimum Clang/GCC/MSVC versions, and checks C++23 `import std;` metadata (`CMAKE_CXX_COMPILER_IMPORT_STD` or `CMAKE_CXX_STDLIB_MODULES_JSON`). |
+| `cmake/FeatureOptions.cmake` | High | Defines `MTHREAD_*` build options, probes C++23 stdlib features (`std::move_only_function`, `std::stacktrace`, `std::mdspan`), sets hidden visibility, and applies target-scoped `-fno-exceptions -fno-rtti` when `MTHREAD_NO_EXCEPTIONS=ON`. |
+| `cmake/Sanitizers.cmake` | Medium | Configures `MTHREAD_SANITIZER` (`None`, `ASanUBSan`, `TSan`, `MSan`, `LibFuzzer`), runs compile/link probes, sets Android `ASAN_OPTIONS=detect_leaks=0`, and implements `mthread_apply_sanitizers()`. |
+| `cmake/CompilerWarnings.cmake` | Medium | Implements `mthread_apply_warnings(target [NO_WERROR])` (`-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wnon-virtual-dtor` / `/W4 /permissive-`). |
+| `cmake/PlatformBackends.cmake` | Medium | Probes host availability of `sys/epoll.h`, `liburing`, `libnuma`, `sys/event.h` (`kqueue`), and `winsock2.h` (`IOCP`) for future I/O and affinity backends. |
+| `cmake/MthreadConfig.cmake.in` | Medium | CMake package config template that includes `MthreadTargets.cmake` for downstream `find_package(Mthread CONFIG REQUIRED)` consumers. |
+
+### Tier 4 — Verification Suites, Hygiene Audits & CI Pipelines
+
+Automated correctness, layout, exception-free parity, negative compile-fail, static hygiene, and CI matrix coverage.
+
+| File | Importance | Description |
+| :--- | :--- | :--- |
+| `tests/CMakeLists.txt` | High | Discovers `mtest` (`find_package` + pinned `FetchContent` fallback), wires all `mtest` executables, defines target-scoped `mthread_test_no_except_parity`, propagates `MTHREAD_TEST_ENV`, and includes `compile_fail/`. |
+| `tests/unit/test_layout.cpp` | High | Enforces compile-time and runtime layout contracts (`error` 1B size/align/lock-free, `unique_fn <= cache_line_size`, `cache_aligned<T>` padding and `offsetof` checks). |
+| `tests/unit/test_no_except_parity.cpp` | High | Pure-Mthread executable built with `-fno-exceptions -fno-rtti` and `-Werror` verifying full API parity (`error`, `result`, `MTHREAD_CO_TRY`, `stop_source`, `run`, `workers`, `lock`, `limit`, `queue`, `event`, formatters) and zero-allocation core fast paths via overridden `operator new`. |
+| `tests/unit/test_core.cpp` | High | Unit suite covering `error`/`errc`/`result`, coroutine `MTHREAD_CO_TRY` macros, `error_exception`, inline/heap `unique_fn`, `stop_source`/`stop_token`/`stop_hook` edge cases (cross-callback removal, concurrent `remove()`, `sleep`), and `mthread.diag` formatters. |
+| `tests/unit/test_sync.cpp` | High | Unit suite covering `lock` (RAII, double-hold `misuse`, contention timeout/stop), `limit` (slot bounds, validation), `queue<T>` (bounded backpressure, close draining, move-only and non-default-constructible `T`), and `event` (timeout-false, stop-cancelled, huge timeout saturation). |
+| `tests/unit/test_exec.cpp` | High | Unit suite covering `mthread::run` (stop, repeated `wait()`, move-only and non-default-constructible types, SBO heap fallback, RAII stop/join, exceptions) and `worker_pool` (priorities, aging after `100ms`/`250ms`, `run_after`, `run_at`, `run_every` non-final state, self-wait/pool-close `misuse`, `stop()`, RAII drop). |
+| `tests/unit/test_bootstrap.cpp` | Medium | Smoke test validating `library_version()` against `VERSION` macros, `umbrella_abi_version()`, `MTHREAD_ASSERT`, and `import std;` integration. |
+| `tests/compile_fail/CMakeLists.txt` | Medium | Registers 14 negative compile-fail CTest targets ensuring misused APIs fail to build with expected compiler diagnostics. |
+| `tests/compile_fail/compile_fail_cases.cpp` | Medium | Negative compile-fail cases (`ignored_result`, `ignored_error`, `bare_int_error`, `ignored_task`, `copy_stop_hook`, `copy_lock_guard`, `copy_limit_guard`, `throwing_stop_callback`, unitless durations, `mixed_clock_run_at`, `bad_format`, `throw_in_noexcept`). |
+| `tests/compile_fail/run_compile_fail.cmake` | Medium | CTest driver invoking `cmake --build` on a compile-fail target and asserting non-zero exit status plus matching regex diagnostics. |
+| `scripts/check_cache_lines.py` | High | Static audit enforcing `cache_line_size` definitions, `test_layout.cpp` assertions, `.cppm` purity (no `import std.compat;`, anonymous namespaces, or unauthorized `#include`s), and multi-atomic cache alignment. |
+| `.github/workflows/ci-matrix.yml` | Medium | GitHub Actions matrix testing Linux (Clang 19, GCC 15), macOS (Clang), and Windows (MSVC) across Debug, Release Shared, and `clang-tidy`. |
+| `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow running `asan` (ASan+UBSan+LSan), `tsan`, and `no-except` presets on Ubuntu Clang 19. |
+| `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow running `scripts/check_cache_lines.py` and `mthread_test_layout`. |
+| `tsan.supp` | Low | ThreadSanitizer suppression file placeholder scoped for verified OS/driver false positives (`TSAN_OPTIONS`). |
+
+### Tier 5 — Buildable Examples
+
+Self-contained C++23 module (`import std; import mthread;`) programs compiled with `-Werror` across all presets when `MTHREAD_BUILD_EXAMPLES=ON`.
+
+| File | Importance | Description |
+| :--- | :--- | :--- |
+| `examples/CMakeLists.txt` | Medium | Configures all four example executables with `mthread::mthread`, feature options, strict warnings, and active sanitizers. |
+| `examples/01_tasks_and_cancellation.cpp` | Medium | Demonstrates `mthread::run()`, cooperative `stop_token::sleep()`/`.check()`, `wait_options`, move-only payloads, and `stop_source`/`stop_hook` cancellation. |
+| `examples/02_worker_pool.cpp` | Medium | Demonstrates `mthread::workers()`, priority tasks, `run_after()`, `run_at()`, `run_every()`, pool-thread `close()` misuse detection, and closed-pool rejection. |
+| `examples/03_sync_primitives.cpp` | Medium | Demonstrates `make_lock()` + double-hold `errc::misuse`, `make_limit()` concurrency capping, and `make_event()` timeout/stop semantics. |
+| `examples/04_producer_consumer_queue.cpp` | Medium | Demonstrates a multi-worker producer/consumer pipeline over bounded `make_queue<job_item>()` with move-only, non-default-constructible payloads and `close()` draining. |
+
+### Tier 6 — Planning, Governance, Formatting & Repo Hygiene
+
+Authoritative roadmap/architecture specs, contributor docs, licensing, and tooling configuration files.
+
+| File | Importance | Description |
+| :--- | :--- | :--- |
+| `AGENTS.md` | High | Primary AI-agent and contributor engineering guide, command reference, ranked file inventory, and architectural invariants. |
+| `plan/README.md` | Medium | Plan index tracking milestone statuses (`v0.0.1`–`v1.0.0`) and progressive promotion gate summary. |
+| `plan/roadmap.md` | Medium | Detailed milestone specifications, deliverables, exit gates, and promotion gate table from `v0.0.1` to `v1.0.0`. |
+| `plan/architecture.md` | Medium | Full implemented-and-planned repository tree, design rationale table, and module/pimpl/lock-ordering micro-details. |
+| `plan/implementation-guide.md` | Medium | CMake 4.5+ module rules, `Mtest` / `-fno-exceptions` / cross-RTTI rules, local Android Clang probe findings, and verification commands. |
+| `README.md` | Medium | User-facing project overview, implemented module catalog, requirements, quick example, and build/run instructions. |
+| `CONTRIBUTING.md` | Medium | Contributor guidelines covering `import std;`, GMF quarantine, explicit `inline`, RTTI safety, formatting, and `clang-tidy`. |
+| `CHANGELOG.md` | Medium | Keep-a-Changelog release history documenting `v0.1.0`, `v0.0.2-alpha`, and `v0.0.1`. |
+| `SECURITY.md` | Low | Private vulnerability reporting instructions and expected triage timeline. |
+| `LICENSE` | Low | Apache License v2.0 with LLVM Exceptions text governing repository distribution. |
+| `.clang-format` | Low | LLVM-based C++23 formatting configuration (4-space indent, 100-column limit, `Attach` braces, left pointer alignment). |
+| `.clang-tidy` | Low | Static analysis check configuration (`bugprone-*`, `concurrency-*`, `performance-*`, `modernize-*`, scoped to `(src|include)/mthread/.*`). |
+| `.editorconfig` | Low | Enforces UTF-8, LF line endings, final newlines, trailing-whitespace trimming, and per-language indentation rules. |
+| `.gitattributes` | Low | Enforces consistent LF normalization across scripts, CMake, C++, YAML, JSON, and Markdown files. |
+| `.gitignore` | Low | Excludes `build/`, `_deps/`, `.cache/`, `compile_commands.json`, BMI artifacts (`*.pcm`, `*.bmi`, `*.gcm`, `*.ifc`), and IDE/OS temp files. |
+| `.github/CODEOWNERS` | Low | Default code owner assignment (`* @Dharmik-afk`). |
 
 ### Module Dependency Topology (Implemented & Planned)
 
 ```text
-[Implemented v0.0.2]
-  mthread.core (mthread::core) ◀── mthread.diag (mthread::diag, optional)
-                                ◀── mthread (mthread::mthread, umbrella)
+[Implemented]
+  mthread.core (mthread::core)
+   ├── mthread.sync (mthread::sync)
+   ├── mthread.exec (mthread::exec)
+   └── mthread.diag (mthread::diag, optional)
+        └── re-exported by umbrella `mthread` (mthread::mthread)
 
 [Planned Sub-Modules (see plan/architecture.md & plan/roadmap.md)]
   mthread.core
-   ├── mthread.diag      (stacktrace/deadlock/metrics in v0.0.3–v0.8.0)
    ├── mthread.memory    (v0.2.0–v0.2.5)
-   ├── mthread.sync      (v0.0.3–v0.3.5)
-   ├── mthread.exec      (v0.1.0–v0.4.0)
-   ├── mthread.coro      (v0.3.0)
    ├── mthread.sim       (v0.2.5–v0.5.0)
+   ├── mthread.coro      (v0.3.0)
    ├── mthread.io        (v0.5.5–v0.6.5)
    ├── mthread.sim.io    (v0.5.5, built when MTHREAD_ENABLE_IO=ON)
    └── mthread.par       (v0.7.0)
-        └── re-exported selectively by umbrella `mthread`
 ```
 
 ---
@@ -163,23 +250,23 @@ Do **not** break these rules when adding or modifying code:
    - Every `.cppm` and `.cpp` translation unit uses `import std;` exclusively. Never use `import std.compat;` or `#include` standard C/C++ headers in `.cppm` files.
    - Never place anonymous namespaces (`namespace { ... }`) in `.cppm` module interfaces; use unexported module-linkage helpers or `.cpp` implementation units to prevent subobject-linkage and ODR errors.
    - Every public sub-module above `mthread.core` must `export import mthread.core;`.
-   - **Explicit `inline` in `.cppm`:** In C++20/23 module interfaces, member functions defined inside a class body are **not** implicitly `inline`. Hot non-template fast-path methods defined in-class inside `.cppm` must carry explicit `inline`.
+   - **Explicit `inline` in `.cppm`:** In C++20/23 module interfaces, member functions defined inside a class body are **not** implicitly `inline`. Non-template, non-`constexpr` methods defined in-class inside `.cppm` must carry explicit `inline`.
 2. **Global Module Fragment (GMF) Quarantine:**
    - `include/mthread/macros.hpp` and `include/mthread/version.hpp.in` must remain **macro-only** with zero standard library or OS `#include`s (and keep `// NOLINTBEGIN(modernize-macro-to-enum)` around `MTHREAD_VERSION_*` `#define`s).
    - Public `.cppm` interfaces may `#include <mthread/macros.hpp>` inside `module;` solely for preprocessor macros (`MTHREAD_*_API`, `MTHREAD_ASSERT`, `MTHREAD_CO_TRY`, `MTHREAD_CO_TRY_VOID`, `MTHREAD_VERSION_*`).
-   - OS/platform headers (`<liburing.h>`, `<sys/epoll.h>`, `<sys/event.h>`, `<winsock2.h>`, `<pthread.h>`, `<sched.h>`, `<numa.h>`, `<intrin.h>`, `<string.h>`) belong strictly inside the GMF (`module;`) of `PRIVATE` `.cpp` implementation units.
+   - OS/platform headers (`<liburing.h>`, `<sys/epoll.h>`, `<sys/event.h>`, `<winsock2.h>`, `<pthread.h>`, `<sched.h>`, `<numa.h>`, `<intrin.h>`) belong strictly inside the GMF (`module;`) of `PRIVATE` `.cpp` implementation units.
 3. **CMake 4.5+, Visibility & Shared-Library Discipline:**
    - Guard global CMake state (`CMAKE_CXX_STANDARD`, `CMAKE_CXX_STANDARD_REQUIRED`, `CMAKE_CXX_EXTENSIONS`, `CMAKE_CXX_SCAN_FOR_MODULES`, `CMAKE_EXPORT_COMPILE_COMMANDS`, `include(CTest)`) inside `if(PROJECT_IS_TOP_LEVEL)`.
    - Never use `CXX_MODULE_STD`; CMake 4.5 activates `import std;` from `cxx_std_23` + `CXX_SCAN_FOR_MODULES ON`.
-   - Configure every sub-module target via `mthread_configure_submodule(target_name export_name macro_prefix)`. Never hardcode `STATIC` or `SHARED`; annotate exported symbols with the target's `MTHREAD_<MOD>_API` macro (`macros.hpp` already defines prefixes for all planned sub-modules).
+   - Configure every sub-module target via `mthread_configure_submodule(target_name export_name macro_prefix)`. Never hardcode `STATIC` or `SHARED`; annotate exported symbols with the target's `MTHREAD_<MOD>_API` macro (`macros.hpp` defines prefixes for all current and planned sub-modules).
    - Include generated output roots (`${MTHREAD_GENERATED_INCLUDE_DIR}`, `${MTHREAD_GENERATED_SRC_DIR}`) in `FILE_SET` `BASE_DIRS` for CMake 4.5 and `install(EXPORT ...)` compatibility.
-   - Keep an exported ABI symbol in `src/mthread/mthread.cpp` (`umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate a valid import library.
+   - Keep an exported ABI symbol in every `.cpp` implementation target (`sync_abi_version()`, `exec_abi_version()`, `diag_abi_version()`, `umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate valid import libraries.
    - Never hardcode Mthread's version literal outside `VERSION`.
 4. **Exception-Free Parity, RTTI Boundary & Test Hygiene:**
    - Keep `MTHREAD_NO_EXCEPTIONS` (`-fno-exceptions -fno-rtti` / `/EHs-c- /GR-`) target-scoped (`PRIVATE` on `mthread_*`, `mthread_test_no_except_parity`, and `tests/compile_fail/`), never global, so `mtest` stays unaffected.
-   - Keep exported extensible core interfaces (`clock_source` via `clock_source_base`) free of `virtual` + `typeinfo` so `-fno-rtti` libraries link cleanly with RTTI-enabled consumers/tests.
+   - Keep shared/type-erased abstractions (`unique_fn`, `task_shared_base`, opaque pimpl states) free of `virtual` + `typeinfo` so `-fno-rtti` libraries link cleanly with RTTI-enabled consumers/tests.
    - Only pass `NO_WERROR` to `mthread_apply_warnings(...)` on test executables importing external `mtest` modules; library targets and pure-Mthread parity tests keep `-Werror` active when `MTHREAD_WERROR=ON`.
-   - Keep runtime library failures exception-free (`mthread::error` / `std::expected` in planned modules) and extend `tests/unit/test_no_except_parity.cpp` alongside new public APIs.
+   - Keep runtime library failures exception-free (`mthread::error` / `result<T>`) and extend `tests/unit/test_no_except_parity.cpp` alongside new public APIs.
    - Call `mthread_apply_sanitizers(...)` on new test targets and propagate `MTHREAD_TEST_ENV` to CTest properties so Android Bionic runs with `ASAN_OPTIONS=detect_leaks=0`.
 5. **Naming & Formatting Conventions:**
    - C++ identifiers: `small_snake_case` for namespaces (`mthread::core::detail`), types (`version_info`), functions (`library_version()`, `on_assert_fail()`), and variables; `UPPER_SNAKE_CASE` for `MTHREAD_*` macros and CMake options/definitions.
@@ -189,10 +276,10 @@ Do **not** break these rules when adding or modifying code:
 
 ## Promotion Gates & Agent Verification Checklist
 
-From `v0.1.0` onward, [plan/roadmap.md](plan/roadmap.md) enforces six mandatory promotion gates before tagging: **Module Hygiene**, **Memory & Thread Safety**, **Weak-Memory Correctness**, **Exception-Free Parity**, **Cache-Line Discipline**, and **Deterministic Replay**.
+From `v0.1.0` onward, [plan/roadmap.md](plan/roadmap.md) tracks progressive verification gates before tagging: **Module Hygiene**, **Memory & Thread Safety**, **Weak-Memory Correctness** (from `v0.1.5` lock-free deques), **Exception-Free Parity**, **Cache-Line Discipline**, and **Deterministic Replay** (from `v0.2.5` `mthread.sim`).
 
 Before finishing any change:
-1. Run `clang-format --dry-run --Werror` across `src/`, `include/`, and `tests/`.
+1. Run `clang-format --dry-run --Werror` across `src/`, `include/`, `tests/`, and `examples/`.
 2. Build module BMIs (`cmake --build --preset dev`) and run `clang-tidy --warnings-as-errors='*' -p build/dev ...` on modified `.cpp` and test files.
 3. Run `ctest --preset dev --output-on-failure` (plus `release`, `asan`, `no-except`, and `build/release-shared` when modifying CMake, module interfaces, macros, or runtime/concurrency behavior).
 4. Verify modified `.md`/`.cmake`/`.yml`/C++ files comply with `.editorconfig` (LF endings, final newline, no trailing whitespace).

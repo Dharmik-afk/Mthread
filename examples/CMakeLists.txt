@@ -1,0 +1,12 @@
+function(mthread_add_example target_name source_file)
+    add_executable("${target_name}" "${source_file}")
+    target_link_libraries("${target_name}" PRIVATE mthread::mthread)
+    mthread_apply_feature_options("${target_name}")
+    mthread_apply_warnings("${target_name}")
+    mthread_apply_sanitizers("${target_name}")
+endfunction()
+
+mthread_add_example(mthread_example_tasks 01_tasks_and_cancellation.cpp)
+mthread_add_example(mthread_example_worker_pool 02_worker_pool.cpp)
+mthread_add_example(mthread_example_sync 03_sync_primitives.cpp)
+mthread_add_example(mthread_example_queue 04_producer_consumer_queue.cpp)

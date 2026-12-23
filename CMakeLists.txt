@@ -11,7 +11,7 @@ endif()
 
 project(Mthread
     VERSION "${MTHREAD_VERSION_STRING}"
-    DESCRIPTION "C++23 modules-first multithreading, structured concurrency, and async I/O library"
+    DESCRIPTION "C++23 modules-first multithreading, synchronization, and worker pool library"
     LANGUAGES CXX
 )
 
@@ -81,12 +81,10 @@ target_sources(mthread_core
         FILES
             src/mthread/core/core.cppm
             src/mthread/core/detail_cache_line.cppm
-            src/mthread/core/detail_intrusive.cppm
+            src/mthread/core/time.cppm
             src/mthread/core/result.cppm
-            src/mthread/core/stop_token.cppm
-            src/mthread/core/clock.cppm
-            src/mthread/core/context.cppm
-            src/mthread/core/concepts.cppm
+            src/mthread/core/detail_unique_fn.cppm
+            src/mthread/core/stop.cppm
     PUBLIC
         FILE_SET HEADERS
         BASE_DIRS include "${MTHREAD_GENERATED_INCLUDE_DIR}"
@@ -96,8 +94,7 @@ target_sources(mthread_core
     PRIVATE
         src/mthread/core/core.cpp
         src/mthread/core/detail_arch.cpp
-        src/mthread/core/stop_token.cpp
-        src/mthread/core/context.cpp
+        src/mthread/core/stop.cpp
 )
 target_include_directories(mthread_core
     PUBLIC
@@ -108,6 +105,46 @@ target_include_directories(mthread_core
 mthread_configure_submodule(mthread_core core MTHREAD_CORE)
 
 set(_mthread_install_targets mthread_core)
+
+# --- mthread.sync ---
+add_library(mthread_sync)
+add_library(mthread::sync ALIAS mthread_sync)
+
+target_sources(mthread_sync
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/sync/sync.cppm
+            src/mthread/sync/lock.cppm
+            src/mthread/sync/limit.cppm
+            src/mthread/sync/queue.cppm
+            src/mthread/sync/event.cppm
+    PRIVATE
+        src/mthread/sync/sync.cpp
+)
+target_link_libraries(mthread_sync PUBLIC mthread::core)
+mthread_configure_submodule(mthread_sync sync MTHREAD_SYNC)
+list(APPEND _mthread_install_targets mthread_sync)
+
+# --- mthread.exec ---
+add_library(mthread_exec)
+add_library(mthread::exec ALIAS mthread_exec)
+
+target_sources(mthread_exec
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/exec/exec.cppm
+            src/mthread/exec/task.cppm
+            src/mthread/exec/worker_pool.cppm
+    PRIVATE
+        src/mthread/exec/exec.cpp
+)
+target_link_libraries(mthread_exec PUBLIC mthread::core)
+mthread_configure_submodule(mthread_exec exec MTHREAD_EXEC)
+list(APPEND _mthread_install_targets mthread_exec)
 
 # --- mthread.diag ---
 if(MTHREAD_ENABLE_DIAG)
@@ -124,7 +161,7 @@ if(MTHREAD_ENABLE_DIAG)
         PRIVATE
             src/mthread/diag/diag.cpp
     )
-    target_link_libraries(mthread_diag PUBLIC mthread::core)
+    target_link_libraries(mthread_diag PUBLIC mthread::core mthread::exec)
     mthread_configure_submodule(mthread_diag diag MTHREAD_DIAG)
     list(APPEND _mthread_install_targets mthread_diag)
 endif()
@@ -142,7 +179,7 @@ target_sources(mthread
     PRIVATE
         src/mthread/mthread.cpp
 )
-target_link_libraries(mthread PUBLIC mthread::core)
+target_link_libraries(mthread PUBLIC mthread::core mthread::sync mthread::exec)
 if(MTHREAD_ENABLE_DIAG)
     target_link_libraries(mthread PUBLIC mthread::diag)
 endif()
@@ -151,6 +188,10 @@ list(APPEND _mthread_install_targets mthread)
 
 if(MTHREAD_BUILD_TESTS AND BUILD_TESTING)
     add_subdirectory(tests)
+endif()
+
+if(MTHREAD_BUILD_EXAMPLES)
+    add_subdirectory(examples)
 endif()
 
 if(MTHREAD_INSTALL)

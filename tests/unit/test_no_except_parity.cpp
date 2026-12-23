@@ -4,8 +4,8 @@ import std;
 import mthread;
 
 static_assert(MTHREAD_NO_EXCEPTIONS == 1);
-static_assert(sizeof(mthread::error) == 8);
-static_assert(alignof(mthread::error) == 8);
+static_assert(sizeof(mthread::error) == 1);
+static_assert(alignof(mthread::error) == 1);
 static_assert(std::is_trivially_copyable_v<mthread::error>);
 static_assert(std::atomic<mthread::error>::is_always_lock_free);
 
@@ -67,7 +67,7 @@ namespace {
 
 struct parity_coro {
     struct promise_type {
-        mthread::result<int> value{mthread::fail(mthread::errc::invalid_state)};
+        mthread::result<int> value{mthread::fail(mthread::errc::misuse)};
         parity_coro get_return_object() noexcept {
             return {std::coroutine_handle<promise_type>::from_promise(*this)};
         }
@@ -95,36 +95,9 @@ parity_coro run_co_try(bool should_fail) {
     co_return mthread::ok(v * 2);
 }
 
-struct parity_receiver {
-    using receiver_concept = mthread::receiver_t;
-    int* out;
-    void set_value(int v) noexcept { *out = v; }
-    void set_error(mthread::error) noexcept {}
-    void set_stopped() noexcept {}
-};
-
-struct parity_sender {
-    using sender_concept = mthread::sender_t;
-    int val;
-    struct op_state {
-        int val;
-        parity_receiver rcvr;
-        void start() noexcept { mthread::set_value(rcvr, val); }
-    };
-    [[nodiscard]] op_state connect(parity_receiver rcvr) const noexcept {
-        return {.val = val, .rcvr = rcvr};
-    }
-};
-
-struct parity_scheduler {
-    using scheduler_concept = mthread::scheduler_t;
-    [[nodiscard]] parity_sender schedule() const noexcept { return {.val = 7}; }
-    friend bool operator==(parity_scheduler, parity_scheduler) noexcept = default;
-};
-
-struct dlist_node {
-    int id{0};
-    mthread::core::detail::intrusive_dlist_hook<dlist_node> hook{};
+struct non_default_val {
+    explicit non_default_val(int x) noexcept : v(x) {}
+    int v;
 };
 
 } // namespace
@@ -136,7 +109,9 @@ int main() {
     MTHREAD_ASSERT(ver.patch == MTHREAD_VERSION_PATCH);
     MTHREAD_ASSERT(ver.string == std::string_view{MTHREAD_VERSION_STRING});
 
-    if (mthread::detail::umbrella_abi_version() <= 0) {
+    if (mthread::detail::umbrella_abi_version() <= 0 ||
+        mthread::sync::detail::sync_abi_version() <= 0 ||
+        mthread::exec::detail::exec_abi_version() <= 0) {
         return 1;
     }
 
@@ -149,91 +124,87 @@ int main() {
     MTHREAD_ASSERT(!fail_coro.handle.promise().value.has_value());
     MTHREAD_ASSERT(fail_coro.handle.promise().value.error() == mthread::errc::cancelled);
 
-    const auto sys_err = mthread::error::from_errno(2);
-    MTHREAD_ASSERT(sys_err.is_error());
-    MTHREAD_ASSERT(!sys_err.message().empty());
+    // Stop source / token / hook
+    mthread::stop_source src;
+    bool hook_fired = false;
+    auto hook = src.token().on_request([&hook_fired]() noexcept { hook_fired = true; });
+    src.request_stop();
+    MTHREAD_ASSERT(hook_fired);
+    MTHREAD_ASSERT(src.token().requested());
+    hook.remove();
 
-    // Stop token, callbacks, linked stop source, and std_stop_bridge
-    mthread::inplace_stop_source root;
-    mthread::linked_stop_source child{root.get_token()};
-    bool cb_ran = false;
-    mthread::inplace_stop_callback cb{child.get_token(), [&cb_ran] { cb_ran = true; }};
-    std::stop_source std_src;
-    mthread::std_stop_bridge bridge{child.get_token(), std_src};
-    root.request_stop();
-    MTHREAD_ASSERT(cb_ran);
-    MTHREAD_ASSERT(child.stop_requested());
-    MTHREAD_ASSERT(std_src.stop_requested());
+    // Standalone run (including move-only & non-default-constructible)
+    auto t = mthread::run(
+        [](const mthread::stop_token& stop,
+           std::unique_ptr<int> p) -> mthread::result<non_default_val> {
+            if (!stop.sleep(2ms)) {
+                return mthread::fail(mthread::errc::cancelled);
+            }
+            return mthread::ok(non_default_val{*p * 2});
+        },
+        std::make_unique<int>(21));
+    auto t_res = t.wait();
+    MTHREAD_ASSERT(t_res.has_value());
+    MTHREAD_ASSERT(t_res->v == 42);
 
-    // Clock, task_context, and TLS shield
-    const auto dl = mthread::steady_clock().deadline_after(50ms);
-    const mthread::task_context ctx{{
-        .stop_token = child.get_token(),
-        .deadline = dl,
-        .trace = mthread::trace_id{11},
-        .span = mthread::span_id{22},
-    }};
+    // Worker pool
+    auto pool_res = mthread::workers(2);
+    MTHREAD_ASSERT(pool_res.has_value());
+    const auto& pool = *pool_res;
+    auto p_task = pool.run(mthread::priority::high, [] { return 10; });
+    MTHREAD_ASSERT(p_task.has_value());
+    MTHREAD_ASSERT(p_task->wait().value_or(0) == 10);
+    MTHREAD_ASSERT(pool.close().has_value());
+
+    // Lock, limit, queue, event
+    auto lk = mthread::make_lock();
     {
-        mthread::thread_context_guard guard{ctx};
-        MTHREAD_ASSERT(mthread::task_context::current().trace().value == 11);
-        {
-            mthread::thread_cancellation_shield shield;
-            MTHREAD_ASSERT(!mthread::task_context::current().stop_token().stop_requested());
-        }
-        MTHREAD_ASSERT(mthread::task_context::current().stop_token().stop_requested());
+        auto g = lk.hold();
+        MTHREAD_ASSERT(g.has_value());
+        MTHREAD_ASSERT(lk.hold().error() == mthread::errc::misuse);
     }
 
-    // Intrusive list, cache alignment, and concepts
-    mthread::core::detail::intrusive_dlist<dlist_node, &dlist_node::hook> dl_list;
-    dlist_node n1{.id = 1};
-    dl_list.push_back(n1);
-    MTHREAD_ASSERT(n1.hook.is_linked());
-    dl_list.erase(n1);
-    MTHREAD_ASSERT(dl_list.is_empty());
+    auto lim = mthread::make_limit(1).value();
+    {
+        auto s = lim.hold();
+        MTHREAD_ASSERT(s.has_value());
+        MTHREAD_ASSERT(lim.hold({.timeout = 1ms}).error() == mthread::errc::timed_out);
+    }
 
-    mthread::cache_aligned<std::atomic<int>> counter{0};
-    counter.value.fetch_add(1, std::memory_order_relaxed);
-    mthread::cpu_pause();
-    mthread::cpu_yield();
+    auto q = mthread::make_queue<non_default_val>(2).value();
+    MTHREAD_ASSERT(q.put(non_default_val{9}).has_value());
+    MTHREAD_ASSERT(q.get().value().v == 9);
 
-    parity_scheduler sched;
-    MTHREAD_ASSERT(sched == parity_scheduler{});
-    int out = 0;
-    auto op = mthread::connect(mthread::schedule(sched), parity_receiver{&out});
-    mthread::start(op);
-    MTHREAD_ASSERT(out == 7);
+    auto ev = mthread::make_event();
+    MTHREAD_ASSERT(ev.wait({.timeout = 1ms}).value() == false);
+    ev.set();
+    MTHREAD_ASSERT(ev.wait().value() == true);
 
 #if MTHREAD_ENABLE_DIAG
     const auto formatted = std::format("{}", mthread::error{mthread::errc::timed_out});
-    MTHREAD_ASSERT(formatted == "generic:2 (operation timed out)");
+    MTHREAD_ASSERT(formatted == "timed out");
 #endif
 
 #if !defined(MTHREAD_PARITY_HAS_SANITIZER)
     {
-        // Warm up steady_clock() singleton outside zero-alloc window
-        (void)mthread::steady_clock().now();
         g_alloc_count = 0;
         g_track_allocs = true;
 
-        mthread::inplace_stop_source z_root;
-        mthread::linked_stop_source z_child{z_root.get_token()};
-        bool z_ran = false;
-        mthread::inplace_stop_callback z_cb{z_child.get_token(), [&z_ran] { z_ran = true; }};
-        const mthread::task_context z_ctx{{
-            .stop_token = z_child.get_token(),
-            .deadline = mthread::steady_clock().deadline_after(10ms),
-            .trace = mthread::trace_id{1},
-            .span = mthread::span_id{2},
-        }};
-        {
-            mthread::thread_context_guard z_guard{z_ctx};
-            mthread::thread_cancellation_shield z_shield;
-            z_root.request_stop();
-        }
-        char err_buf[256]{};
-        const auto sys_msg = mthread::error::from_errno(2).format_message(err_buf, sizeof(err_buf));
-        MTHREAD_ASSERT(!sys_msg.empty());
-        MTHREAD_ASSERT(z_ran);
+        const auto z_ver = mthread::library_version();
+        const mthread::error z_err{mthread::errc::misuse};
+        const mthread::stop_token z_tok;
+        const mthread::stop_hook z_hook;
+        MTHREAD_ASSERT(z_ver.major == MTHREAD_VERSION_MAJOR);
+        MTHREAD_ASSERT(z_err.is_error());
+        MTHREAD_ASSERT(z_tok.check().has_value());
+        MTHREAD_ASSERT(!z_hook.valid());
+        MTHREAD_ASSERT(mthread::ok(123).value() == 123);
+        MTHREAD_ASSERT(mthread::fail(mthread::errc::closed).error() == mthread::errc::closed);
+
+        mthread::cache_aligned<std::atomic<int>> z_counter{0};
+        z_counter.value.fetch_add(1, std::memory_order_relaxed);
+        mthread::cpu_pause();
+        mthread::cpu_yield();
 
         g_track_allocs = false;
         MTHREAD_ASSERT(g_alloc_count == 0);

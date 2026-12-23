@@ -4,6 +4,8 @@ module;
 export module mthread;
 
 export import mthread.core;
+export import mthread.sync;
+export import mthread.exec;
 @MTHREAD_UMBRELLA_EXPORTS@
 
 export namespace mthread::detail {

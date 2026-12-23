@@ -14,11 +14,21 @@ struct padded_counters {
     mthread::cache_aligned<std::atomic<std::uint64_t>> second{0};
 };
 
-static_assert(sizeof(mthread::error) == 8);
-static_assert(alignof(mthread::error) == 8);
+static_assert(sizeof(mthread::error) == 1);
+static_assert(alignof(mthread::error) == 1);
 static_assert(std::is_trivially_copyable_v<mthread::error>);
 static_assert(std::is_standard_layout_v<mthread::error>);
 static_assert(std::atomic<mthread::error>::is_always_lock_free);
+
+static_assert(std::is_trivially_copyable_v<mthread::errc>);
+static_assert(std::is_trivially_copyable_v<mthread::task_state>);
+static_assert(std::is_trivially_copyable_v<mthread::pool_state>);
+static_assert(std::is_trivially_copyable_v<mthread::priority>);
+static_assert(std::is_trivially_copyable_v<mthread::duration>);
+static_assert(std::is_trivially_copyable_v<mthread::time_point>);
+
+static_assert(sizeof(mthread::core::detail::unique_fn<void() noexcept>) <=
+              mthread::cache_line_size);
 
 static_assert(sizeof(mthread::cache_aligned<std::atomic<std::uint64_t>>) ==
               mthread::cache_line_size);
@@ -31,22 +41,13 @@ static_assert((offsetof(padded_counters, second) - offsetof(padded_counters, fir
               mthread::cache_line_size);
 static_assert((offsetof(padded_counters, second) % mthread::cache_line_size) == 0);
 
-static_assert(sizeof(mthread::inplace_stop_token) == sizeof(void*));
-static_assert(std::is_trivially_copyable_v<mthread::inplace_stop_token>);
-static_assert(std::is_trivially_copyable_v<mthread::never_stop_token>);
-
-static_assert(std::is_trivially_copyable_v<mthread::trace_id>);
-static_assert(std::is_trivially_copyable_v<mthread::span_id>);
-static_assert(std::is_trivially_copyable_v<mthread::task_context>);
-static_assert(std::is_trivially_copyable_v<mthread::clock_source::time_point>);
-
 } // namespace
 
-SUITE_BEGIN("mthread.layout", "[v0.0.2][layout]")
+SUITE_BEGIN("mthread.layout", "[layout]")
 
 TEST("error and cache_aligned hardware layout contracts hold") {
-    EXPECT_EQ(sizeof(mthread::error), std::size_t{8});
-    EXPECT_EQ(alignof(mthread::error), std::size_t{8});
+    EXPECT_EQ(sizeof(mthread::error), std::size_t{1});
+    EXPECT_EQ(alignof(mthread::error), std::size_t{1});
     EXPECT(std::atomic<mthread::error>::is_always_lock_free);
     EXPECT_EQ(sizeof(mthread::cache_aligned<std::atomic<std::uint64_t>>), mthread::cache_line_size);
 

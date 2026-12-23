@@ -5,23 +5,28 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-12-23
+
+Bumped `VERSION` to `0.1.0` for the reworked public API, synchronization primitives, worker pool execution engine, and buildable C++23 module examples.
+
+### Changed
+- Replaced the `v0.0.2-alpha` low-level core surface (`error_domain`, `inplace_stop_source`, `clock_source`, `task_context`, `concepts`) with the reworked ergonomic public API across C++23 modules (`import std;`):
+  - `mthread.core`: `:time` (`clock`, `duration`, `time_point`), `:result` (1-byte `errc` / `error`, `result<T>`, `ok`/`fail`, optional `error_exception`), `:unique_fn` (RTTI-safe move-only 48B SBO callable wrapper), and `:stop` (`stop_source`, `stop_token`, `stop_hook`, `wait_options`).
+  - `mthread.sync`: `:lock` (`lock`, `lock_guard`, `make_lock()`), `:limit` (`limit`, `limit_guard`, `make_limit()`), `:queue` (`queue<T>`, `make_queue<T>()`), and `:event` (`event`, `make_event()`).
+  - `mthread.exec`: `:task` (`task_state`, `is_final()`, `task<T>`, `run()`), `:worker_pool` (`pool_state`, `priority` with aging, `worker_pool`, `workers()`, `run_after()`, `run_at()`, `run_every()`, `close()`, `stop()`).
+  - `mthread.diag:formatters`: `std::formatter` specializations updated for `version_info`, `errc`, `error`, `time_point`, `stop_token`, `task_state`, `pool_state`, and `priority`.
+  - Fixed concurrency, lifetime, and type-support edge cases: non-final state maintenance across `run_every` ticks, cancelling queued repeating tasks on `worker_pool::close()`, releasing cancelled tasks outside `pool_shared::mtx`, worker-thread ID tracking across concurrent shutdowns, `pool_lifetime` handle/thread cycle break, joining standalone `owned_thread` in `stop_and_wait_on_release()` before capture teardown, generation-counted `event::set()` wakeups across rapid `set()`/`reset()`, RTTI-safe non-polymorphic `task_shared_base`, move-only callables/args/results in `run`/`worker_pool`/`stop_token`/`queue<T>`, and non-default-constructible `T` in `task<T>` and `queue<T>`.
+  - Updated unit, layout, `-fno-exceptions -fno-rtti` parity, and compile-fail tests (`test_core.cpp`, `test_sync.cpp`, `test_exec.cpp`, `test_layout.cpp`, `test_no_except_parity.cpp`, `compile_fail_cases.cpp`) and `scripts/check_cache_lines.py`.
+
+### Added
+- Buildable C++23 module examples in `examples/` (`01_tasks_and_cancellation.cpp`, `02_worker_pool.cpp`, `03_sync_primitives.cpp`, `04_producer_consumer_queue.cpp`) wired into `CMakeLists.txt` via `MTHREAD_BUILD_EXAMPLES`.
+
 ## [0.0.2-alpha] - 2026-12-23
 
 Prerelease tag `v0.0.2-alpha` (`VERSION` remains `0.0.2` per strict SemVer `MAJOR.MINOR.PATCH` CMake rules).
 
 ### Added
-- `mthread.core` foundational partitions:
-  - `:cache_line` (`cache_line_size`, `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()` via `detail_arch.cpp`, `on_assert_fail()`).
-  - `:intrusive` (`spin_backoff`, `intrusive_slist`, `intrusive_dlist`, `noop_callback` in `mthread::core::detail`).
-  - `:result` (8-byte lock-free `mthread::error`, `errc`, `error_domain`, `result<T>`, `ok`/`fail`, `from_errno`/`from_system`, non-aliasing `format_message`/`message`, and `#if !MTHREAD_NO_EXCEPTIONS` `error_exception`, `value_or_throw`, `error_from_current_exception`).
-  - `:stop_token` (`never_stop_token`, `inplace_stop_source`, `inplace_stop_token`, `inplace_stop_callback`, `stop_callback_for_t`, `linked_stop_source`, `std_stop_bridge`).
-  - `:clock` (RTTI-safe ops-table `clock_source`, `clock_source_base<Derived, IsVirtual>`, and `steady_clock()`).
-  - `:context` (`trace_id`, `span_id`, `task_context_settings`, immutable `task_context`, `thread_context_guard`, `thread_cancellation_shield`).
-  - `:concepts` (`stop_token_like`, `operation_state`, `receiver`, `receiver_of`, `sender`, `sender_to`, `scheduler`, `awaiter`, `awaitable`, `async_stream`, and P2300 CPOs).
-- `MTHREAD_CO_TRY_VOID(expr)` macro in `include/mthread/macros.hpp`.
-- `mthread.diag` (`mthread::diag`) module with `:formatters` (`std::formatter` specializations for `version_info`, `error_domain`, `errc`, `error`, `clock_source::time_point`, `inplace_stop_token`, and `task_context`) and `diag.cpp`, conditionally re-exported by umbrella `mthread` when `MTHREAD_ENABLE_DIAG=ON`.
-- Layout, unit, exception-free zero-allocation parity, and negative compile-fail suites (`tests/unit/test_layout.cpp`, `tests/unit/test_core.cpp`, `tests/unit/test_no_except_parity.cpp`, `tests/compile_fail/`).
-- Static cache-line and module hygiene audit script (`scripts/check_cache_lines.py`) and CI workflow (`.github/workflows/ci-layout-audit.yml`).
+- `mthread.core` foundational partitions, `mthread.diag:formatters`, `MTHREAD_CO_TRY_VOID`, layout/parity/compile-fail suites, and `scripts/check_cache_lines.py`.
 
 ## [0.0.1] - 2026-12-23
 

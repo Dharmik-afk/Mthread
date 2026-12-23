@@ -1,6 +1,6 @@
 # Mthread Release Roadmap (`v0.0.1` to `v1.0.0`)
 
-Mthread follows a strict bottom-up, verification-first progression: every layer locks in its memory-model proofs, sanitizers, and benchmarks before the next layer builds on top of it. Pre-1.0, patch bumps (`0.x.y`) carry incremental milestones or fixes, while minor bumps (`0.x.0`) unlock major subsystems and public modules.
+Mthread pairs an ergonomic, value-and-handle C++23 public API (`result<T>`, `stop_source`/`stop_token`, `wait_options`, `run`/`task<T>`, `workers`/`worker_pool`, `lock`, `limit`, `queue<T>`, `event`) with a strict modules-first (`import std;`), bottom-up verification-driven runtime. Pre-1.0, patch bumps (`0.x.y`) carry incremental milestones or fixes, while minor bumps (`0.x.0`) unlock major subsystems and public modules.
 
 ## Milestones
 
@@ -9,110 +9,110 @@ Mthread follows a strict bottom-up, verification-first progression: every layer 
 - **Deliverables**: Root `VERSION`, `CMakeLists.txt` (`CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_SCAN_FOR_MODULES ON`, `FILE_SET CXX_MODULES`), `CMakePresets.json` (Ninja-only), `cmake/StdModuleConfig.cmake`, `cmake/CompilerWarnings.cmake`, `cmake/Sanitizers.cmake`, `cmake/FeatureOptions.cmake`, `cmake/PlatformBackends.cmake`, `include/mthread/macros.hpp`, bootstrap `mthread.core` + umbrella `mthread` modules, [Mtest](https://github.com/Dharmik-afk/Mtest.git) smoke test, and `ci-matrix.yml` / `ci-sanitizers.yml`.
 - **Exit Gate**: Local `dev`, `release`, `asan`, `no-except`, `release-shared`, `clang-format`, and `clang-tidy` checks pass; GitHub Actions `ci-matrix.yml` and `ci-sanitizers.yml` pass across Linux, macOS, and Windows (`Clang 19.1+`, `GCC 15+` Linux / `16+` macOS, `MSVC 14.36+`).
 
-### `v0.0.2` — Core Foundations (`mthread.core`, `mthread.diag:formatters`) *(Completed Locally)*
-- **Goal**: Establish zero-dependency vocabulary types, hardware layout discipline, and zero-allocation cancellation primitives.
+### `v0.0.2-alpha` — Initial Core Foundations Prerelease *(Superseded by `v0.1.0`)*
+- **Goal**: Prototype core vocabulary types (`error_domain`, `inplace_stop_source`, `clock_source`, `task_context`, `concepts`), layout audit, and compile-fail diagnostics before the ergonomic public API rework.
+
+### `v0.1.0` — Reworked Public API, Sync Primitives, Worker Pool & Examples *(Current)*
+- **Goal**: Ship the complete reworked public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, umbrella `mthread`, and `examples/` with full `-fno-exceptions -fno-rtti` parity, move-only support, and race-free synchronization/pool internals.
 - **Deliverables**:
-  - `mthread.core:concepts` (`scheduler`, `sender`, `receiver`, `operation_state`, `awaitable`, `async_stream`, `stop_token_like`, and member-first P2300 CPOs)
-  - `mthread.core:result` (8-byte trivially copyable lock-free `mthread::error`, `errc`, `error_domain`, `result<T> = std::expected<T, error>`, `from_errno`/`from_system`, non-aliasing `format_message`/`message`, `MTHREAD_CO_TRY_VOID`, and optional `#if !MTHREAD_NO_EXCEPTIONS` `error_exception`/`value_or_throw`/`error_from_current_exception`)
-  - `mthread.core:stop_token` (zero-alloc `never_stop_token`, `inplace_stop_source`, `inplace_stop_token`, `inplace_stop_callback`, `stop_callback_for_t`, `linked_stop_source`, `std_stop_bridge`, plus `stop_token.cpp`)
-  - `mthread.core:clock` (RTTI-safe non-virtual ops-table `clock_source`, `clock_source_base`, and `steady_clock()`)
-  - `mthread.core:context` (`trace_id`, `span_id`, `task_context_settings`, immutable `task_context`, `thread_context_guard`, `thread_cancellation_shield`, plus `context.cpp`)
-  - `mthread.core:cache_line` (`cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `on_assert_fail()`), `mthread.core:intrusive` (`spin_backoff`, `intrusive_slist`, `intrusive_dlist`), `detail_arch.cpp` (x86 `_mm_pause` / ARM `yield`)
-  - `mthread.diag:formatters` (`std::formatter` specializations) in `mthread.diag` (conditionally re-exported by umbrella `mthread` when `MTHREAD_ENABLE_DIAG=ON`)
-  - `tests/unit/test_layout.cpp`, `tests/unit/test_core.cpp`, `tests/unit/test_no_except_parity.cpp` (zero-alloc parity), `scripts/check_cache_lines.py`, `.github/workflows/ci-layout-audit.yml`, and `tests/compile_fail/` misuse + concept diagnostics.
-- **Exit Gate**: `scripts/check_cache_lines.py` wired into `ci-layout-audit.yml`; `test_layout.cpp` verifies offsets at compile time; `tests/compile_fail/` verifies misuse and concept error clarity; zero unintended heap allocations in `mthread.core`; local `dev`, `release`, `asan`, `no-except`, `release-shared`, `no-diag`, `cmake --install`, `clang-format`, and `clang-tidy` checks pass.
+  - `mthread.core`:
+    - `:cache_line` (`cache_line_size`, `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `on_assert_fail()`, `detail_arch.cpp`)
+    - `:time` (`clock = std::chrono::steady_clock`, `duration = std::chrono::nanoseconds`, `time_point`, `saturating_deadline`)
+    - `:result` (1-byte trivially copyable lock-free `mthread::error`, `errc`, `result<T> = std::expected<T, error>`, `ok`/`fail`, `MTHREAD_CO_TRY`/`MTHREAD_CO_TRY_VOID`, optional `#if !MTHREAD_NO_EXCEPTIONS` `error_exception`/`value_or_throw`/`error_from_current_exception`)
+    - `:unique_fn` (non-virtual RTTI-safe move-only 48B SBO callable wrapper `core::detail::unique_fn`)
+    - `:stop` (`stop_source`, `stop_token`, `stop_hook`, `wait_options`, `make_wakeup_hook`, `wait_with_options`, `stop.cpp`)
+  - `mthread.sync`:
+    - `:lock` (`lock`, `lock_guard`, `make_lock()` with same-thread misuse detection)
+    - `:limit` (`limit`, `limit_guard`, `make_limit(n)` counting semaphore)
+    - `:queue` (`queue<T>`, `make_queue<T>(size)` supporting move-only & non-default-constructible `T`)
+    - `:event` (`event`, `make_event()` manual-reset event)
+  - `mthread.exec`:
+    - `:task` (`task_state`, `is_final()`, `task<T>`, `run(fn, args...)` supporting `stop_token` injection, `result<R>` unwrapping, move-only & non-default-constructible types)
+    - `:worker_pool` (`pool_state`, `priority`, `worker_pool`, `workers(count)` with min-heap scheduled timers, priority aging `100ms`/`250ms`, `run_after`, `run_at`, `run_every`, `close`, `stop`, and RAII cleanup)
+  - `mthread.diag:formatters` (`std::formatter` for `version_info`, `errc`, `error`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`) conditionally re-exported by umbrella `mthread` when `MTHREAD_ENABLE_DIAG=ON`
+  - `examples/` (`01_tasks_and_cancellation.cpp`, `02_worker_pool.cpp`, `03_sync_primitives.cpp`, `04_producer_consumer_queue.cpp`)
+  - `tests/unit/` (`test_bootstrap`, `test_layout`, `test_core`, `test_sync`, `test_exec`, `test_no_except_parity`), `tests/compile_fail/`, `scripts/check_cache_lines.py`, and `.github/workflows/ci-layout-audit.yml`.
+- **Exit Gate**: All presets (`dev`, `release`, `asan`, `no-except`, `release-shared`, `no-diag`), all 4 examples, `cmake --install`, `scripts/check_cache_lines.py`, `clang-format --dry-run --Werror`, and `clang-tidy --warnings-as-errors='*'` pass cleanly.
 
-### `v0.0.3` — Sync Primitives & Stacktrace Seed (`mthread.sync` basics, `mthread.diag:stacktrace`)
-- **Goal**: Ship thread-safe building blocks needed by the runtime itself.
-- **Deliverables**: `synchronized<T>` / `rw_synchronized<T>` (Rust-style owning Mutex/RwLock guards), TTAS/MCS `spinlock` (`inline` fast paths), `seqlock`, `sharded_counter`, and `mthread.diag:stacktrace` (`std::stacktrace` capture gated by `MTHREAD_HAS_STD_STACKTRACE` probe).
-- **Exit Gate**: Negative compile-fail tests prove `synchronized<T>` cannot be dereferenced without holding a lock guard; sanitizer stress tests pass on x86-64 and ARM64 runners.
+### `v0.1.5` — Sync Extensions, Work-Stealing Pool, Eventcount & Thread Affinity
+- **Goal**: Add extra sync primitives (`rw_lock`, `latch`, `barrier`, `sharded_counter`), `mthread.diag:stacktrace`, and upgrade `worker_pool` internals to a lock-free work-stealing scheduler without breaking the `v0.1.0` public API.
+- **Deliverables**: Chase-Lev work-stealing deque with 3-hop LIFO fast-slot, sharded priority injection lanes with aging, 3-stage spin/yield/park via `eventcount`, randomized `xoshiro128++` victim selection, `detail_affinity.cpp` (`sched_setaffinity(gettid())` on Android, `pthread_setaffinity_np` on Linux, `SetThreadGroupAffinity` on Windows, optional `libnuma`), `mthread.diag:stacktrace` (gated by `MTHREAD_HAS_STD_STACKTRACE`), and `benchmarks/bench_pool_scaling.cpp`.
+- **Exit Gate**: TLA+ proofs (`specs/chase_lev_deque.tla`, `specs/eventcount.tla`) and GenMC weak-memory checks pass; zero thread leaks under ASan/TSan across `close()`/`stop()`/RAII drop.
 
-### `v0.1.0` — Baseline Thread Pool & Blocking Separation (`mthread.exec` MVP)
-- **Goal**: Get a clean, working RAII execution engine running to establish baseline performance numbers.
-- **Deliverables**: `mthread.exec:scheduler` (`inline_scheduler`, `pool_scheduler`), mutex-backed `mthread.exec:thread_pool` built on `std::jthread` and internal `detail::unique_task<64>` (cache-aligned SBO; avoids `std::move_only_function` toolchain variance), elastic `blocking_pool` with idle thread reaping, configurable shutdown modes (`drain`, `cancel`, `abort`), and `examples/01_hello_mthread.cpp`.
-- **Exit Gate**: Zero thread leaks under ASan/TSan across all shutdown modes; baseline `benchmarks/bench_pool_scaling.cpp` recorded as the target to beat in `v0.1.5`.
+### `v0.2.0` — Slab Allocator, EBR & Lock-Free Channels (`mthread.memory`, `mthread.sync`)
+- **Goal**: Reduce allocator contention and provide high-throughput lock-free channels.
+- **Deliverables**: `mthread.memory:slab` (64B–1024B thread-local arenas with lock-free MPSC remote-free inboxes), `mthread.memory:ebr` (Epoch-Based Reclamation), and lock-free `spsc` / `mpmc` / `oneshot` / `watch` channel flavors under `mthread.sync`.
+- **Exit Gate**: GenMC verifies lock-free channels; ABA stress test passes with zero leaked nodes under ASan/LSan.
 
-### `v0.1.5` — Work-Stealing, Eventcount & NUMA Affinity
-- **Goal**: Replace the central mutex queue with a production lock-free scheduler.
-- **Deliverables**: Chase-Lev work-stealing deque (`mthread.exec:deque`) with a Tokio-style LIFO fast-slot (capped at 3 hops), sharded priority injection lanes (`high`, `normal`, `background` polled every 61st tick), 3-stage spin/yield/park via `mthread.exec:eventcount`, randomized `xoshiro128++` victim selection, and `detail_affinity.cpp` (pinning via `sched_setaffinity(gettid())` on Android, `pthread_setaffinity_np` on Linux, `SetThreadGroupAffinity` on Windows, QoS, optional `libnuma`).
-- **Exit Gate**: TLA+ proofs (`specs/chase_lev_deque.tla`, `specs/eventcount.tla`) pass TLC model checking; GenMC (`tests/model_check/`) proves zero weak-memory races and zero lost wakeups; nightly stress harness scales cleanly across cores.
+### `v0.2.5` — Hazard Pointers & Simulation Core (`mthread.memory`, `mthread.sim`)
+- **Goal**: Land bounded-memory SMR and deterministic task interleaving *before* building coroutines and async I/O.
+- **Deliverables**: `mthread.memory:hazard_ptr`, `mthread.sim:scheduler` (64-bit seeded PRNG interleaver + replayable trace), and `mthread.sim:clock` (virtual deterministic time).
+- **Exit Gate**: Identical 64-bit `--seed` produces bit-identical task scheduling traces.
 
-### `v0.2.0` — Epoch-Based Reclamation & Lock-Free Channels (`mthread.memory:ebr`, `mthread.sync:channel`)
-- **Goal**: Solve lock-free queue reclamation and ship high-throughput message passing.
-- **Deliverables**: `mthread.memory:ebr` (Epoch-Based Reclamation with global epoch counter and thread-local retire lists) and all `mthread.sync` channel flavors: wait-free SPSC, bounded Vyukov MPMC, unbounded EBR-backed MPMC, `oneshot`, `broadcast`, and `watch`.
-- **Exit Gate**: GenMC verifies `mc_oneshot.cpp` and SPSC; `benchmarks/bench_channels.cpp` profiled; ABA stress test passes with zero leaked nodes under ASan/LSan.
-
-### `v0.2.5` — Slab Allocator, Hazard Pointers & Simulation Core (`mthread.memory`, `mthread.sim`)
-- **Goal**: Eliminate coroutine heap contention and land deterministic task interleaving *before* building coroutines and async locks.
-- **Deliverables**:
-  - `mthread.memory:slab` (thread-local 64B–1024B size-classed arenas with lock-free MPSC remote-free inboxes), `mthread.memory:pmr`, `mthread.memory:hazard_ptr`, and `benchmarks/bench_slab_vs_malloc.cpp`.
-  - Early `mthread.sim` core (independent of `mthread.io`): `sim_scheduler` (64-bit seeded PRNG interleaver + replayable trace), `virtual_clock` (implementing `mthread.core`'s `clock_source`).
-- **Exit Gate**: `bench_slab_vs_malloc.cpp` shows tail-latency wins at 16+ threads; identical 64-bit `--seed` produces bit-identical task scheduling traces.
-
-### `v0.3.0` — Coroutines & Structured Concurrency (`mthread.coro`)
-- **Goal**: Deliver ergonomic, leak-proof C++23 async/await execution.
-- **Deliverables**: Slab-allocated symmetric-transfer `task<T>` (with `await_transform` short-circuiting on `result<U>` / `.or_bail()` for native `-fno-exceptions` error propagation), `sync_wait`, `async_scope` (structured nursery with zero-alloc `inplace_stop_source`, fail-fast cancellation, and join-on-exit), `async_drop` (`uncancellable`, `co_finally`), `stream` (`async_generator<T>`), `specs/async_scope_teardown.tla`, `examples/02_structured_nursery.cpp`, and `tests/sim/` cancellation suites.
+### `v0.3.0` — C++23 Coroutines & Structured Scopes (`mthread.coro`)
+- **Goal**: Add C++23 `co_await` ergonomics seamlessly integrated with `mthread::task<T>`, `result<T>`, and `stop_token`.
+- **Deliverables**: Symmetric-transfer coroutine support (`co_task<T>` / awaitable `task<T>`), `async_scope` (structured nursery with automatic cancellation & join-on-exit), `sync_wait`, `stream` (`async_generator<T>`), `specs/async_scope_teardown.tla`, and `tests/sim/` cancellation suites.
 - **Exit Gate**: `specs/async_scope_teardown.tla` verified; 100,000-deep immediately-ready `co_await` chain runs in constant stack space; zero dangling-reference UB under ASan.
 
-### `v0.3.5` — Async Synchronization, Strands & Budgeting
-- **Goal**: Eliminate blocking OS locks inside coroutines and prevent noisy-neighbor task starvation.
-- **Deliverables**: Zero-allocation intrusive `async_mutex`, `async_rwlock` (writer-fair), `async_cv`, `async_semaphore`, `latch_barrier`, `single_flight`, lock-free `mthread.exec:strand` serializer, and Tokio-style `mthread.exec:budget` cooperative preemption quotas (`inline` fast paths).
-- **Exit Gate**: Zero heap allocations verified during contended lock handoffs; fairness and `tests/sim/` race tests confirm a hot yielding coroutine cannot starve sibling tasks.
+### `v0.3.5` — Async Synchronization, Strands & Cooperative Budgeting
+- **Goal**: Provide non-blocking coroutine-friendly equivalents of `lock`, `limit`, and `event`, plus serialized `strand` execution.
+- **Deliverables**: Intrusive zero-alloc `async_lock`, `async_limit`, `async_event`, `strand`, and cooperative preemption budgets.
+- **Exit Gate**: Zero heap allocations during contended async handoffs; deterministic `tests/sim/` fairness tests pass.
 
-### `v0.4.0` — Bounded P2300-Aligned Senders & Combinators
-- **Goal**: Provide a zero-overhead, allocation-free structured async pipeline bridging coroutines and C++26 `std::execution`.
-- **Deliverables**: Bounded P2300 subset in `mthread.exec:sender` and `mthread.exec:combinators`: `connect`/`start`, `set_value`/`set_error`/`set_stopped`, two environment queries (`get_scheduler`, `get_stop_token`), automatic `co_await` interop, and 7 core combinators (`just`, `then`, `let_value`, `when_all`, `when_any`, `transfer`, `bulk`).
-- **Exit Gate**: Zero heap allocations on a 5-stage `then`/`when_all` pipeline; full `-fno-exceptions` parity across all combinators via `result<T>`.
+### `v0.4.0` — Composable Async Combinators
+- **Goal**: Provide allocation-free structured combinators bridging tasks, worker pools, and coroutines.
+- **Deliverables**: `when_all`, `when_any`, `then`, and `transfer` integrated with `result<T>` and `stop_token` under full `-fno-exceptions` parity.
+- **Exit Gate**: Zero heap allocations on composed pipelines; full `-fno-exceptions` parity verified.
 
 ### `v0.5.0` — Deterministic Simulation Fault Injection (`mthread.sim:faults`)
 - **Goal**: Expand reproducible race and fault testing before OS networking.
-- **Deliverables**: `mthread.sim:faults` (deterministic delay, drop, and error injection), expanded `tests/sim/` suites, and `examples/05_deterministic_race_test.cpp`.
-- **Exit Gate**: 10,000 randomized cancellation and channel-close schedules execute deterministically under 30 seconds in CI with bit-identical `--seed` replay.
+- **Deliverables**: `mthread.sim:faults` (deterministic delay, drop, and error injection), expanded `tests/sim/` suites, and deterministic race examples.
+- **Exit Gate**: 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI with bit-identical `--seed` replay.
 
 ### `v0.5.5` — Timing Wheel, Exported I/O Driver & Linux Proactor Core (`mthread.io`, `mthread.sim.io`)
 - **Goal**: Land O(1) timer scheduling, pure-C++23 completion contracts, and the GMF-quarantined Linux I/O engine.
-- **Deliverables**: `mthread.io:timer` (O(1) 4-level hierarchical timing wheel using `clock_source`), `mthread.io:buffer` (registered fixed pools + lifetime-safe `buffer_slice`), exported `mthread.io:driver` (`io_backend`, `io_op_base`), private OS `.cpp` implementations `linux_uring.cpp` (SQPOLL, registered buffers, multishot accept/recv, `io_uring_prep_cancel` barrier) and `linux_epoll.cpp` (with runtime `ENOSYS`/`EPERM` fallback), plus thin `mthread.sim.io` (`sim_io_backend` built when `MTHREAD_ENABLE_IO=ON`).
-- **Exit Gate**: `benchmarks/bench_timers.cpp` handles 1M active timers with sub-microsecond insert/cancel; cancelling in-flight `io_uring` operations shows zero ASan use-after-free.
+- **Deliverables**: `mthread.io:timer` (O(1) 4-level hierarchical timing wheel), `mthread.io:buffer` (vectored spans + registered fixed pools), `mthread.io:driver`, private OS backends `linux_uring.cpp` + `linux_epoll.cpp` (with runtime `ENOSYS`/`EPERM` fallback), and `mthread.sim.io` (when `MTHREAD_ENABLE_IO=ON`).
+- **Exit Gate**: `benchmarks/bench_timers.cpp` handles 1M active timers with sub-microsecond insert/cancel; in-flight cancellation shows zero ASan use-after-free.
 
 ### `v0.6.0` — Cross-Platform Async Networking
 - **Goal**: Bring parity to macOS/BSD and Windows and ship real network services.
-- **Deliverables**: `bsd_kqueue.cpp`, `win_iocp.cpp`, `mthread.io:tcp`, `mthread.io:udp` (batch `recvmmsg` where supported), `mthread.io:dns`, `mthread.io:signal`, `examples/03_async_http_echo.cpp`, and `benchmarks/bench_io_echo.cpp`.
-- **Exit Gate**: Identical TCP/UDP/timeout/signal suite passes on Linux (`io_uring` + `epoll`), macOS (`kqueue`), and Windows (`IOCP`); real `tcp_stream` + `mthread.sim.io` fault-injection tests verify resilience against partial reads, `EAGAIN`, and mid-handshake cancellation.
+- **Deliverables**: `bsd_kqueue.cpp`, `win_iocp.cpp`, `mthread.io:tcp`, `mthread.io:udp`, `mthread.io:dns`, `mthread.io:signal`, examples, and benchmarks.
+- **Exit Gate**: Identical TCP/UDP/timeout/signal suite passes on Linux (`io_uring` + `epoll`), macOS (`kqueue`), and Windows (`IOCP`), plus fault-injection resilience tests under `mthread.sim.io`.
 
 ### `v0.6.5` — Async Files, IPC & Subprocesses
 - **Goal**: Round out the systems-programming I/O surface.
-- **Deliverables**: `mthread.io:file` (`io_uring` + `blocking_pool` fallback), `mthread.io:ipc` (Unix domain sockets and Windows named pipes), and `mthread.io:process` (async child spawn, non-blocking stdio pipes, exit-status await).
-- **Exit Gate**: Cross-platform IPC and child-process stress tests pass with zero zombie processes or leaked file descriptors.
+- **Deliverables**: `mthread.io:file`, `mthread.io:ipc` (Unix domain sockets and Windows named pipes), and `mthread.io:process` (async child spawn, non-blocking stdio pipes, wait).
+- **Exit Gate**: Cross-platform IPC and child-process stress tests pass with zero zombie processes or leaked descriptors.
 
 ### `v0.7.0` — Data Parallelism & Task Dependency Graphs (`mthread.par`)
-- **Goal**: Add fork-join compute and DAG orchestration on the same work-stealing pool.
-- **Deliverables**: `mthread.par:partitioner` (auto, static, affinity-guided), `mthread.par:algorithms` (`for_each`, `reduce`, `transform_reduce`, `scan`, `sort` over C++23 ranges), `mthread.par:mdspan` (tiled traversal over `std::mdspan` gated by `MTHREAD_HAS_STD_MDSPAN`), `mthread.par:task_graph` (static/dynamic DAGs, conditional nodes, subgraphs), and `examples/04_parallel_mdspan_pipeline.cpp`.
-- **Exit Gate**: Near-linear scaling confirmed up to 32+ cores; dynamic DAG subgraphs propagate cancellation and errors without deadlocking workers.
+- **Goal**: Add fork-join compute and DAG orchestration on `worker_pool`.
+- **Deliverables**: `mthread.par:partitioner`, `mthread.par:algorithms` (`for_each`, `reduce`, `transform_reduce`, `scan`, `sort`), `mthread.par:mdspan` (gated by `MTHREAD_HAS_STD_MDSPAN`), and `mthread.par:task_graph`.
+- **Exit Gate**: Near-linear scaling confirmed; dynamic DAGs propagate cancellation and errors cleanly.
 
 ### `v0.8.0` — Diagnostics, Fuzzing & Debugger Tooling
 - **Goal**: Make production concurrency failures observable and debuggable.
-- **Deliverables**: Debug-mode `mthread.diag:deadlock` (lock-order graph + worker stall watchdog), `mthread.diag:metrics` (sharded counters, latency histograms, OTel hook), async coroutine stacktrace reconstruction, `tools/gdb/mthread_printers.py`, `tools/lldb/mthread_formatters.py`, `tools/natvis/mthread.natvis`, `scripts/flamegraph.sh`, LibFuzzer targets (`tests/fuzz/`), and `.github/workflows/ci-stress-nightly.yml`.
-- **Exit Gate**: GDB/LLDB scripts dump suspended `async_scope` trees in CI tests; continuous fuzzing reports zero crashes or hangs.
+- **Deliverables**: Debug-mode `mthread.diag:deadlock`, `mthread.diag:metrics`, GDB/LLDB/Natvis debugger scripts, `tests/fuzz/` LibFuzzer targets, and `.github/workflows/ci-stress-nightly.yml`.
+- **Exit Gate**: Debugger scripts dump active tasks/pools cleanly; continuous fuzzing reports zero crashes or hangs.
 
 ### `v0.9.0` — Release Candidate: API Freeze, Docs & Packaging
 - **Goal**: Lock public module interfaces, validate downstream consumption, and complete docs/packaging.
-- **Deliverables**: Public API audit across `mthread` and all dotted sub-modules, installable `MthreadConfig.cmake` with `FILE_SET CXX_MODULES`, `packaging/` (`conanfile.py`, `vcpkg/portfile.cmake`, `mthread.cps.in`), `docs/mrdocs.yml`, `docs/adr/`, `docs/guides/`, and comparative benchmarks.
-- **Exit Gate**: Downstream `find_package(Mthread CONFIG REQUIRED)` builds succeed across all three OSes (both static and `BUILD_SHARED_LIBS=ON`); public API frozen for 1.0.
+- **Deliverables**: Public API audit across `mthread` and all dotted sub-modules, installable `MthreadConfig.cmake`, `packaging/` (`conanfile.py`, `vcpkg/portfile.cmake`, `mthread.cps.in`), and `docs/`.
+- **Exit Gate**: Downstream `find_package(Mthread CONFIG REQUIRED)` builds succeed across all three OSes (static and `BUILD_SHARED_LIBS=ON`); public API frozen for 1.0.
 
 ### `v1.0.0` — General Availability & Stability Guarantee
 - **Goal**: Production release with SemVer and module-interface stability commitments.
-- **Deliverables**: Final RC bugfixes, signed release artifacts via `.github/workflows/release.yml`, updated `CHANGELOG.md`, `SECURITY.md` disclosure process, and documented `1.x` compatibility policy.
+- **Deliverables**: Final RC bugfixes, signed release artifacts via `.github/workflows/release.yml`, updated `CHANGELOG.md`, `SECURITY.md`, and documented `1.x` compatibility policy.
 - **Exit Gate**: Zero open P0/P1 issues; 100% green matrix across CI sanitizers, GenMC model checks, ARM64/x86-64 stress suites, and deterministic sim sweeps.
 
 ---
 
-## Mandatory Promotion Gates (Every Version Tag from `v0.1.0`)
+## Mandatory Promotion Gates
 
-| Gate | Tooling | What It Blocks |
-|---|---|---|
-| Module Hygiene | CMake + Clang / GCC / MSVC | Any OS header leaking out of a Global Module Fragment, or internal details exposed as public API. |
-| Memory & Thread Safety | TSan, ASan, UBSan, LSan | Data races, coroutine use-after-free, unjoined `std::jthread`, or leaked EBR/slab blocks. |
-| Weak-Memory Correctness | GenMC + ARM64 CI runners | Broken `memory_order_relaxed` / `acq_rel` assumptions that only fail on non-x86 hardware. |
-| Exception-Free Parity | Target-scoped `-fno-exceptions -fno-rtti` | Accidental `throw` or RTTI creeping into `std::expected` / `result<T>` code paths. |
-| Cache-Line Discipline | `test_layout.cpp` + `scripts/check_cache_lines.py` | Regressions placing two hot contended atomics on the same cache line. |
-| Deterministic Replay | `tests/sim/` `--seed` sweep | Non-determinism or flaky cancellation/shutdown ordering bugs. |
+| Gate | Active From | Tooling | What It Blocks |
+|---|---|---|---|
+| Module Hygiene | `v0.1.0` | CMake + Clang / GCC / MSVC | Any OS header leaking out of a Global Module Fragment, or internal details exposed as public API. |
+| Memory & Thread Safety | `v0.1.0` | TSan, ASan, UBSan, LSan | Data races, coroutine use-after-free, unjoined threads, or leaked EBR/slab blocks. |
+| Weak-Memory Correctness | `v0.1.5` | GenMC + ARM64 CI runners | Broken `memory_order_relaxed` / `acq_rel` assumptions that only fail on non-x86 hardware. |
+| Exception-Free Parity | `v0.1.0` | Target-scoped `-fno-exceptions -fno-rtti` | Accidental `throw` or RTTI creeping into `std::expected` / `result<T>` code paths. |
+| Cache-Line Discipline | `v0.1.0` | `test_layout.cpp` + `scripts/check_cache_lines.py` | Regressions placing two hot contended atomics on the same cache line. |
+| Deterministic Replay | `v0.2.5` | `tests/sim/` `--seed` sweep | Non-determinism or flaky cancellation/shutdown ordering bugs. |

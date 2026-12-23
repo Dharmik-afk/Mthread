@@ -15,7 +15,7 @@ void cf_run() {
 
 #elif defined(MTHREAD_CF_IGNORED_ERROR)
 mthread::error cf_check() {
-    return mthread::errc::invalid_state;
+    return mthread::errc::misuse;
 }
 void cf_run() {
     cf_check();
@@ -26,99 +26,62 @@ void cf_run() {
     [[maybe_unused]] mthread::error err{42};
 }
 
-#elif defined(MTHREAD_CF_SWAPPED_TRACE_SPAN)
+#elif defined(MTHREAD_CF_IGNORED_TASK)
 void cf_run() {
-    [[maybe_unused]] const mthread::task_context ctx{{
-        .trace = mthread::span_id{10},
-        .span = mthread::trace_id{20},
-    }};
+    mthread::run([] {});
 }
 
-#elif defined(MTHREAD_CF_UNITLESS_TIMEOUT)
+#elif defined(MTHREAD_CF_COPY_STOP_HOOK)
 void cf_run() {
-    [[maybe_unused]] auto dl = mthread::steady_clock().deadline_after(250);
+    mthread::stop_source src;
+    auto h1 = src.token().on_request([]() noexcept {});
+    [[maybe_unused]] auto h2 = h1;
 }
 
-#elif defined(MTHREAD_CF_SWAPPED_TIMEOUT_DEADLINE)
+#elif defined(MTHREAD_CF_COPY_LOCK_GUARD)
 void cf_run() {
-    [[maybe_unused]] const mthread::task_context ctx{{
-        .deadline = 250ms,
-    }};
+    auto lk = mthread::make_lock();
+    auto g1 = lk.hold().value();
+    [[maybe_unused]] auto g2 = g1;
 }
 
-#elif defined(MTHREAD_CF_MIXED_CLOCK_DOMAIN)
+#elif defined(MTHREAD_CF_COPY_LIMIT_GUARD)
 void cf_run() {
-    [[maybe_unused]] const mthread::task_context ctx{{
-        .deadline = std::chrono::system_clock::now(),
-    }};
+    auto lim = mthread::make_limit(1).value();
+    auto g1 = lim.hold().value();
+    [[maybe_unused]] auto g2 = g1;
 }
 
-#elif defined(MTHREAD_CF_COPY_STOP_SOURCE)
+#elif defined(MTHREAD_CF_THROWING_STOP_CALLBACK)
+void cf_throwing() noexcept(false) {}
 void cf_run() {
-    mthread::inplace_stop_source s1;
-    [[maybe_unused]] auto s2 = s1;
+    mthread::stop_source src;
+    [[maybe_unused]] auto h = src.token().on_request(cf_throwing);
 }
 
-#elif defined(MTHREAD_CF_IGNORED_CONTEXT)
+#elif defined(MTHREAD_CF_UNITLESS_SLEEP)
 void cf_run() {
-    auto ctx = mthread::task_context::background();
-    ctx.with_timeout(250ms);
+    mthread::stop_token tok;
+    [[maybe_unused]] bool ok = tok.sleep(250);
 }
 
-#elif defined(MTHREAD_CF_UNNAMED_SHIELD)
+#elif defined(MTHREAD_CF_UNITLESS_RUN_AFTER)
 void cf_run() {
-    mthread::thread_cancellation_shield{};
+    auto pool = mthread::workers(1).value();
+    [[maybe_unused]] auto t = pool.run_after(250, [] {});
 }
 
-#elif defined(MTHREAD_CF_CONCEPT_OP_STATE)
-struct bad_op {
-    void start() {} // missing noexcept
-};
-static_assert(mthread::operation_state<bad_op>);
+#elif defined(MTHREAD_CF_UNITLESS_RUN_EVERY)
+void cf_run() {
+    auto pool = mthread::workers(1).value();
+    [[maybe_unused]] auto t = pool.run_every(250, [] {});
+}
 
-#elif defined(MTHREAD_CF_CONCEPT_RECEIVER)
-struct bad_receiver {
-    using receiver_concept = mthread::receiver_t;
-    void set_error(mthread::error) {} // missing noexcept
-    void set_stopped() noexcept {}
-};
-static_assert(mthread::receiver<bad_receiver>);
-
-#elif defined(MTHREAD_CF_CONCEPT_SENDER)
-struct bad_sender {
-    using sender_concept = mthread::sender_t;
-    bad_sender(bad_sender&&) = delete;
-};
-static_assert(mthread::sender<bad_sender>);
-
-#elif defined(MTHREAD_CF_CONCEPT_SCHEDULER)
-struct not_a_sender {};
-struct bad_scheduler {
-    using scheduler_concept = mthread::scheduler_t;
-    not_a_sender schedule() const noexcept { return {}; }
-    friend bool operator==(bad_scheduler, bad_scheduler) noexcept = default;
-};
-static_assert(mthread::scheduler<bad_scheduler>);
-
-#elif defined(MTHREAD_CF_CONCEPT_STOP_TOKEN)
-struct bad_token {
-    int stop_requested() const noexcept { return 0; }
-    bool stop_possible() const noexcept { return false; }
-};
-static_assert(mthread::stop_token_like<bad_token>);
-
-#elif defined(MTHREAD_CF_CONCEPT_AWAITABLE)
-struct bad_awaitable {
-    bool await_ready() const noexcept { return true; }
-    void await_suspend(std::coroutine_handle<>) const noexcept {}
-};
-static_assert(mthread::awaitable<bad_awaitable>);
-
-#elif defined(MTHREAD_CF_CONCEPT_ASYNC_STREAM)
-struct bad_stream {
-    int next() noexcept { return 0; }
-};
-static_assert(mthread::async_stream<bad_stream>);
+#elif defined(MTHREAD_CF_MIXED_CLOCK_RUN_AT)
+void cf_run() {
+    auto pool = mthread::workers(1).value();
+    [[maybe_unused]] auto t = pool.run_at(std::chrono::system_clock::now(), [] {});
+}
 
 #elif defined(MTHREAD_CF_BAD_FORMAT)
 void cf_run() {

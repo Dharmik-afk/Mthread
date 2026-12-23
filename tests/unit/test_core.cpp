@@ -9,96 +9,9 @@ using namespace std::chrono_literals;
 
 namespace {
 
-struct virtual_test_clock final : public mthread::clock_source_base<virtual_test_clock, true> {
-    duration offset{0};
-
-    [[nodiscard]] time_point now() const noexcept { return time_point{offset}; }
-
-    template <typename Rep, typename Period>
-    void advance(std::chrono::duration<Rep, Period> delta) noexcept {
-        offset += std::chrono::duration_cast<duration>(delta);
-    }
-};
-
-struct slist_item {
-    int id{0};
-    mthread::core::detail::intrusive_slist_hook<slist_item> hook{};
-};
-
-struct dlist_item {
-    int id{0};
-    mthread::core::detail::intrusive_dlist_hook<dlist_item> hook{};
-};
-
-struct test_receiver {
-    using receiver_concept = mthread::receiver_t;
-    int* value_out{nullptr};
-    mthread::error* err_out{nullptr};
-    bool* stopped_out{nullptr};
-
-    void set_value(int v) noexcept {
-        if (value_out != nullptr) {
-            *value_out = v;
-        }
-    }
-    void set_error(mthread::error e) noexcept {
-        if (err_out != nullptr) {
-            *err_out = e;
-        }
-    }
-    void set_stopped() noexcept {
-        if (stopped_out != nullptr) {
-            *stopped_out = true;
-        }
-    }
-};
-
-struct test_sender {
-    using sender_concept = mthread::sender_t;
-    int payload{0};
-
-    struct op_state {
-        int payload;
-        test_receiver rcvr;
-        void start() noexcept { mthread::set_value(rcvr, payload); }
-    };
-
-    [[nodiscard]] op_state connect(test_receiver rcvr) const noexcept {
-        return {.payload = payload, .rcvr = rcvr};
-    }
-};
-
-struct test_scheduler {
-    using scheduler_concept = mthread::scheduler_t;
-    int id{1};
-
-    [[nodiscard]] test_sender schedule() const noexcept { return {.payload = id}; }
-    friend bool operator==(test_scheduler, test_scheduler) noexcept = default;
-};
-
-struct test_stream {
-    using value_type = int;
-    struct awaiter {
-        [[nodiscard]] bool await_ready() const noexcept { return true; }
-        void await_suspend(std::coroutine_handle<>) const noexcept {}
-        [[nodiscard]] std::optional<int> await_resume() const noexcept { return std::nullopt; }
-    };
-    [[nodiscard]] awaiter next() noexcept { return {}; }
-};
-
-static_assert(mthread::stop_token_like<mthread::inplace_stop_token>);
-static_assert(mthread::stop_token_like<mthread::never_stop_token>);
-static_assert(mthread::stop_token_like<std::stop_token>);
-static_assert(mthread::operation_state<test_sender::op_state>);
-static_assert(mthread::receiver_of<test_receiver, int>);
-static_assert(mthread::sender_to<test_sender, test_receiver>);
-static_assert(mthread::scheduler<test_scheduler>);
-static_assert(mthread::awaitable<test_stream::awaiter>);
-static_assert(mthread::async_stream<test_stream>);
-
 struct mini_coro_result {
     struct promise_type {
-        mthread::result<int> value{mthread::fail(mthread::errc::invalid_state)};
+        mthread::result<int> value{mthread::fail(mthread::errc::misuse)};
         mini_coro_result get_return_object() noexcept {
             return {std::coroutine_handle<promise_type>::from_promise(*this)};
         }
@@ -158,45 +71,24 @@ mini_coro_void coro_try_void(bool should_fail) {
     co_return mthread::ok();
 }
 
-struct self_removing_callback {
-    std::optional<mthread::inplace_stop_callback<self_removing_callback>>* holder{nullptr};
-    bool* ran{nullptr};
-
-    void operator()() const noexcept {
-        *ran = true;
-        holder->reset();
-    }
-};
-
 } // namespace
 
-SUITE_BEGIN("mthread.core", "[v0.0.2][core]")
+SUITE_BEGIN("mthread.core", "[core]")
 
-TEST("error domain, errno, and non-aliasing messages") {
+TEST("error, errc messages, and result helpers work as expected") {
     constexpr mthread::error ok_err;
     EXPECT(ok_err.is_ok());
     EXPECT_FALSE(ok_err.is_error());
-    EXPECT((ok_err.to_errc() == mthread::errc::ok));
+    EXPECT_EQ(ok_err.message(), std::string_view{"ok"});
 
-    constexpr mthread::error zero_custom{mthread::error_domain::io, 0};
-    EXPECT(zero_custom.is_ok());
-    EXPECT((zero_custom.domain() == mthread::error_domain::none));
-
-    constexpr mthread::error timeout_err{mthread::errc::timed_out};
-    EXPECT(timeout_err.is_error());
-    EXPECT((timeout_err.domain() == mthread::error_domain::generic));
-    EXPECT_EQ(timeout_err.domain_name(), std::string_view{"generic"});
-    EXPECT_EQ(timeout_err.static_message(), std::string_view{"operation timed out"});
-    EXPECT((timeout_err.to_errc() == mthread::errc::timed_out));
-
-    constexpr mthread::error user_err{static_cast<mthread::error_domain>(1042), 7};
-    EXPECT_EQ(user_err.domain_name(), std::string_view{"user"});
-
-    const auto err_noent = mthread::error::from_errno(2);
-    const auto err_perm = mthread::error::from_errno(13);
-    const std::string msg1 = err_noent.message();
-    const std::string msg2 = err_perm.message();
-    EXPECT_NE(msg1, msg2);
+    constexpr mthread::error timed{mthread::errc::timed_out};
+    EXPECT(timed.is_error());
+    EXPECT_EQ(timed.message(), std::string_view{"timed out"});
+    EXPECT_EQ(mthread::error{mthread::errc::cancelled}.message(), std::string_view{"cancelled"});
+    EXPECT_EQ(mthread::error{mthread::errc::closed}.message(), std::string_view{"closed"});
+    EXPECT_EQ(mthread::error{mthread::errc::invalid_argument}.message(),
+              std::string_view{"invalid argument"});
+    EXPECT_EQ(mthread::error{mthread::errc::misuse}.message(), std::string_view{"misuse"});
 
     const auto r_ok = mthread::ok(42);
     EXPECT(r_ok.has_value());
@@ -205,6 +97,10 @@ TEST("error domain, errno, and non-aliasing messages") {
     const mthread::result<int> r_fail = mthread::fail(mthread::errc::invalid_argument);
     EXPECT_FALSE(r_fail.has_value());
     EXPECT((r_fail.error() == mthread::errc::invalid_argument));
+
+    const auto move_only = mthread::ok(std::make_unique<int>(99));
+    EXPECT(move_only.has_value());
+    EXPECT_EQ(**move_only, 99);
 
 #if !MTHREAD_NO_EXCEPTIONS
     bool caught = false;
@@ -218,7 +114,7 @@ TEST("error domain, errno, and non-aliasing messages") {
     try {
         throw std::bad_alloc{};
     } catch (...) {
-        EXPECT((mthread::error_from_current_exception() == mthread::errc::out_of_memory));
+        EXPECT((mthread::error_from_current_exception() == mthread::errc::misuse));
     }
 #endif
 }
@@ -238,57 +134,122 @@ TEST("MTHREAD_CO_TRY and MTHREAD_CO_TRY_VOID propagate failures") {
     EXPECT((fail_void.error() == mthread::errc::cancelled));
 }
 
-TEST("inplace_stop_source, callbacks, self-removal, and bridges") {
-    mthread::inplace_stop_source root;
-    const auto token = root.get_token();
-    EXPECT(token.stop_possible());
-    EXPECT_FALSE(token.stop_requested());
+TEST("unique_fn supports inline, heap-fallback, and move-only callables") {
+    int sum = 0;
+    mthread::core::detail::unique_fn<void() noexcept> inline_fn{
+        [p = std::make_unique<int>(15), &sum]() noexcept { sum += *p; }};
+    auto moved_inline = std::move(inline_fn);
+    EXPECT(static_cast<bool>(moved_inline));
+    moved_inline();
+    EXPECT_EQ(sum, 15);
 
-    bool lambda_fired = false;
-    {
-        mthread::inplace_stop_callback cb{token, [&lambda_fired] { lambda_fired = true; }};
-        EXPECT_FALSE(lambda_fired);
-    }
-    EXPECT_FALSE(lambda_fired);
-
-    // Self-destructing callback inside request_stop()
-    std::optional<mthread::inplace_stop_callback<self_removing_callback>> self_cb;
-    bool self_ran = false;
-    self_cb.emplace(token, self_removing_callback{.holder = &self_cb, .ran = &self_ran});
-
-    mthread::linked_stop_source child{token};
-    std::stop_source std_src;
-    mthread::std_stop_bridge bridge{child.get_token(), std_src};
-
-    EXPECT(root.request_stop());
-    EXPECT_FALSE(root.request_stop());
-    EXPECT(token.stop_requested());
-    EXPECT(self_ran);
-    EXPECT_FALSE(self_cb.has_value());
-    EXPECT(child.stop_requested());
-    EXPECT(std_src.stop_requested());
-
-    // Registering after stop executes immediately inline
-    bool late_ran = false;
-    mthread::inplace_stop_callback late_cb{token, [&late_ran] { late_ran = true; }};
-    EXPECT(late_ran);
-
-    // Reverse bridge: std::stop_token -> linked_stop_source
-    std::stop_source ext_std;
-    mthread::linked_stop_source from_std{ext_std.get_token()};
-    EXPECT_FALSE(from_std.stop_requested());
-    ext_std.request_stop();
-    EXPECT(from_std.stop_requested());
-
-    // Never stop token
-    mthread::never_stop_token never;
-    EXPECT_FALSE(never.stop_possible());
-    EXPECT_FALSE(never.stop_requested());
+    std::array<std::uint64_t, 16> big_payload{};
+    big_payload[0] = 7;
+    big_payload[15] = 20;
+    mthread::core::detail::unique_fn<void() noexcept> heap_fn{
+        [big_payload, p = std::make_unique<int>(3), &sum]() noexcept {
+            sum += static_cast<int>(big_payload[0] + big_payload[15]) + *p;
+        }};
+    auto moved_heap = std::move(heap_fn);
+    moved_heap();
+    EXPECT_EQ(sum, 45);
 }
 
-TEST("concurrent inplace_stop_source callback deregistration is race-free") {
+TEST("stop_source, stop_token, and stop_hook handle cancellation and lifetime safely") {
+    mthread::stop_token empty_tok;
+    EXPECT_FALSE(empty_tok.valid());
+    EXPECT_FALSE(empty_tok.requested());
+    EXPECT(empty_tok.check().has_value());
+    EXPECT(empty_tok.sleep(1ms));
+    EXPECT(empty_tok.sleep(0ms));
+    auto empty_hook = empty_tok.on_request([]() noexcept {});
+    EXPECT_FALSE(empty_hook.valid());
+
+    mthread::stop_source src;
+    auto tok = src.token();
+    EXPECT(tok.valid());
+    EXPECT_FALSE(tok.requested());
+    EXPECT(tok.check().has_value());
+
+    bool removed_before_stop = false;
+    {
+        auto h = tok.on_request([&removed_before_stop]() noexcept { removed_before_stop = true; });
+        EXPECT(h.valid());
+        h.remove();
+        EXPECT_FALSE(h.valid());
+    }
+
+    // Cross-callback removal during request_stop must prevent the second callback from running.
+    mthread::stop_hook second_hook;
+    bool second_ran = false;
+    bool first_ran = false;
+    auto first_hook = tok.on_request([&]() noexcept {
+        first_ran = true;
+        second_hook.remove();
+    });
+    second_hook = tok.on_request([&second_ran, ptr = std::make_unique<int>(1)]() noexcept {
+        if (*ptr == 1) {
+            second_ran = true;
+        }
+    });
+
+    src.request_stop();
+    EXPECT(src.requested());
+    EXPECT(tok.requested());
+    EXPECT(!tok.check() && tok.check().error() == mthread::errc::cancelled);
+    EXPECT_FALSE(removed_before_stop);
+    EXPECT(first_ran);
+    EXPECT_FALSE(second_ran);
+    EXPECT_FALSE(tok.sleep(10ms));
+    EXPECT_FALSE(tok.sleep(0ms));
+
+    // Late registration runs immediately inline.
+    bool late_ran = false;
+    auto late_hook = tok.on_request([&late_ran]() noexcept { late_ran = true; });
+    EXPECT(late_ran);
+    EXPECT_FALSE(late_hook.valid());
+}
+
+TEST("stop_token::sleep wakes early and stop_hook::remove synchronizes with running callback") {
+    mthread::stop_source src;
+    auto tok = src.token();
+
+    std::atomic<bool> sleeping{false};
+    std::atomic<bool> sleep_result{true};
+    std::thread sleeper([&] {
+        sleeping.store(true, std::memory_order_release);
+        sleep_result.store(tok.sleep(5s), std::memory_order_release);
+    });
+    while (!sleeping.load(std::memory_order_acquire)) {
+        mthread::cpu_pause();
+    }
+    std::this_thread::sleep_for(5ms);
+    src.request_stop();
+    sleeper.join();
+    EXPECT_FALSE(sleep_result.load(std::memory_order_acquire));
+
+    // Concurrent stop_hook::remove() waits until an active callback finishes.
+    mthread::stop_source sync_src;
+    std::atomic<bool> entered{false};
+    std::atomic<bool> finished{false};
+    auto hook = sync_src.token().on_request([&]() noexcept {
+        entered.store(true, std::memory_order_release);
+        std::this_thread::sleep_for(15ms);
+        finished.store(true, std::memory_order_release);
+    });
+
+    std::thread stopper([&] { sync_src.request_stop(); });
+    while (!entered.load(std::memory_order_acquire)) {
+        mthread::cpu_pause();
+    }
+    hook.remove();
+    EXPECT(finished.load(std::memory_order_acquire));
+    stopper.join();
+}
+
+TEST("concurrent stop_hook destruction and request_stop are race-free") {
     for (int iter = 0; iter < 50; ++iter) {
-        mthread::inplace_stop_source src;
+        mthread::stop_source src;
         std::atomic<bool> started{false};
         std::atomic<int> count{0};
 
@@ -300,115 +261,13 @@ TEST("concurrent inplace_stop_source callback deregistration is race-free") {
         });
 
         {
-            mthread::inplace_stop_callback cb{
-                src.get_token(), [&count] { count.fetch_add(1, std::memory_order_relaxed); }};
+            auto hook = src.token().on_request(
+                [&count]() noexcept { count.fetch_add(1, std::memory_order_relaxed); });
             started.store(true, std::memory_order_release);
         }
         stopper.join();
         EXPECT_LE(count.load(), 1);
     }
-}
-
-TEST("intrusive_slist and intrusive_dlist handle singletons and splices") {
-    mthread::core::detail::intrusive_slist<slist_item, &slist_item::hook> sl;
-    slist_item s1{.id = 1};
-    slist_item s2{.id = 2};
-    slist_item s3{.id = 3};
-
-    EXPECT(sl.is_empty());
-    sl.push_back(s1);
-    EXPECT(s1.hook.is_linked());
-    EXPECT_EQ(sl.front(), &s1);
-    EXPECT_EQ(sl.back(), &s1);
-    EXPECT_EQ(sl.pop_front(), &s1);
-    EXPECT_FALSE(s1.hook.is_linked());
-    EXPECT(sl.is_empty());
-
-    sl.push_back(s2);
-    sl.push_front(s1);
-    sl.push_back(s3);
-    auto moved = sl.take_all();
-    EXPECT(sl.is_empty());
-    EXPECT_EQ(moved.pop_front(), &s1);
-    EXPECT_EQ(moved.pop_front(), &s2);
-    EXPECT_EQ(moved.pop_front(), &s3);
-    EXPECT(moved.is_empty());
-
-    mthread::core::detail::intrusive_dlist<dlist_item, &dlist_item::hook> dl;
-    dlist_item d1{.id = 10};
-    dlist_item d2{.id = 20};
-    dlist_item d3{.id = 30};
-
-    dl.push_back(d1);
-    EXPECT(d1.hook.is_linked());
-    dl.erase(d1);
-    EXPECT_FALSE(d1.hook.is_linked());
-    EXPECT(dl.is_empty());
-
-    dl.push_back(d1);
-    dl.push_back(d2);
-    dl.push_back(d3);
-    dl.erase(d2);
-    EXPECT_FALSE(d2.hook.is_linked());
-    EXPECT_EQ(dl.pop_front(), &d1);
-    EXPECT_EQ(dl.pop_back(), &d3);
-    EXPECT(dl.is_empty());
-}
-
-TEST("clock_source and task_context propagate deadlines, traces, and shields") {
-    auto& sys_clk = mthread::steady_clock();
-    EXPECT_FALSE(sys_clk.is_virtual());
-    const auto t0 = sys_clk.now();
-    const auto dl = sys_clk.deadline_after(10ms);
-    EXPECT((dl >= t0));
-
-    virtual_test_clock vclk;
-    EXPECT(vclk.is_virtual());
-    vclk.advance(100ms);
-    EXPECT((vclk.now() == mthread::clock_source::time_point{100ms}));
-
-    mthread::inplace_stop_source stop_src;
-    const mthread::task_context base{{
-        .stop_token = stop_src.get_token(),
-        .clock = &vclk,
-        .deadline = vclk.deadline_after(50ms), // 150ms
-        .trace = mthread::trace_id{99},
-        .span = mthread::span_id{1},
-    }};
-
-    // Clamps to earlier deadline (never widens beyond 150ms)
-    const auto widened = base.with_timeout(500ms);
-    EXPECT((widened.deadline() == mthread::clock_source::time_point{150ms}));
-    const auto tightened = base.with_timeout(10ms);
-    EXPECT((tightened.deadline() == mthread::clock_source::time_point{110ms}));
-
-    // Switching clock clears inherited deadline unless explicitly overridden
-    const auto switched = base.with_clock(sys_clk);
-    EXPECT_FALSE(switched.deadline().has_value());
-
-    {
-        mthread::thread_context_guard guard{base};
-        EXPECT((mthread::task_context::current().trace() == mthread::trace_id{99}));
-        stop_src.request_stop();
-        EXPECT(mthread::task_context::current().stop_token().stop_requested());
-
-        {
-            mthread::thread_cancellation_shield shield;
-            EXPECT(mthread::task_context::current().is_shielded());
-            EXPECT_FALSE(mthread::task_context::current().stop_token().stop_requested());
-        }
-        EXPECT(mthread::task_context::current().stop_token().stop_requested());
-    }
-    EXPECT((mthread::task_context::current().trace() == mthread::trace_id{0}));
-}
-
-TEST("concepts and CPOs dispatch cleanly") {
-    test_scheduler sched;
-    EXPECT((sched == test_scheduler{1}));
-    int out = 0;
-    auto op = mthread::connect(mthread::schedule(sched), test_receiver{.value_out = &out});
-    mthread::start(op);
-    EXPECT_EQ(out, 1);
 
     mthread::cpu_pause();
     mthread::cpu_yield();
@@ -417,28 +276,26 @@ TEST("concepts and CPOs dispatch cleanly") {
 }
 
 #if MTHREAD_ENABLE_DIAG
-TEST("mthread.diag formatters produce expected representations") {
-    const auto ver_str = std::format("{}", mthread::library_version());
-    EXPECT_EQ(ver_str, std::string{MTHREAD_VERSION_STRING});
+TEST("mthread.diag formatters format reworked public types") {
+    EXPECT_EQ(std::format("{}", mthread::library_version()), std::string{MTHREAD_VERSION_STRING});
+    EXPECT_EQ(std::format("{}", mthread::error{}), std::string{"ok"});
+    EXPECT_EQ(std::format("{}", mthread::error{mthread::errc::timed_out}),
+              std::string{"timed out"});
+    EXPECT_EQ(std::format("{}", mthread::errc::misuse), std::string{"misuse"});
 
-    const mthread::error ok_err;
-    EXPECT_EQ(std::format("{}", ok_err), std::string{"ok"});
-
-    const mthread::error timeout_err{mthread::errc::timed_out};
-    EXPECT_EQ(std::format("{}", timeout_err), std::string{"generic:2 (operation timed out)"});
-    EXPECT_EQ(std::format("{}", mthread::error_domain::io), std::string{"io"});
-    EXPECT_EQ(std::format("{}", mthread::errc::cancelled), std::string{"operation cancelled"});
-
-    const mthread::clock_source::time_point tp{42ns};
+    const mthread::time_point tp{42ns};
     EXPECT_EQ(std::format("{}", tp), std::string{"42ns"});
 
-    mthread::inplace_stop_source src;
-    EXPECT_EQ(std::format("{}", src.get_token()),
-              std::string{"stop_token(possible=true, requested=false)"});
+    mthread::stop_source src;
+    EXPECT_EQ(std::format("{}", src.token()),
+              std::string{"stop_token(valid=true, requested=false)"});
+    src.request_stop();
+    EXPECT_EQ(std::format("{}", src.token()),
+              std::string{"stop_token(valid=true, requested=true)"});
 
-    const mthread::task_context ctx{{.trace = mthread::trace_id{7}, .span = mthread::span_id{3}}};
-    EXPECT_EQ(std::format("{}", ctx),
-              std::string{"task_context(trace=7, span=3, deadline=none, shielded=false)"});
+    EXPECT_EQ(std::format("{}", mthread::task_state::running), std::string{"running"});
+    EXPECT_EQ(std::format("{}", mthread::pool_state::closing), std::string{"closing"});
+    EXPECT_EQ(std::format("{}", mthread::priority::high), std::string{"high"});
 }
 #endif
 
