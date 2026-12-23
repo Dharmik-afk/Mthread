@@ -1,0 +1,9 @@
+#pragma once
+
+// Preprocessor version macros must remain #defines for #if checks in consumer builds.
+// NOLINTBEGIN(modernize-macro-to-enum)
+#define MTHREAD_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define MTHREAD_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define MTHREAD_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define MTHREAD_VERSION_STRING "@PROJECT_VERSION@"
+// NOLINTEND(modernize-macro-to-enum)

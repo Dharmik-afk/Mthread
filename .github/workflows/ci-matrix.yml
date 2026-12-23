@@ -1,0 +1,57 @@
+name: CI Matrix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-matrix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu Clang 19 (Debug)
+            os: ubuntu-24.04
+            cc: clang-19
+            cxx: clang++-19
+            preset: dev
+          - name: Ubuntu Clang 19 (Release Shared)
+            os: ubuntu-24.04
+            cc: clang-19
+            cxx: clang++-19
+            preset: release
+            extra_args: -DBUILD_SHARED_LIBS=ON
+          - name: Ubuntu GCC 15 (Debug)
+            os: ubuntu-24.04
+            cc: gcc-15
+            cxx: g++-15
+            preset: dev
+          - name: macOS Clang (Debug)
+            os: macos-15
+            preset: dev
+          - name: Windows MSVC (Debug)
+            os: windows-2022
+            preset: dev
+          - name: Windows MSVC (Release Shared)
+            os: windows-2022
+            preset: release
+            extra_args: -DBUILD_SHARED_LIBS=ON
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: cmake --preset ${{ matrix.preset }} ${{ matrix.extra_args }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+      - name: Check clang-tidy (Linux Clang)
+        if: matrix.preset == 'dev' && contains(matrix.name, 'Clang 19')
+        run: clang-tidy -p build/dev tests/unit/test_bootstrap.cpp

@@ -1,0 +1,12 @@
+module;
+#include <mthread/macros.hpp>
+
+export module mthread;
+
+export import mthread.core;
+
+export namespace mthread::detail {
+
+[[nodiscard]] MTHREAD_API int umbrella_abi_version() noexcept;
+
+} // namespace mthread::detail

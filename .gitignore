@@ -1,0 +1,20 @@
+# Build artifacts and CMake generated trees
+build/
+_deps/
+.cache/
+compile_commands.json
+
+# C++23 compiled module artifacts (BMIs / PCMs)
+*.pcm
+*.bmi
+*.gcm
+*.ifc
+
+# Editor / OS clutter
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.user
+.vscode/
+.idea/

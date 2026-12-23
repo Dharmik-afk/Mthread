@@ -1,0 +1,142 @@
+#pragma once
+
+// Macro-only header: NEVER include standard library or OS headers here,
+// as this file may be #included in Global Module Fragments or import std; TUs.
+#include <mthread/version.hpp>
+
+#if defined(_WIN32) || defined(__CYGWIN__)
+#define MTHREAD_SYMBOL_EXPORT __declspec(dllexport)
+#define MTHREAD_SYMBOL_IMPORT __declspec(dllimport)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MTHREAD_SYMBOL_EXPORT __attribute__((visibility("default")))
+#define MTHREAD_SYMBOL_IMPORT __attribute__((visibility("default")))
+#else
+#define MTHREAD_SYMBOL_EXPORT
+#define MTHREAD_SYMBOL_IMPORT
+#endif
+
+#if defined(MTHREAD_SHARED)
+#if defined(MTHREAD_EXPORTS)
+#define MTHREAD_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_API
+#endif
+
+#if defined(MTHREAD_CORE_SHARED)
+#if defined(MTHREAD_CORE_EXPORTS)
+#define MTHREAD_CORE_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_CORE_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_CORE_API
+#endif
+
+#if defined(MTHREAD_DIAG_SHARED)
+#if defined(MTHREAD_DIAG_EXPORTS)
+#define MTHREAD_DIAG_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_DIAG_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_DIAG_API
+#endif
+
+#if defined(MTHREAD_MEMORY_SHARED)
+#if defined(MTHREAD_MEMORY_EXPORTS)
+#define MTHREAD_MEMORY_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_MEMORY_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_MEMORY_API
+#endif
+
+#if defined(MTHREAD_SYNC_SHARED)
+#if defined(MTHREAD_SYNC_EXPORTS)
+#define MTHREAD_SYNC_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_SYNC_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_SYNC_API
+#endif
+
+#if defined(MTHREAD_EXEC_SHARED)
+#if defined(MTHREAD_EXEC_EXPORTS)
+#define MTHREAD_EXEC_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_EXEC_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_EXEC_API
+#endif
+
+#if defined(MTHREAD_CORO_SHARED)
+#if defined(MTHREAD_CORO_EXPORTS)
+#define MTHREAD_CORO_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_CORO_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_CORO_API
+#endif
+
+#if defined(MTHREAD_SIM_SHARED)
+#if defined(MTHREAD_SIM_EXPORTS)
+#define MTHREAD_SIM_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_SIM_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_SIM_API
+#endif
+
+#if defined(MTHREAD_IO_SHARED)
+#if defined(MTHREAD_IO_EXPORTS)
+#define MTHREAD_IO_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_IO_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_IO_API
+#endif
+
+#if defined(MTHREAD_SIM_IO_SHARED)
+#if defined(MTHREAD_SIM_IO_EXPORTS)
+#define MTHREAD_SIM_IO_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_SIM_IO_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_SIM_IO_API
+#endif
+
+#if defined(MTHREAD_PAR_SHARED)
+#if defined(MTHREAD_PAR_EXPORTS)
+#define MTHREAD_PAR_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_PAR_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_PAR_API
+#endif
+
+#if defined(NDEBUG)
+#define MTHREAD_ASSERT(expr) ((void)0)
+#else
+#define MTHREAD_ASSERT(expr)                                                                       \
+    (static_cast<bool>(expr)                                                                       \
+         ? void(0)                                                                                 \
+         : ::mthread::core::detail::on_assert_fail(__FILE__, __LINE__, __func__, #expr))
+#endif
+
+#define MTHREAD_CO_TRY(var, expr)                                                                  \
+    auto _mthread_try_res_##var = (expr);                                                          \
+    if (!_mthread_try_res_##var) {                                                                 \
+        co_return ::std::unexpected(_mthread_try_res_##var.error());                               \
+    }                                                                                              \
+    auto var = ::std::move(*_mthread_try_res_##var) // NOLINT(bugprone-macro-parentheses)

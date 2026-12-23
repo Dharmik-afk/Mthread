@@ -1,0 +1,2 @@
+# ThreadSanitizer suppressions for OS/driver internals outside Mthread control.
+# Keep this file empty or strictly scoped to verified third-party/kernel false positives.

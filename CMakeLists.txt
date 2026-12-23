@@ -1,0 +1,150 @@
+cmake_minimum_required(VERSION 4.5)
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _mthread_raw_version)
+string(STRIP "${_mthread_raw_version}" MTHREAD_VERSION_STRING)
+if(NOT MTHREAD_VERSION_STRING MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+    message(FATAL_ERROR
+        "Invalid VERSION file '${CMAKE_CURRENT_SOURCE_DIR}/VERSION': '${MTHREAD_VERSION_STRING}'. "
+        "Expected strict SemVer MAJOR.MINOR.PATCH format (e.g., 0.0.1)."
+    )
+endif()
+
+project(Mthread
+    VERSION "${MTHREAD_VERSION_STRING}"
+    DESCRIPTION "C++23 modules-first multithreading, structured concurrency, and async I/O library"
+    LANGUAGES CXX
+)
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/VERSION"
+)
+
+# Guard global settings so FetchContent / add_subdirectory parents are never mutated.
+if(PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_CXX_STANDARD 23)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_EXTENSIONS OFF)
+    set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+    include(CTest)
+endif()
+
+include(GNUInstallDirs)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(StdModuleConfig)
+include(FeatureOptions)
+include(CompilerWarnings)
+include(Sanitizers)
+include(PlatformBackends)
+
+set(MTHREAD_GENERATED_SRC_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/src")
+set(MTHREAD_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/mthread/version.hpp.in"
+    "${MTHREAD_GENERATED_INCLUDE_DIR}/mthread/version.hpp"
+    @ONLY
+)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mthread/mthread.cppm.in"
+    "${MTHREAD_GENERATED_SRC_DIR}/mthread/mthread.cppm"
+    @ONLY
+)
+
+function(mthread_configure_submodule target_name export_name macro_prefix)
+    mthread_apply_feature_options(${target_name})
+    mthread_apply_warnings(${target_name})
+    mthread_apply_sanitizers(${target_name})
+    set_target_properties(${target_name} PROPERTIES EXPORT_NAME "${export_name}")
+    target_compile_definitions(${target_name}
+        PRIVATE "${macro_prefix}_EXPORTS"
+        PUBLIC "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>:${macro_prefix}_SHARED>"
+    )
+endfunction()
+
+# --- mthread.core ---
+add_library(mthread_core)
+add_library(mthread::core ALIAS mthread_core)
+
+target_sources(mthread_core
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/core/core.cppm
+    PUBLIC
+        FILE_SET HEADERS
+        BASE_DIRS include "${MTHREAD_GENERATED_INCLUDE_DIR}"
+        FILES
+            include/mthread/macros.hpp
+            "${MTHREAD_GENERATED_INCLUDE_DIR}/mthread/version.hpp"
+    PRIVATE
+        src/mthread/core/core.cpp
+)
+target_include_directories(mthread_core
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${MTHREAD_GENERATED_INCLUDE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+mthread_configure_submodule(mthread_core core MTHREAD_CORE)
+
+# --- mthread (thin umbrella module) ---
+add_library(mthread)
+add_library(mthread::mthread ALIAS mthread)
+
+target_sources(mthread
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src "${MTHREAD_GENERATED_SRC_DIR}"
+        FILES
+            "${MTHREAD_GENERATED_SRC_DIR}/mthread/mthread.cppm"
+    PRIVATE
+        src/mthread/mthread.cpp
+)
+target_link_libraries(mthread PUBLIC mthread::core)
+mthread_configure_submodule(mthread mthread MTHREAD)
+
+if(MTHREAD_BUILD_TESTS AND BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
+if(MTHREAD_INSTALL)
+    include(CMakePackageConfigHelpers)
+
+    install(TARGETS mthread_core mthread
+        EXPORT MthreadTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        FILE_SET CXX_MODULES DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Mthread/cxx-modules"
+        FILE_SET HEADERS DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
+
+    install(EXPORT MthreadTargets
+        FILE MthreadTargets.cmake
+        NAMESPACE mthread::
+        CXX_MODULES_DIRECTORY cxx-modules
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Mthread"
+    )
+
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/MthreadConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/MthreadConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Mthread"
+    )
+
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/MthreadConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}"
+        COMPATIBILITY SameMinorVersion
+    )
+
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/MthreadConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/MthreadConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Mthread"
+    )
+endif()

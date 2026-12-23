@@ -1,0 +1,42 @@
+name: CI Sanitizers & Exception-Free
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  sanitizers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan + UBSan + LSan (Clang 19)
+            cc: clang-19
+            cxx: clang++-19
+            preset: asan
+          - name: TSan (Clang 19)
+            cc: clang-19
+            cxx: clang++-19
+            preset: tsan
+          - name: No Exceptions (-fno-exceptions -fno-rtti)
+            cc: clang-19
+            cxx: clang++-19
+            preset: no-except
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        env:
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tsan.supp
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
