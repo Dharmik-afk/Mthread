@@ -47,6 +47,12 @@ configure_file(
     @ONLY
 )
 
+if(MTHREAD_ENABLE_DIAG)
+    set(MTHREAD_UMBRELLA_EXPORTS "export import mthread.diag;")
+else()
+    set(MTHREAD_UMBRELLA_EXPORTS "// mthread.diag disabled (MTHREAD_ENABLE_DIAG=OFF)")
+endif()
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mthread/mthread.cppm.in"
     "${MTHREAD_GENERATED_SRC_DIR}/mthread/mthread.cppm"
@@ -74,6 +80,13 @@ target_sources(mthread_core
         BASE_DIRS src
         FILES
             src/mthread/core/core.cppm
+            src/mthread/core/detail_cache_line.cppm
+            src/mthread/core/detail_intrusive.cppm
+            src/mthread/core/result.cppm
+            src/mthread/core/stop_token.cppm
+            src/mthread/core/clock.cppm
+            src/mthread/core/context.cppm
+            src/mthread/core/concepts.cppm
     PUBLIC
         FILE_SET HEADERS
         BASE_DIRS include "${MTHREAD_GENERATED_INCLUDE_DIR}"
@@ -82,6 +95,9 @@ target_sources(mthread_core
             "${MTHREAD_GENERATED_INCLUDE_DIR}/mthread/version.hpp"
     PRIVATE
         src/mthread/core/core.cpp
+        src/mthread/core/detail_arch.cpp
+        src/mthread/core/stop_token.cpp
+        src/mthread/core/context.cpp
 )
 target_include_directories(mthread_core
     PUBLIC
@@ -90,6 +106,28 @@ target_include_directories(mthread_core
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 mthread_configure_submodule(mthread_core core MTHREAD_CORE)
+
+set(_mthread_install_targets mthread_core)
+
+# --- mthread.diag ---
+if(MTHREAD_ENABLE_DIAG)
+    add_library(mthread_diag)
+    add_library(mthread::diag ALIAS mthread_diag)
+
+    target_sources(mthread_diag
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS src
+            FILES
+                src/mthread/diag/diag.cppm
+                src/mthread/diag/formatters.cppm
+        PRIVATE
+            src/mthread/diag/diag.cpp
+    )
+    target_link_libraries(mthread_diag PUBLIC mthread::core)
+    mthread_configure_submodule(mthread_diag diag MTHREAD_DIAG)
+    list(APPEND _mthread_install_targets mthread_diag)
+endif()
 
 # --- mthread (thin umbrella module) ---
 add_library(mthread)
@@ -105,7 +143,11 @@ target_sources(mthread
         src/mthread/mthread.cpp
 )
 target_link_libraries(mthread PUBLIC mthread::core)
+if(MTHREAD_ENABLE_DIAG)
+    target_link_libraries(mthread PUBLIC mthread::diag)
+endif()
 mthread_configure_submodule(mthread mthread MTHREAD)
+list(APPEND _mthread_install_targets mthread)
 
 if(MTHREAD_BUILD_TESTS AND BUILD_TESTING)
     add_subdirectory(tests)
@@ -114,7 +156,7 @@ endif()
 if(MTHREAD_INSTALL)
     include(CMakePackageConfigHelpers)
 
-    install(TARGETS mthread_core mthread
+    install(TARGETS ${_mthread_install_targets}
         EXPORT MthreadTargets
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"

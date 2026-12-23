@@ -54,4 +54,14 @@ jobs:
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
       - name: Check clang-tidy (Linux Clang)
         if: matrix.preset == 'dev' && contains(matrix.name, 'Clang 19')
-        run: clang-tidy -p build/dev tests/unit/test_bootstrap.cpp
+        run: >
+          clang-tidy -p build/dev
+          src/mthread/core/core.cpp
+          src/mthread/core/detail_arch.cpp
+          src/mthread/core/stop_token.cpp
+          src/mthread/core/context.cpp
+          src/mthread/diag/diag.cpp
+          src/mthread/mthread.cpp
+          tests/unit/test_bootstrap.cpp
+          tests/unit/test_layout.cpp
+          tests/unit/test_core.cpp

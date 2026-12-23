@@ -27,16 +27,25 @@ if(MTHREAD_TEST_ENV)
     list(APPEND _mtest_props PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
 endif()
 
-mtest_add_test(mthread_test_bootstrap
-    SOURCES
-        unit/test_bootstrap.cpp
-    LIBS
-        mthread::mthread
-    ${_mtest_props}
-)
-# Keep -Werror off for test targets that import external mtest modules (CMake BMI synthesis).
-mthread_apply_warnings(mthread_test_bootstrap NO_WERROR)
-mthread_apply_sanitizers(mthread_test_bootstrap)
+function(mthread_configure_mtest_target target_name source_file)
+    mtest_add_test("${target_name}"
+        SOURCES
+            "${source_file}"
+        LIBS
+            mthread::mthread
+        ${_mtest_props}
+    )
+    # Keep -Werror off for test targets that import external mtest modules (CMake BMI synthesis).
+    mthread_apply_warnings("${target_name}" NO_WERROR)
+    mthread_apply_sanitizers("${target_name}")
+    target_compile_definitions("${target_name}" PRIVATE
+        "MTHREAD_ENABLE_DIAG=$<BOOL:${MTHREAD_ENABLE_DIAG}>"
+    )
+endfunction()
+
+mthread_configure_mtest_target(mthread_test_bootstrap unit/test_bootstrap.cpp)
+mthread_configure_mtest_target(mthread_test_layout unit/test_layout.cpp)
+mthread_configure_mtest_target(mthread_test_core unit/test_core.cpp)
 
 if(MTHREAD_NO_EXCEPTIONS)
     add_executable(mthread_test_no_except_parity unit/test_no_except_parity.cpp)
@@ -52,6 +61,9 @@ if(MTHREAD_NO_EXCEPTIONS)
     else()
         target_compile_options(mthread_test_no_except_parity PRIVATE -fno-exceptions -fno-rtti)
     endif()
+    target_compile_definitions(mthread_test_no_except_parity PRIVATE
+        "MTHREAD_ENABLE_DIAG=$<BOOL:${MTHREAD_ENABLE_DIAG}>"
+    )
     mthread_apply_warnings(mthread_test_no_except_parity)
     mthread_apply_sanitizers(mthread_test_no_except_parity)
 
@@ -60,3 +72,5 @@ if(MTHREAD_NO_EXCEPTIONS)
         set_tests_properties(mthread.no_except_parity PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
     endif()
 endif()
+
+add_subdirectory(compile_fail)

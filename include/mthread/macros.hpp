@@ -140,3 +140,11 @@
         co_return ::std::unexpected(_mthread_try_res_##var.error());                               \
     }                                                                                              \
     auto var = ::std::move(*_mthread_try_res_##var) // NOLINT(bugprone-macro-parentheses)
+
+#define MTHREAD_CO_TRY_VOID(expr)                                                                  \
+    do {                                                                                           \
+        auto _mthread_try_void_res = (expr);                                                       \
+        if (!_mthread_try_void_res) {                                                              \
+            co_return ::std::unexpected(_mthread_try_void_res.error());                            \
+        }                                                                                          \
+    } while (false)

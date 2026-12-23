@@ -5,6 +5,14 @@ export module mthread.core;
 
 import std;
 
+export import :cache_line;
+export import :intrusive;
+export import :result;
+export import :stop_token;
+export import :clock;
+export import :context;
+export import :concepts;
+
 export namespace mthread {
 
 struct version_info {
@@ -24,10 +32,3 @@ struct version_info {
 }
 
 } // namespace mthread
-
-export namespace mthread::core::detail {
-
-[[noreturn]] MTHREAD_CORE_API void on_assert_fail(const char* file, int line, const char* func,
-                                                  const char* expr) noexcept;
-
-} // namespace mthread::core::detail

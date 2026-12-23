@@ -4,6 +4,7 @@ module;
 export module mthread;
 
 export import mthread.core;
+@MTHREAD_UMBRELLA_EXPORTS@
 
 export namespace mthread::detail {
 

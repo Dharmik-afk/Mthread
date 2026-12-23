@@ -38,7 +38,7 @@ Mthread/
 │
 ├── include/                               # ONLY preprocessor macros (modules cannot export macros)
 │   └── mthread/
-│       ├── macros.hpp                     # Per-target MTHREAD_*_API, MTHREAD_ASSERT, MTHREAD_CO_TRY
+│       ├── macros.hpp                     # Per-target MTHREAD_*_API, MTHREAD_ASSERT, MTHREAD_CO_TRY[_VOID]
 │       └── version.hpp.in                 # Configured MTHREAD_VERSION_* macros (zero standard headers)
 │
 ├── plan/                                  # Version-controlled roadmap, architecture & implementation guides
@@ -54,14 +54,16 @@ Mthread/
 │       │
 │       ├── core/                          # mthread.core (zero internal Mthread dependencies)
 │       │   ├── core.cppm                  # export module mthread.core;
-│       │   ├── core.cpp                   # system_clock(), on_assert_fail()
+│       │   ├── core.cpp                   # steady_clock(), error messaging/exception bridge, on_assert_fail()
 │       │   ├── concepts.cppm              # mthread.core:concepts
 │       │   ├── result.cppm                # mthread.core:result (8-byte error + std::expected + optional exception bridge)
-│       │   ├── stop_token.cppm            # mthread.core:stop_token (zero-alloc inplace_stop_source + shield + jthread bridge)
-│       │   ├── clock.cppm                 # mthread.core:clock (abstract clock_source shared by sim and io)
-│       │   ├── context.cppm               # mthread.core:context (immutable CoW task_context)
-│       │   ├── detail_cache_line.cppm     # mthread.core:cache_line (cache_aligned<T>, cpu_pause/yield)
-│       │   ├── detail_intrusive.cppm      # mthread.core:intrusive (intrusive slist/dlist)
+│       │   ├── stop_token.cppm            # mthread.core:stop_token (zero-alloc inplace_stop_source + std_stop_bridge)
+│       │   ├── stop_token.cpp             # Out-of-line inplace_stop_source state machine
+│       │   ├── clock.cppm                 # mthread.core:clock (RTTI-safe clock_source ops-table shared by sim and io)
+│       │   ├── context.cppm               # mthread.core:context (immutable task_context + TLS thread guards)
+│       │   ├── context.cpp                # DSO-safe thread_local task_context::current() & guards
+│       │   ├── detail_cache_line.cppm     # mthread.core:cache_line (cache_aligned<T>, cpu_pause/yield, assert hook)
+│       │   ├── detail_intrusive.cppm      # mthread.core:intrusive (spin_backoff, intrusive slist/dlist)
 │       │   └── detail_arch.cpp            # GMF intrinsics (x86 _mm_pause, ARM yield)
 │       │
 │       ├── memory/                        # mthread.memory (allocators & lock-free SMR)
@@ -143,6 +145,7 @@ Mthread/
 │       │
 │       ├── diag/                          # mthread.diag (diagnostics, tracing & observability)
 │       │   ├── diag.cppm                  # export module mthread.diag;
+│       │   ├── diag.cpp                   # diag_abi_version() shared-library export anchor
 │       │   ├── stacktrace.cppm            # mthread.diag:stacktrace (std::stacktrace + fallback)
 │       │   ├── deadlock_detector.cppm     # mthread.diag:deadlock (lock-order graph + worker stall watchdog)
 │       │   ├── deadlock_detector.cpp
@@ -217,7 +220,7 @@ Mthread/
 | Parking | `detail_eventcount` | Bridges lock-free queues and OS sleep (`std::atomic::wait`) with zero lost wakeups and no mutex on the fast path. |
 | Serialization | `exec/strand` | Runs stateful workloads sequentially across a work-stealing pool without blocking mutexes across `co_await`. |
 | Low-Contention | `seqlock`, `sharded_counter`, `single_flight`, `spinlock` | Eliminates cache-line bouncing on counters, gives lock-free reads for snapshots, and collapses thundering-herd duplicate requests. |
-| Context & Safety | `task_context`, `inplace_stop_source`, `cancellation_shield`, `async_drop` | Propagates deadlines/allocators/trace IDs across thread hops with zero allocations on scopes and prevents shutdown from aborting critical rollbacks. |
+| Context & Safety | `task_context`, `inplace_stop_source`, `thread_cancellation_shield`, `async_drop` | Propagates deadlines/allocators/trace IDs across thread hops with zero allocations on scopes and prevents shutdown from aborting critical rollbacks. |
 | I/O Completeness | `buffer`, `dns`, `ipc`, `process`, `mthread.sim.io` | Supports registered zero-copy `io_uring` buffer pools, non-blocking DNS/IPC/subprocesses, runtime `epoll` fallback, and deterministic network simulation. |
 | Verification & DX | `specs/` (TLA+), `tests/model_check/` (GenMC), `tools/` | Exhaustively checks weak-memory atomics beyond TSan and exposes suspended coroutine chains in GDB/LLDB/Natvis. |
 
@@ -240,7 +243,7 @@ Mthread/
 - **Zero-Alloc `inplace_stop_source` & `task_context`**: Intrusive P2300-style stop source replaces heap-allocated `std::stop_source`, bridged to `std::stop_token` only at `std::jthread` boundaries.
 
 ### D. Completion I/O & Simulation Inversion
-- `clock_source` lives in `mthread.core`.
+- `clock_source` and `clock_source_base` live in `mthread.core` using a non-virtual ops table so implementations work identically across `-fno-rtti` libraries and RTTI-enabled consumers.
 - `mthread.io:driver` exports pure-C++23 `io_backend` and `io_op_base`; OS backends (`linux_uring.cpp`, `linux_epoll.cpp`, `bsd_kqueue.cpp`, `win_iocp.cpp`) are `PRIVATE` `.cpp` units, with runtime `ENOSYS`/`EPERM` fallback from `io_uring` to `epoll`.
 - `mthread.sim.io` plugs `sim_io_backend` + `virtual_clock` into `io_context` so real `tcp_stream`, `timer`, and echo code run unchanged under fault injection.
 

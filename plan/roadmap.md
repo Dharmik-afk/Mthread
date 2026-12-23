@@ -9,18 +9,18 @@ Mthread follows a strict bottom-up, verification-first progression: every layer 
 - **Deliverables**: Root `VERSION`, `CMakeLists.txt` (`CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_SCAN_FOR_MODULES ON`, `FILE_SET CXX_MODULES`), `CMakePresets.json` (Ninja-only), `cmake/StdModuleConfig.cmake`, `cmake/CompilerWarnings.cmake`, `cmake/Sanitizers.cmake`, `cmake/FeatureOptions.cmake`, `cmake/PlatformBackends.cmake`, `include/mthread/macros.hpp`, bootstrap `mthread.core` + umbrella `mthread` modules, [Mtest](https://github.com/Dharmik-afk/Mtest.git) smoke test, and `ci-matrix.yml` / `ci-sanitizers.yml`.
 - **Exit Gate**: Local `dev`, `release`, `asan`, `no-except`, `release-shared`, `clang-format`, and `clang-tidy` checks pass; GitHub Actions `ci-matrix.yml` and `ci-sanitizers.yml` pass across Linux, macOS, and Windows (`Clang 19.1+`, `GCC 15+` Linux / `16+` macOS, `MSVC 14.36+`).
 
-### `v0.0.2` — Core Foundations (`mthread.core`, `mthread.diag:formatters`)
+### `v0.0.2` — Core Foundations (`mthread.core`, `mthread.diag:formatters`) *(Completed Locally)*
 - **Goal**: Establish zero-dependency vocabulary types, hardware layout discipline, and zero-allocation cancellation primitives.
 - **Deliverables**:
-  - `mthread.core:concepts` (`scheduler`, `sender`, `receiver`, `operation_state`, `awaitable`, `async_stream`, `stop_token_like`)
-  - `mthread.core:result` (8-byte trivially copyable `mthread::error`, `result<T> = std::expected<T, error>`, optional exception bridge)
-  - `mthread.core:stop_token` (zero-alloc `inplace_stop_source`, `inplace_stop_token`, `inplace_stop_callback`, `linked_stop_source`, `cancellation_shield`, `std_stop_bridge`)
-  - `mthread.core:clock` (`clock_source` interface shared by `mthread.sim` and `mthread.io`)
-  - `mthread.core:context` (immutable CoW `task_context`)
-  - `mthread.core:cache_line` (`cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`), `mthread.core:intrusive` (`intrusive_slist`, `intrusive_dlist`), `detail_arch.cpp` (x86 `_mm_pause` / ARM `yield`)
-  - `mthread.diag:formatters` (`std::formatter` specializations)
-  - `tests/unit/test_layout.cpp`, `scripts/check_cache_lines.py`, `.github/workflows/ci-layout-audit.yml`, and `tests/compile_fail/` concept diagnostics.
-- **Exit Gate**: `scripts/check_cache_lines.py` wired into `ci-layout-audit.yml`; `test_layout.cpp` verifies offsets at compile time; `tests/compile_fail/` verifies concept error clarity; zero unintended heap allocations in `mthread.core`.
+  - `mthread.core:concepts` (`scheduler`, `sender`, `receiver`, `operation_state`, `awaitable`, `async_stream`, `stop_token_like`, and member-first P2300 CPOs)
+  - `mthread.core:result` (8-byte trivially copyable lock-free `mthread::error`, `errc`, `error_domain`, `result<T> = std::expected<T, error>`, `from_errno`/`from_system`, non-aliasing `format_message`/`message`, `MTHREAD_CO_TRY_VOID`, and optional `#if !MTHREAD_NO_EXCEPTIONS` `error_exception`/`value_or_throw`/`error_from_current_exception`)
+  - `mthread.core:stop_token` (zero-alloc `never_stop_token`, `inplace_stop_source`, `inplace_stop_token`, `inplace_stop_callback`, `stop_callback_for_t`, `linked_stop_source`, `std_stop_bridge`, plus `stop_token.cpp`)
+  - `mthread.core:clock` (RTTI-safe non-virtual ops-table `clock_source`, `clock_source_base`, and `steady_clock()`)
+  - `mthread.core:context` (`trace_id`, `span_id`, `task_context_settings`, immutable `task_context`, `thread_context_guard`, `thread_cancellation_shield`, plus `context.cpp`)
+  - `mthread.core:cache_line` (`cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `on_assert_fail()`), `mthread.core:intrusive` (`spin_backoff`, `intrusive_slist`, `intrusive_dlist`), `detail_arch.cpp` (x86 `_mm_pause` / ARM `yield`)
+  - `mthread.diag:formatters` (`std::formatter` specializations) in `mthread.diag` (conditionally re-exported by umbrella `mthread` when `MTHREAD_ENABLE_DIAG=ON`)
+  - `tests/unit/test_layout.cpp`, `tests/unit/test_core.cpp`, `tests/unit/test_no_except_parity.cpp` (zero-alloc parity), `scripts/check_cache_lines.py`, `.github/workflows/ci-layout-audit.yml`, and `tests/compile_fail/` misuse + concept diagnostics.
+- **Exit Gate**: `scripts/check_cache_lines.py` wired into `ci-layout-audit.yml`; `test_layout.cpp` verifies offsets at compile time; `tests/compile_fail/` verifies misuse and concept error clarity; zero unintended heap allocations in `mthread.core`; local `dev`, `release`, `asan`, `no-except`, `release-shared`, `no-diag`, `cmake --install`, `clang-format`, and `clang-tidy` checks pass.
 
 ### `v0.0.3` — Sync Primitives & Stacktrace Seed (`mthread.sync` basics, `mthread.diag:stacktrace`)
 - **Goal**: Ship thread-safe building blocks needed by the runtime itself.

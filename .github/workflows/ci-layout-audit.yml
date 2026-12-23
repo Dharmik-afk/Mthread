@@ -1,0 +1,26 @@
+name: CI Layout & Hygiene Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  layout-audit:
+    name: Cache-Line & Module Hygiene Audit (Ubuntu Clang 19)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run static cache-line & module hygiene audit
+        run: python3 scripts/check_cache_lines.py
+      - name: Configure
+        env:
+          CC: clang-19
+          CXX: clang++-19
+        run: cmake --preset dev
+      - name: Build layout test
+        run: cmake --build --preset dev --target mthread_test_layout
+      - name: Run layout test
+        run: ctest --preset dev -R '^mthread\.layout' --output-on-failure
