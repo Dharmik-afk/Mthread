@@ -15,7 +15,7 @@ Mthread pairs an ergonomic, value-and-handle C++23 public API (`result<T>`, `dea
 ### `v0.1.0` — Reworked Public API, Sync Primitives, Worker Pool & Examples
 - **Goal**: Ship the complete reworked public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, umbrella `mthread`, and `examples/` with full `-fno-exceptions -fno-rtti` parity, move-only support, and race-free synchronization/pool internals.
 
-### `v0.1.1-beta` — Unified Public API (`deadline`, `guarded<T>`, `scope`, Move-Only Handles) *(Current)*
+### `v0.1.1` — Unified Public API (`deadline`, `guarded<T>`, `scope`, Move-Only Handles) *(Current)*
 - **Goal**: Unify the `v0.1.0` surface around direct construction / `T::create()`, plain verbs + `_in(deadline, stop_token)` + `try_hold()`, move-only handles, non-`const` mutating methods, `guarded<T>`, structured `task_scope`, `MTHREAD_REQUIRE` contract enforcement, and GMF-quarantined OS thread launching (`pthread_create` / `_beginthreadex`) with `-fno-exceptions` `resource_exhausted` reporting.
 - **Deliverables**:
   - `mthread.core`:
@@ -40,7 +40,8 @@ Mthread pairs an ergonomic, value-and-handle C++23 public API (`result<T>`, `dea
 - **Exit Gate**: All presets (`dev`, `release`, `asan`, `no-except`, `release-shared`, `no-diag`, and `tsan` in CI), `mthread.death.*`, `mthread.update_example`, all 4 examples, `cmake --install`, `scripts/check_cache_lines.py`, `clang-format --dry-run --Werror`, and `clang-tidy --warnings-as-errors='*'` pass cleanly.
 
 ### `v0.1.5` — Sync Extensions, Work-Stealing Pool, Eventcount & Thread Affinity
-- **Goal**: Add extra sync primitives (`rw_lock`, `latch`, `barrier`, `sharded_counter`), `mthread.diag:stacktrace`, and upgrade `worker_pool` internals to a lock-free work-stealing scheduler without breaking the `v0.1.0` public API.
+- **Goal**: Add extra sync primitives (`rw_lock`, `latch`, `barrier`, `sharded_counter`), `mthread.diag:stacktrace`, and upgrade `worker_pool` internals to a lock-free work-stealing scheduler without breaking the `v0.1.1` public API.
+- **Pre-rewrite note**: Because `v0.1.1` reworked the public API right after `v0.1.0`, dogfood the current surface in a small real program and smooth out any API friction before rewriting scheduler internals.
 - **Deliverables**: Chase-Lev work-stealing deque with 3-hop LIFO fast-slot, sharded priority injection lanes with aging, 3-stage spin/yield/park via `eventcount`, randomized `xoshiro128++` victim selection, `detail_affinity.cpp` (`sched_setaffinity(gettid())` on Android, `pthread_setaffinity_np` on Linux, `SetThreadGroupAffinity` on Windows, optional `libnuma`), `mthread.diag:stacktrace` (gated by `MTHREAD_HAS_STD_STACKTRACE`), and `benchmarks/bench_pool_scaling.cpp`.
 - **Exit Gate**: TLA+ proofs (`specs/chase_lev_deque.tla`, `specs/eventcount.tla`) and GenMC weak-memory checks pass; zero thread leaks under ASan/TSan across `close()`/`stop()`/RAII drop.
 

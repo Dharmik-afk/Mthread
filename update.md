@@ -1,6 +1,6 @@
 # Mthread Public API Update
 
-Status: **implemented in `v0.1.1-beta`**, replacing the public surface of `v0.1.0`.
+Status: **implemented in `v0.1.1`**, replacing the public surface of `v0.1.0`.
 Scope: `mthread.core`, `mthread.sync`, `mthread.exec` (and the formatter split with `mthread.diag`).
 Non-goals: new subsystems (`mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.par`), scheduler internals, lock-free deques.
 
@@ -697,4 +697,4 @@ Each phase must build and pass `dev`, `release`, `asan` and `no-except` before t
 4. **`hold()` terminates on re-entry in release builds.** The alternative is to document a deadlock.
 5. **`close()` cancels not-yet-running timers.** Required so destruction cannot hang on `run_every` or far-future `run_after`.
 6. **No automatic sibling cancellation in scopes.** Predictable, at the price of one explicit `cancel_all()`.
-7. **Version number.** Tagged as **`v0.1.1-beta`** (`VERSION` = `0.1.1` per strict SemVer CMake rules), preserving `v0.1.5` and `v0.2.0` on the roadmap.
+7. **Version number.** Tagged as **`v0.1.1`** (`VERSION` = `0.1.1` per strict SemVer CMake rules), preserving `v0.1.5` and `v0.2.0` on the roadmap.

@@ -155,6 +155,21 @@ TEST("worker_pool runs priorities, timers, post, close, stop, and misuse detecti
     auto bad_repeat_res = bad_repeat.get();
     EXPECT(!bad_repeat_res && bad_repeat_res.error() == mthread::errc::invalid_argument);
 
+    // Repeating task waits one interval before its first tick (unless interval == 0).
+    {
+        std::atomic<int> delayed_ticks{0};
+        auto delayed_ticker = pool.run_every(200ms, [&] {
+            delayed_ticks.fetch_add(1, std::memory_order_relaxed);
+        });
+        std::this_thread::sleep_for(20ms);
+        EXPECT_EQ(delayed_ticks.load(std::memory_order_relaxed), 0);
+        delayed_ticker.cancel();
+        auto delayed_end = delayed_ticker.get();
+        EXPECT(!delayed_end && delayed_end.error() == mthread::errc::cancelled);
+        EXPECT((delayed_ticker.state() == mthread::task_state::cancelled));
+        EXPECT_EQ(delayed_ticks.load(std::memory_order_relaxed), 0);
+    }
+
     // Repeating task stays non-final across ticks until cancelled.
     std::atomic<int> ticks{0};
     auto ticker =

@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.1.1-beta` (`VERSION` `0.1.1`, unified public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters`, umbrella `mthread`, and `examples/`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.1.1` (`VERSION` `0.1.1`, unified public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters`, umbrella `mthread`, and `examples/`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,7 +13,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.1.1-beta`) vs. Planned Roadmap (`v0.1.5`–`v1.0.0`):**
+> **Current State (`v0.1.1`) vs. Planned Roadmap (`v0.1.5`–`v1.0.0`):**
 > `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/check_cache_lines.py` exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
@@ -219,7 +219,7 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
 | `plan/implementation-guide.md` | Medium | CMake 4.5+ module rules, `Mtest` / `-fno-exceptions` / cross-RTTI rules, local Android Clang probe findings, and verification commands. |
 | `README.md` | Medium | User-facing project overview, implemented module catalog, requirements, quick example, and build/run instructions. |
 | `CONTRIBUTING.md` | Medium | Contributor guidelines covering `import std;`, GMF quarantine, explicit `inline`, RTTI safety, formatting, and `clang-tidy`. |
-| `CHANGELOG.md` | Medium | Keep-a-Changelog release history documenting `v0.1.0`, `v0.0.2-alpha`, and `v0.0.1`. |
+| `CHANGELOG.md` | Medium | Keep-a-Changelog release history; authoritative record of released changes. Read the file itself for the versions it covers. |
 | `SECURITY.md` | Low | Private vulnerability reporting instructions and expected triage timeline. |
 | `LICENSE` | Low | Apache License v2.0 with LLVM Exceptions text governing repository distribution. |
 | `.clang-format` | Low | LLVM-based C++23 formatting configuration (4-space indent, 100-column limit, `Attach` braces, left pointer alignment). |
@@ -293,3 +293,4 @@ Before finishing any change:
 3. Run `ctest --preset dev --output-on-failure` (plus `release`, `asan`, `no-except`, and `build/release-shared` when modifying CMake, module interfaces, macros, or runtime/concurrency behavior).
 4. Verify modified `.md`/`.cmake`/`.yml`/C++ files comply with `.editorconfig` (LF endings, final newline, no trailing whitespace).
 5. Synchronize [README.md](README.md), [CHANGELOG.md](CHANGELOG.md), [plan/](plan/README.md), and `AGENTS.md` whenever modules, targets, options, or commands change.
+6. Do not judge a file's contents from its description in this inventory. Open the file before reporting what it contains or lacks; if it is unavailable, say it is unverified.

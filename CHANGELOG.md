@@ -5,9 +5,9 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.1-beta] - 2026-12-24
+## [0.1.1] - 2026-12-24
 
-Prerelease tag `v0.1.1-beta` (`VERSION` is `0.1.1` per strict SemVer `MAJOR.MINOR.PATCH` CMake rules) implementing the unified public API update across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, tests, and examples.
+Official `v0.1.1` release (`VERSION` `0.1.1`) unifying the public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, tests, and examples, with consumer packaging and scheduler fixes.
 
 ### Added
 - `mthread.core:time`: `deadline` (implicit from any `std::chrono::duration`, shareable across calls, saturating) and count-up `stopwatch`.
@@ -25,11 +25,23 @@ Prerelease tag `v0.1.1-beta` (`VERSION` is `0.1.1` per strict SemVer `MAJOR.MINO
 - Updated `task_state` to `{pending, running, completed, cancelled, failed}`, `task::get()` / `get_in()` to single-consume, `~task()` to cancel unstarted `pending` tasks immediately without waiting on pool queues, `mthread::run` / `pool.run*` to accept plain return types while unwrapping `result<U>` (preserving `std::expected<T, E>`), and `worker_pool::run*` to return pre-failed `task` objects on closed/exhausted pools or negative `run_every` intervals.
 - Updated `stop_source::request_stop()` to return `bool`, `stop_source::requested()` to `stop_requested()`, `stop_token::sleep()` to take `deadline`, and `worker_pool::stop()` to return `void` and safely initiate stopping from pool worker threads without joining.
 - Updated `examples/01`–`04`, `README.md`, `plan/`, and `AGENTS.md`.
+- Updated `worker_pool::run_every()` to wait one `interval` before its first tick via the scheduled min-heap (preserving immediate execution when `interval <= 0`).
+
+### Fixed
+- `cmake/MthreadConfig.cmake.in`: added `if(NOT WIN32) find_dependency(Threads) endif()` so downstream `find_package(Mthread CONFIG REQUIRED)` consumers resolve `Threads::Threads` transitively without manual `find_package(Threads REQUIRED)`.
 
 ### Removed
 - `wait_options`, `core::detail::wait_with_options()`, `stop_source::requested()`, `stop_token::sleep(duration)` template, public `error::code` field.
 - `make_lock()`, `make_limit()`, `make_queue()`, `make_event()`, `mthread::workers()`, `event::wait() -> result<bool>`.
 - Copyable `task<T>`, repeatable `task::wait()`, `task::stop()`, and `std::formatter<errc>` / `std::formatter<error>` from `mthread.diag:formatters`.
+
+### Upgrading from 0.1.0
+Pre-1.0 breaking change with no deprecated aliases:
+- **Factories → constructors / `create()`**: Replace `make_lock()`, `make_event()`, `make_limit(n)`, `make_queue<T>(n)`, and `mthread::workers(n)` with `lock{}`, `event{}`, `limit(n)` / `limit::create(n)`, `queue<T>(n)` / `queue<T>::create(n)`, and `worker_pool(n)` / `worker_pool::create(n)`.
+- **Waits & timeouts**: Replace `wait_options{.timeout = d, .stop = tok}` with plain verbs (`hold()`, `get()`, `put(v)`, `await()`) taking an optional trailing `stop_token`, `_in(deadline, tok)` for bounded waits, and `try_hold()` for non-blocking attempts.
+- **Events & tasks**: `event::wait(opts) -> result<bool>` is now `await()` / `await_in()` returning `result<void>`. `task<T>` is now move-only with single-consume `get()` / `get_in()` (replacing `wait()`), and `worker_pool::run*()` returns `task<R>` directly (failures surface via `get()`).
+- **Stop & errors**: `stop_source::requested()` is now `stop_requested()`, `request_stop()` returns `bool`, `error::code` is now `error::code()`, and `std::formatter<errc>` / `std::formatter<error>` moved from `mthread.diag` to `mthread.core`.
+- **Full table**: See Section 6 of `update.md`.
 
 ## [0.1.0] - 2026-12-23
 

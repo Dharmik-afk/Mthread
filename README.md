@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.1.1-beta** (`VERSION` `0.1.1`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
+Currently at **v0.1.1** (`VERSION` `0.1.1`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
 
 ### Implemented Modules
 

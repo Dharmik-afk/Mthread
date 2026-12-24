@@ -671,10 +671,19 @@ result<void> enqueue_repeating(const std::shared_ptr<pool_shared>& pool, duratio
         if (pool->state != pool_state::open) {
             return fail(pool->closed_or_exhausted_error());
         }
-        item.seq = pool->next_seq++;
-        pool->ready.push_back(std::move(item));
+        const auto seq = pool->next_seq++;
+        item.seq = seq;
+        if (interval <= duration::zero()) {
+            pool->ready.push_back(std::move(item));
+            pool->cv.notify_one();
+            return ok();
+        }
+        const auto run_at = core::detail::saturating_deadline(enqueued_at, interval);
+        pool->scheduled.push_back(
+            scheduled_item{.run_at = run_at, .seq = seq, .item = std::move(item)});
+        std::ranges::push_heap(pool->scheduled, scheduled_min_heap_cmp{});
     }
-    pool->cv.notify_one();
+    pool->cv.notify_all();
     return ok();
 }
 

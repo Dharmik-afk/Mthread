@@ -15,7 +15,7 @@ This directory stores the authoritative engineering roadmap, C++23 modules-first
 | `v0.0.1` | Bootstrap & `import std;` Proof-of-Life | Completed & Verified Locally | `v0.0.1` (`5e0b651`) |
 | `v0.0.2-alpha` | Initial Core Foundations Prerelease (superseded by `v0.1.0` API rework) | Prerelease Tag | `v0.0.2-alpha` (`060eec0`) |
 | `v0.1.0` | Reworked Public API, Sync, Worker Pool & Examples (`mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, `examples/`) | Completed & Verified Locally | `v0.1.0` |
-| `v0.1.1-beta` | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, `_in`/`try_hold`, move-only handles, `MTHREAD_REQUIRE`, `os_thread`) | Completed & Verified Locally | `v0.1.1-beta` |
+| `v0.1.1` | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, `_in`/`try_hold`, move-only handles, `MTHREAD_REQUIRE`, `os_thread`) | Completed & Released | `v0.1.1` |
 | `v0.1.5` | Sync Extensions, Work-Stealing Pool, Eventcount & Thread Affinity | Planned | — |
 | `v0.2.0` | Slab Allocator, EBR & Lock-Free Channels (`mthread.memory`, `mthread.sync`) | Planned | — |
 | `v0.2.5` | Hazard Pointers & Simulation Core (`mthread.memory`, `mthread.sim`) | Planned | — |
