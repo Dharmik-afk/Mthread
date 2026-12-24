@@ -1,0 +1,58 @@
+#include <mthread/macros.hpp>
+
+import std;
+import mthread;
+
+// NOLINTNEXTLINE(bugprone-exception-escape) -- pure termination test harness
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        return 0;
+    }
+    const std::string_view test_case{argv[1]};
+
+    if (test_case == "lock_hold_reentry") {
+        mthread::lock lk;
+        [[maybe_unused]] auto g1 = lk.hold();
+        [[maybe_unused]] auto g2 = lk.hold();
+        return 0;
+    }
+    if (test_case == "guarded_with_reentry") {
+        mthread::guarded<int> g{1};
+        (void)g.with([&](int&) { return g.load(); });
+        return 0;
+    }
+    if (test_case == "limit_zero") {
+        [[maybe_unused]] mthread::limit lim{0};
+        return 0;
+    }
+    if (test_case == "queue_zero") {
+        [[maybe_unused]] mthread::queue<int> q{0};
+        return 0;
+    }
+    if (test_case == "moved_from_lock") {
+        mthread::lock a;
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto g = a.hold();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_pool") {
+        mthread::worker_pool a{1};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto st = a.state();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_task") {
+        auto a = mthread::run([] {});
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] bool done = a.done();
+        (void)b.get();
+        return 0;
+    }
+
+    return 0;
+}

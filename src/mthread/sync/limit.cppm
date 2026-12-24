@@ -56,19 +56,30 @@ private:
 
 class limit {
 public:
-    inline limit() noexcept = default;
+    explicit MTHREAD_SYNC_API limit(std::size_t slots);
+    inline ~limit() noexcept = default;
 
-    [[nodiscard]] MTHREAD_SYNC_API result<limit_guard> hold(const wait_options& opts = {}) const;
+    limit(const limit&) = delete;
+    limit& operator=(const limit&) = delete;
+
+    inline limit(limit&&) noexcept = default;
+    inline limit& operator=(limit&&) noexcept = default;
+
+    [[nodiscard]] static MTHREAD_SYNC_API result<limit> create(std::size_t slots);
+
+    [[nodiscard]] MTHREAD_SYNC_API limit_guard hold();
+    [[nodiscard]] inline result<limit_guard> hold(const stop_token& st) {
+        return hold_in(deadline::never(), st);
+    }
+    [[nodiscard]] MTHREAD_SYNC_API result<limit_guard> hold_in(deadline d,
+                                                               const stop_token& st = {});
+    [[nodiscard]] MTHREAD_SYNC_API std::optional<limit_guard> try_hold();
 
 private:
-    friend MTHREAD_SYNC_API result<limit> make_limit(std::size_t n);
-
     explicit inline limit(std::shared_ptr<sync::detail::limit_state> state) noexcept
         : state_(std::move(state)) {}
 
     std::shared_ptr<sync::detail::limit_state> state_;
 };
-
-[[nodiscard]] MTHREAD_SYNC_API result<limit> make_limit(std::size_t n);
 
 } // namespace mthread

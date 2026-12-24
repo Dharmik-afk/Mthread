@@ -134,6 +134,11 @@
          : ::mthread::core::detail::on_assert_fail(__FILE__, __LINE__, __func__, #expr))
 #endif
 
+#define MTHREAD_REQUIRE(expr)                                                                      \
+    (static_cast<bool>(expr)                                                                       \
+         ? void(0)                                                                                 \
+         : ::mthread::core::detail::on_assert_fail(__FILE__, __LINE__, __func__, #expr))
+
 #define MTHREAD_CO_TRY(var, expr)                                                                  \
     auto _mthread_try_res_##var = (expr);                                                          \
     if (!_mthread_try_res_##var) {                                                                 \

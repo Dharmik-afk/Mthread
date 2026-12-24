@@ -55,6 +55,7 @@ clang-tidy --warnings-as-errors='*' -p build/dev \
   src/mthread/core/detail_arch.cpp \
   src/mthread/core/stop.cpp \
   src/mthread/sync/sync.cpp \
+  src/mthread/exec/os_thread.cpp \
   src/mthread/exec/exec.cpp \
   src/mthread/diag/diag.cpp \
   src/mthread/mthread.cpp \
@@ -62,6 +63,8 @@ clang-tidy --warnings-as-errors='*' -p build/dev \
   tests/unit/test_layout.cpp \
   tests/unit/test_core.cpp \
   tests/unit/test_sync.cpp \
-  tests/unit/test_exec.cpp
+  tests/unit/test_exec.cpp \
+  tests/unit/test_death.cpp \
+  tests/unit/test_update_example.cpp
 clang-tidy --warnings-as-errors='*' -p build/no-except tests/unit/test_no_except_parity.cpp
 ```

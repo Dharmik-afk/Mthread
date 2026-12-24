@@ -49,6 +49,47 @@ mthread_configure_mtest_target(mthread_test_core unit/test_core.cpp)
 mthread_configure_mtest_target(mthread_test_sync unit/test_sync.cpp)
 mthread_configure_mtest_target(mthread_test_exec unit/test_exec.cpp)
 
+add_executable(mthread_test_update_example unit/test_update_example.cpp)
+target_link_libraries(mthread_test_update_example PRIVATE mthread::mthread)
+mthread_apply_feature_options(mthread_test_update_example)
+mthread_apply_warnings(mthread_test_update_example)
+mthread_apply_sanitizers(mthread_test_update_example)
+add_test(NAME mthread.update_example COMMAND mthread_test_update_example)
+if(MTHREAD_TEST_ENV)
+    set_tests_properties(mthread.update_example PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
+endif()
+
+add_executable(mthread_test_death unit/test_death.cpp)
+target_link_libraries(mthread_test_death PRIVATE mthread::mthread)
+mthread_apply_feature_options(mthread_test_death)
+mthread_apply_warnings(mthread_test_death)
+mthread_apply_sanitizers(mthread_test_death)
+
+foreach(_death_case IN ITEMS
+    lock_hold_reentry
+    guarded_with_reentry
+    limit_zero
+    queue_zero
+    moved_from_lock
+    moved_from_pool
+    moved_from_task
+)
+    add_test(
+        NAME "mthread.death.${_death_case}"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DTEST_EXE=$<TARGET_FILE:mthread_test_death>"
+            "-DDLL_DIR=$<TARGET_FILE_DIR:mthread>"
+            "-DCASE_NAME=${_death_case}"
+            "-DEXPECTED_REGEX=Mthread assertion failed:"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/unit/run_death_test.cmake"
+    )
+    if(MTHREAD_TEST_ENV)
+        set_tests_properties("mthread.death.${_death_case}" PROPERTIES
+            ENVIRONMENT "${MTHREAD_TEST_ENV}"
+        )
+    endif()
+endforeach()
+
 if(MTHREAD_NO_EXCEPTIONS)
     add_executable(mthread_test_no_except_parity unit/test_no_except_parity.cpp)
     target_link_libraries(mthread_test_no_except_parity PRIVATE mthread::mthread)

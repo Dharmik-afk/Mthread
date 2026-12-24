@@ -19,6 +19,8 @@ static_assert(alignof(mthread::error) == 1);
 static_assert(std::is_trivially_copyable_v<mthread::error>);
 static_assert(std::is_standard_layout_v<mthread::error>);
 static_assert(std::atomic<mthread::error>::is_always_lock_free);
+static_assert(mthread::error{mthread::errc::closed}.code() == mthread::errc::closed);
+static_assert(mthread::error{mthread::errc::closed} == mthread::errc::closed);
 
 static_assert(std::is_trivially_copyable_v<mthread::errc>);
 static_assert(std::is_trivially_copyable_v<mthread::task_state>);
@@ -26,6 +28,10 @@ static_assert(std::is_trivially_copyable_v<mthread::pool_state>);
 static_assert(std::is_trivially_copyable_v<mthread::priority>);
 static_assert(std::is_trivially_copyable_v<mthread::duration>);
 static_assert(std::is_trivially_copyable_v<mthread::time_point>);
+static_assert(std::is_trivially_copyable_v<mthread::deadline>);
+static_assert(std::is_trivially_copyable_v<mthread::stopwatch>);
+static_assert(sizeof(mthread::deadline) == sizeof(mthread::time_point));
+static_assert(sizeof(mthread::stopwatch) == sizeof(mthread::time_point));
 
 static_assert(sizeof(mthread::core::detail::unique_fn<void() noexcept>) <=
               mthread::cache_line_size);
@@ -49,6 +55,10 @@ TEST("error and cache_aligned hardware layout contracts hold") {
     EXPECT_EQ(sizeof(mthread::error), std::size_t{1});
     EXPECT_EQ(alignof(mthread::error), std::size_t{1});
     EXPECT(std::atomic<mthread::error>::is_always_lock_free);
+    EXPECT((mthread::error{mthread::errc::timed_out}.code() == mthread::errc::timed_out));
+    EXPECT((mthread::error{mthread::errc::timed_out} == mthread::errc::timed_out));
+    EXPECT_EQ(sizeof(mthread::deadline), sizeof(mthread::time_point));
+    EXPECT_EQ(sizeof(mthread::stopwatch), sizeof(mthread::time_point));
     EXPECT_EQ(sizeof(mthread::cache_aligned<std::atomic<std::uint64_t>>), mthread::cache_line_size);
 
     padded_counters counters;

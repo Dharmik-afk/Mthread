@@ -26,10 +26,10 @@ struct stop_state {
         return requested;
     }
 
-    void request_stop() noexcept {
+    bool request_stop() noexcept {
         std::unique_lock lk(mtx);
         if (requested) {
-            return;
+            return false;
         }
         requested = true;
         runner_thread = std::this_thread::get_id();
@@ -52,6 +52,7 @@ struct stop_state {
 
         runner_thread = {};
         cv.notify_all();
+        return true;
     }
 
     std::uint64_t register_callback(unique_fn<void() noexcept> fn) {
@@ -85,18 +86,18 @@ struct stop_state {
         }
     }
 
-    [[nodiscard]] bool sleep_for(duration dur) noexcept {
-        if (dur <= duration::zero()) {
-            return !is_requested();
-        }
-        const auto deadline = saturating_deadline(clock::now(), dur);
+    [[nodiscard]] bool sleep_until(time_point when) noexcept {
         std::unique_lock lk(mtx);
         while (!requested) {
+            if (when == time_point::max()) {
+                cv.wait(lk);
+                continue;
+            }
             const auto now = clock::now();
-            if (now >= deadline) {
+            if (now >= when) {
                 break;
             }
-            const auto slice = std::min(deadline - now, duration{std::chrono::hours{24}});
+            const auto slice = std::min(when - now, duration{std::chrono::hours{24}});
             (void)cv.wait_until(lk, now + slice, [&] { return requested; });
         }
         return !requested;
@@ -139,25 +140,30 @@ bool stop_token::requested() const noexcept {
     return state_ ? state_->is_requested() : false;
 }
 
-bool stop_token::sleep_ns(duration dur) const noexcept {
+bool stop_token::sleep(deadline d) const noexcept {
     if (!state_) {
-        if (dur > duration::zero()) {
-            std::this_thread::sleep_for(dur);
+        for (;;) {
+            const auto now = clock::now();
+            if (now >= d.when()) {
+                break;
+            }
+            const auto slice = (d.when() == time_point::max())
+                                   ? duration{std::chrono::hours{24}}
+                                   : std::min(d.when() - now, duration{std::chrono::hours{24}});
+            std::this_thread::sleep_for(slice);
         }
         return true;
     }
-    return state_->sleep_for(dur);
+    return state_->sleep_until(d.when());
 }
 
 stop_source::stop_source() : state_(std::make_shared<core::detail::stop_state>()) {}
 
-void stop_source::request_stop() const noexcept {
-    if (state_) {
-        state_->request_stop();
-    }
+bool stop_source::request_stop() noexcept {
+    return state_ ? state_->request_stop() : false;
 }
 
-bool stop_source::requested() const noexcept {
+bool stop_source::stop_requested() const noexcept {
     return state_ ? state_->is_requested() : false;
 }
 

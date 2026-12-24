@@ -38,6 +38,12 @@ error error_from_current_exception() noexcept {
     } catch (const error_exception& ex) {
         return ex.value();
     } catch (const std::bad_alloc&) {
+        return error{errc::resource_exhausted};
+    } catch (const std::system_error& ex) {
+        if (ex.code() == std::errc::resource_unavailable_try_again ||
+            ex.code() == std::errc::not_enough_memory) {
+            return error{errc::resource_exhausted};
+        }
         return error{errc::misuse};
     } catch (...) {
         return error{errc::misuse};

@@ -4,25 +4,27 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.1.0** with the reworked public API implemented across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
+Currently at **v0.1.1-beta** (`VERSION` `0.1.1`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
 
 ### Implemented Modules
 
 - **`mthread.core`** (`mthread::core`):
-  - **Time (`:time`)**: `clock` (`std::chrono::steady_clock`), `duration` (`std::chrono::nanoseconds`), and `time_point`.
-  - **Errors & Results (`:result`)**: 1-byte lock-free `mthread::error`, `errc` (`ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`), `result<T>` (`std::expected<T, error>`), `ok` / `fail`, `MTHREAD_CO_TRY` / `MTHREAD_CO_TRY_VOID`, and optional exception bridge (`error_exception`, `value_or_throw`, `error_from_current_exception` when `MTHREAD_NO_EXCEPTIONS=0`).
-  - **Cooperative Cancellation (`:stop`)**: Copyable reference-counted `stop_source` and `stop_token` (`.requested()`, `.sleep()`, `.check()`, `.on_request()`), movable RAII `stop_hook`, and `wait_options` (`timeout`, `stop`).
-  - **Hardware Layout & Internals (`:cache_line`, `:unique_fn`)**: `cache_line_size` (64B / 128B Apple Silicon), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, and RTTI-safe move-only 48B SBO callable wrapper `mthread::core::detail::unique_fn`.
+  - **Time (`:time`)**: `clock` (`std::chrono::steady_clock`), `duration` (`std::chrono::nanoseconds`), `time_point`, count-up `stopwatch`, and saturating absolute `deadline` (implicitly constructible from any `std::chrono::duration`).
+  - **Errors & Results (`:result`)**: 1-byte lock-free `mthread::error` (`code()`, `message()`, `operator==(error, errc)`), `errc` (`ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`, `resource_exhausted`), `result<T>` (`std::expected<T, error>`), `ok` / `fail`, `std::formatter<errc>` / `std::formatter<error>`, `MTHREAD_CO_TRY` / `MTHREAD_CO_TRY_VOID`, and optional exception bridge (`error_exception`, `value_or_throw`, `error_from_current_exception` when `MTHREAD_NO_EXCEPTIONS=0`).
+  - **Cooperative Cancellation (`:stop`)**: Copyable `stop_source` (`request_stop() -> bool`, `stop_requested()`) and `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`), plus movable RAII `stop_hook`.
+  - **Hardware Layout & Internals (`:cache_line`, `:unique_fn`)**: `cache_line_size` (64B / 128B Apple Silicon), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `MTHREAD_ASSERT` / `MTHREAD_REQUIRE`, and RTTI-safe move-only 48B SBO callable wrapper `mthread::core::detail::unique_fn`.
 - **`mthread.sync`** (`mthread::sync`):
-  - **Lock (`:lock`)**: Non-reentrant `lock` + RAII `lock_guard` (`make_lock()`, `.hold(opts)`, same-thread `errc::misuse` detection).
-  - **Limit (`:limit`)**: Counting semaphore `limit` + RAII `limit_guard` (`make_limit(n)`, `.hold(opts)`).
-  - **Bounded Queue (`:queue`)**: Thread-safe bounded MPMC `queue<T>` (`make_queue<T>(size)`, `.put()`, `.get()`, `.close()`), supporting move-only and non-default-constructible types.
-  - **Event (`:event`)**: Manual-reset `event` (`make_event()`, `.set()`, `.reset()`, `.wait(opts)` returning `false` on timeout or `errc::cancelled` on stop).
+  - **Lock (`:lock`)**: Move-only non-reentrant `lock` (`hold()`, `hold(stop_token)`, `hold_in(deadline, stop_token)`, `try_hold()`) + movable RAII `lock_guard`.
+  - **Guarded State (`:guarded`)**: Move-only `guarded<T>` (`with()`, `with(stop_token, fn)`, `with_in(deadline, fn, stop_token)`, `load()`, `store()`) with `result<U>` flattening and compile-time reference return rejection.
+  - **Limit (`:limit`)**: Move-only counting semaphore `limit` (`limit(n)`, `limit::create(n)`, `hold()`, `hold(stop_token)`, `hold_in()`, `try_hold()`) + movable RAII `limit_guard`.
+  - **Bounded Queue (`:queue`)**: Move-only bounded MPMC `queue<T>` (`queue(cap)`, `queue<T>::create(cap)`, `put()`, `put_in()`, `get()`, `get_in()`, `close()`, `closed()`, `size()`, `capacity()`), leaving values untouched on failed `put` and supporting move-only / non-default-constructible types.
+  - **Event (`:event`)**: Move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`).
 - **`mthread.exec`** (`mthread::exec`):
-  - **Tasks (`:task`)**: `task_state`, `is_final()`, `task<T>`, and `mthread::run(fn, args...)` with optional `stop_token` injection, `result<T>` unwrapping, RAII stop-and-join on drop, and move-only / non-default-constructible support.
-  - **Worker Pool (`:worker_pool`)**: `pool_state`, `priority` (`low`, `normal`, `high` with aging after 100ms / 250ms), `worker_pool`, and `mthread::workers(count)` supporting `.run()`, `.run_after()`, `.run_at()`, `.run_every()`, graceful `.close()`, immediate `.stop()`, and worker-thread misuse detection.
+  - **Tasks (`:task`)**: `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only `task<T>` (`state()`, `done()`, `cancel()`, single-consume `get()`, `get_in()`), and `mthread::run(fn, args...)` with `stop_token` injection, `result<U>` unwrapping, `errc::resource_exhausted` on thread-start failure (even under `-fno-exceptions`), and RAII cancel-and-join on drop.
+  - **Structured Scopes (`:scope`)**: `task_scope` (`run()`, `token()`, `cancel_all()`), non-cancelling shared handle `scoped_task<R>`, and `mthread::scope(fn)` returning the first execution error.
+  - **Worker Pool (`:worker_pool`)**: Move-only `worker_pool` (`worker_pool()`, `worker_pool(threads)`, `worker_pool::create(threads)`, `threads()`, `state()`, `run()`, `run_after()`, `run_at()`, `run_every()`, fire-and-forget `post()`, `scope()`, `close()`, `stop()`) with `priority` aging (`100ms` / `250ms`).
 - **`mthread.diag`** (`mthread::diag`, enabled when `MTHREAD_ENABLE_DIAG=ON`):
-  - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `errc`, `error`, `time_point`, `stop_token`, `task_state`, `pool_state`, and `priority`.
+  - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, and `priority`.
 - **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.diag`.
 
 ## Requirements
@@ -37,32 +39,32 @@ Currently at **v0.1.0** with the reworked public API implemented across **`mthre
 ## Quick Example
 
 ```cpp
-#include <mthread/macros.hpp>
-
 import std;
 import mthread;
 
 using namespace std::chrono_literals;
 
 int main() {
+    mthread::deadline budget = 500ms;
+
     auto t = mthread::run(
-        [](mthread::stop_token stop, int x) -> mthread::result<int> {
+        [](mthread::stop_token stop, int x) -> int {
             if (!stop.sleep(10ms)) {
-                return mthread::fail(mthread::errc::cancelled);
+                return 0;
             }
-            return mthread::ok(x * 2);
+            return x * 2;
         },
         21);
 
-    if (auto res = t.wait({.timeout = 500ms})) {
+    if (auto res = t.get_in(budget)) {
         std::println("Task result: {}", *res);
     } else {
-        std::println(std::cerr, "Task failed: {}", res.error().message());
+        std::println(std::cerr, "Task failed: {}", res.error());
     }
 
-    auto pool = mthread::workers(2).value();
-    auto queued = pool.run(mthread::priority::high, [] { return 99; }).value();
-    std::println("Pool result: {}", queued.wait().value());
+    mthread::worker_pool pool{2};
+    auto queued = pool.run(mthread::priority::high, [] { return 99; });
+    std::println("Pool result: {}", queued.get_in(budget).value());
     (void)pool.close();
     return 0;
 }
@@ -97,6 +99,8 @@ cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failur
 # Cache-line & module hygiene audit
 python3 scripts/check_cache_lines.py
 ```
+
+Top-level builds in any mode automatically maintain `build/compile_commands.json` as a symlink to the last compiled build directory's `compile_commands.json` for editor and LSP integration.
 
 ## Documentation
 

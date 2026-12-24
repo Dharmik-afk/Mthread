@@ -5,6 +5,32 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1-beta] - 2026-12-24
+
+Prerelease tag `v0.1.1-beta` (`VERSION` is `0.1.1` per strict SemVer `MAJOR.MINOR.PATCH` CMake rules) implementing the unified public API update across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, tests, and examples.
+
+### Added
+- `mthread.core:time`: `deadline` (implicit from any `std::chrono::duration`, shareable across calls, saturating) and count-up `stopwatch`.
+- `mthread.core:result`: `errc::resource_exhausted`, `operator==(error, errc)`, `error::code()`, and `std::formatter<errc>` / `std::formatter<error>` moved from `mthread.diag`.
+- `include/mthread/macros.hpp`: always-on `MTHREAD_REQUIRE(expr)` contract check active in all build modes (`NDEBUG` included).
+- `mthread.sync:guarded`: move-only `guarded<T>` (`with()`, `with(stop_token, fn)`, `with_in(deadline, fn, stop_token)`, `load()`, `store()`) with `result<U>` flattening and reference-return rejection.
+- `mthread.sync`: `try_hold()` on `lock` and `limit`; `T::create(...)` factories on `limit` and `queue<T>`; `queue::{closed(), size(), capacity()}`; `event::is_set()`; `await()` / `await_in()` returning `result<void>`.
+- `mthread.exec:scope`: `task_scope` (`run()`, `token()`, `cancel_all()`), `scoped_task<R>` (safe post-scope inspection), `mthread::scope`, and `worker_pool::scope`.
+- `mthread.exec`: `worker_pool::create()`, `threads()`, `post()`, `task::done()`, GMF-quarantined OS thread launcher (`pthread_create` / `_beginthreadex`) reporting `errc::resource_exhausted` even under `-fno-exceptions`, and spawn-failure injection test seam.
+- Verification suites: `tests/unit/test_death.cpp` + `tests/unit/run_death_test.cmake` (always-on `MTHREAD_REQUIRE` termination checks), `tests/unit/test_update_example.cpp`, stop-vs-wait stress test, and expanded compile-fail tests.
+
+### Changed
+- Standardized blocking methods across `mthread.sync` and `mthread.exec` on plain verb (unbounded wait + optional `stop_token`), `_in(deadline, stop_token = {})`, and `try_*` (non-blocking) with completion-wins and cancellation-beats-timeout rules.
+- Converted `lock`, `limit`, `queue<T>`, `event`, `guarded<T>`, `worker_pool`, and `task<T>` into move-only handles with non-`const` mutating methods and `MTHREAD_REQUIRE` checks on moved-from access, `limit(0)`, `queue(0)`, and `lock::hold()` / `guarded::with()` re-entry.
+- Updated `task_state` to `{pending, running, completed, cancelled, failed}`, `task::get()` / `get_in()` to single-consume, `~task()` to cancel unstarted `pending` tasks immediately without waiting on pool queues, `mthread::run` / `pool.run*` to accept plain return types while unwrapping `result<U>` (preserving `std::expected<T, E>`), and `worker_pool::run*` to return pre-failed `task` objects on closed/exhausted pools or negative `run_every` intervals.
+- Updated `stop_source::request_stop()` to return `bool`, `stop_source::requested()` to `stop_requested()`, `stop_token::sleep()` to take `deadline`, and `worker_pool::stop()` to return `void` and safely initiate stopping from pool worker threads without joining.
+- Updated `examples/01`–`04`, `README.md`, `plan/`, and `AGENTS.md`.
+
+### Removed
+- `wait_options`, `core::detail::wait_with_options()`, `stop_source::requested()`, `stop_token::sleep(duration)` template, public `error::code` field.
+- `make_lock()`, `make_limit()`, `make_queue()`, `make_event()`, `mthread::workers()`, `event::wait() -> result<bool>`.
+- Copyable `task<T>`, repeatable `task::wait()`, `task::stop()`, and `std::formatter<errc>` / `std::formatter<error>` from `mthread.diag:formatters`.
+
 ## [0.1.0] - 2026-12-23
 
 Bumped `VERSION` to `0.1.0` for the reworked public API, synchronization primitives, worker pool execution engine, and buildable C++23 module examples.

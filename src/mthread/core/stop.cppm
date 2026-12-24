@@ -61,21 +61,7 @@ public:
     inline stop_token() noexcept = default;
 
     [[nodiscard]] MTHREAD_CORE_API bool requested() const noexcept;
-
-    // Returns true after the full duration, false if stopped early.
-    template <typename Rep, typename Period>
-    [[nodiscard]] inline bool sleep(std::chrono::duration<Rep, Period> dur) const noexcept {
-        if (dur <= std::chrono::duration<Rep, Period>::zero()) {
-            return !requested();
-        }
-        constexpr auto max_ns = duration::max();
-        const auto max_in_rep =
-            std::chrono::duration_cast<std::chrono::duration<Rep, Period>>(max_ns);
-        if (dur >= max_in_rep) {
-            return sleep_ns(max_ns);
-        }
-        return sleep_ns(std::chrono::duration_cast<duration>(dur));
-    }
+    [[nodiscard]] MTHREAD_CORE_API bool sleep(deadline d) const noexcept;
 
     [[nodiscard]] inline result<void> check() const noexcept {
         if (requested()) {
@@ -111,8 +97,6 @@ private:
     explicit inline stop_token(std::shared_ptr<core::detail::stop_state> state) noexcept
         : state_(std::move(state)) {}
 
-    [[nodiscard]] MTHREAD_CORE_API bool sleep_ns(duration dur) const noexcept;
-
     std::shared_ptr<core::detail::stop_state> state_;
 };
 
@@ -121,17 +105,11 @@ public:
     MTHREAD_CORE_API stop_source();
 
     [[nodiscard]] inline stop_token token() const noexcept { return stop_token{state_}; }
-    MTHREAD_CORE_API void request_stop() const noexcept;
-    [[nodiscard]] MTHREAD_CORE_API bool requested() const noexcept;
+    MTHREAD_CORE_API bool request_stop() noexcept;
+    [[nodiscard]] MTHREAD_CORE_API bool stop_requested() const noexcept;
 
 private:
     std::shared_ptr<core::detail::stop_state> state_;
-};
-
-// Optional blocking parameters accepted by every blocking call.
-struct wait_options {
-    std::optional<duration> timeout{};
-    stop_token stop{};
 };
 
 } // namespace mthread
@@ -144,27 +122,32 @@ export namespace mthread::core::detail {
                                                           std::condition_variable& cv);
 
 template <typename Pred>
-[[nodiscard]] inline result<void> wait_with_options(std::unique_lock<std::mutex>& lk,
-                                                    std::condition_variable& cv,
-                                                    const wait_options& opts, Pred&& pred) {
-    auto combined = [&] { return pred() || opts.stop.requested(); };
-    if (opts.timeout) {
-        const auto deadline = saturating_deadline(clock::now(), *opts.timeout);
-        while (!combined()) {
+[[nodiscard]] inline result<void> wait_until(std::unique_lock<std::mutex>& lk,
+                                             std::condition_variable& cv, deadline d,
+                                             const stop_token& stop, Pred&& pred) {
+    if (pred()) {
+        return ok();
+    }
+    if (stop.requested()) {
+        return fail(errc::cancelled);
+    }
+    const auto when = d.when();
+    if (when != time_point::max()) {
+        while (!pred() && !stop.requested()) {
             const auto now = clock::now();
-            if (now >= deadline) {
+            if (now >= when) {
                 break;
             }
-            const auto slice = std::min(deadline - now, duration{std::chrono::hours{24}});
-            (void)cv.wait_until(lk, now + slice, combined);
+            const auto slice = std::min(when - now, duration{std::chrono::hours{24}});
+            (void)cv.wait_until(lk, now + slice, [&] { return pred() || stop.requested(); });
         }
     } else {
-        cv.wait(lk, combined);
+        cv.wait(lk, [&] { return pred() || stop.requested(); });
     }
     if (pred()) {
         return ok();
     }
-    if (opts.stop.requested()) {
+    if (stop.requested()) {
         return fail(errc::cancelled);
     }
     return fail(errc::timed_out);

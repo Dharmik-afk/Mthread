@@ -89,6 +89,14 @@ TEST("error, errc messages, and result helpers work as expected") {
     EXPECT_EQ(mthread::error{mthread::errc::invalid_argument}.message(),
               std::string_view{"invalid argument"});
     EXPECT_EQ(mthread::error{mthread::errc::misuse}.message(), std::string_view{"misuse"});
+    EXPECT_EQ(mthread::error{mthread::errc::resource_exhausted}.message(),
+              std::string_view{"resource exhausted"});
+    EXPECT((mthread::error{mthread::errc::closed} == mthread::errc::closed));
+    EXPECT((mthread::errc::closed == mthread::error{mthread::errc::closed}));
+    EXPECT_EQ(std::format("{}", mthread::error{mthread::errc::timed_out}),
+              std::string{"timed out"});
+    EXPECT_EQ(std::format("{}", mthread::errc::resource_exhausted),
+              std::string{"resource exhausted"});
 
     const auto r_ok = mthread::ok(42);
     EXPECT(r_ok.has_value());
@@ -114,9 +122,48 @@ TEST("error, errc messages, and result helpers work as expected") {
     try {
         throw std::bad_alloc{};
     } catch (...) {
-        EXPECT((mthread::error_from_current_exception() == mthread::errc::misuse));
+        EXPECT((mthread::error_from_current_exception() == mthread::errc::resource_exhausted));
     }
 #endif
+}
+
+TEST("stopwatch and deadline measure, expire, and saturate cleanly") {
+    mthread::stopwatch sw;
+    std::this_thread::sleep_for(5ms);
+    EXPECT_GE(sw.elapsed<std::chrono::milliseconds>(), 1ms);
+    sw.reset();
+    EXPECT_LT(sw.elapsed<std::chrono::milliseconds>(), 50ms);
+
+    constexpr mthread::deadline def_dl;
+    constexpr mthread::deadline never_dl = mthread::deadline::never();
+    EXPECT((def_dl == never_dl));
+    EXPECT_FALSE(never_dl.expired());
+    EXPECT_EQ(never_dl.remaining(), mthread::duration::max());
+    EXPECT_EQ(never_dl.when(), mthread::time_point::max());
+
+    mthread::deadline expired_zero{0ms};
+    EXPECT(expired_zero.expired());
+    EXPECT_EQ(expired_zero.remaining(), mthread::duration::zero());
+
+    mthread::deadline expired_neg{-10ms};
+    EXPECT(expired_neg.expired());
+    EXPECT_EQ(expired_neg.remaining(), mthread::duration::zero());
+
+    mthread::deadline huge_dl{std::chrono::hours{3000000}};
+    EXPECT((huge_dl == mthread::deadline::never()));
+
+    mthread::deadline huge_fp{std::chrono::duration<double>{1e20}};
+    EXPECT((huge_fp == mthread::deadline::never()));
+
+    mthread::deadline short_dl{15ms};
+    EXPECT_FALSE(short_dl.expired());
+    std::this_thread::sleep_for(25ms);
+    EXPECT(short_dl.expired());
+    EXPECT_EQ(short_dl.remaining(), mthread::duration::zero());
+
+    const auto at_tp = mthread::clock::now() + 20ms;
+    const auto at_dl = mthread::deadline::at(at_tp);
+    EXPECT_EQ(at_dl.when(), at_tp);
 }
 
 TEST("MTHREAD_CO_TRY and MTHREAD_CO_TRY_VOID propagate failures") {
@@ -193,8 +240,9 @@ TEST("stop_source, stop_token, and stop_hook handle cancellation and lifetime sa
         }
     });
 
-    src.request_stop();
-    EXPECT(src.requested());
+    EXPECT(src.request_stop());
+    EXPECT_FALSE(src.request_stop());
+    EXPECT(src.stop_requested());
     EXPECT(tok.requested());
     EXPECT(!tok.check() && tok.check().error() == mthread::errc::cancelled);
     EXPECT_FALSE(removed_before_stop);
@@ -202,6 +250,8 @@ TEST("stop_source, stop_token, and stop_hook handle cancellation and lifetime sa
     EXPECT_FALSE(second_ran);
     EXPECT_FALSE(tok.sleep(10ms));
     EXPECT_FALSE(tok.sleep(0ms));
+    EXPECT_FALSE(tok.sleep(mthread::deadline{10ms}));
+    EXPECT_FALSE(tok.sleep(mthread::deadline::never()));
 
     // Late registration runs immediately inline.
     bool late_ran = false;
@@ -273,6 +323,38 @@ TEST("concurrent stop_hook destruction and request_stop are race-free") {
     mthread::cpu_yield();
     mthread::cache_aligned<int> aligned_val{7};
     EXPECT_EQ(aligned_val.value, 7);
+}
+
+TEST("concurrent stop request versus blocking wait stress never misses wakeup") {
+    for (int iter = 0; iter < 600; ++iter) {
+        mthread::stop_source src;
+        auto tok = src.token();
+        mthread::event ev;
+        mthread::queue<int> q{1};
+        std::atomic<bool> ready{false};
+
+        std::thread waiter([&] {
+            ready.store(true, std::memory_order_release);
+            if ((iter % 3) == 0) {
+                auto r = ev.await_in(5s, tok);
+                EXPECT(!r && r.error() == mthread::errc::cancelled);
+            } else if ((iter % 3) == 1) {
+                auto r = q.get_in(5s, tok);
+                EXPECT(!r && r.error() == mthread::errc::cancelled);
+            } else {
+                EXPECT_FALSE(tok.sleep(5s));
+            }
+        });
+
+        while (!ready.load(std::memory_order_acquire)) {
+            mthread::cpu_pause();
+        }
+        if ((iter & 1) == 0) {
+            std::this_thread::yield();
+        }
+        (void)src.request_stop();
+        waiter.join();
+    }
 }
 
 #if MTHREAD_ENABLE_DIAG

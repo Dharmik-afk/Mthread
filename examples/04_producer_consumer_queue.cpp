@@ -17,66 +17,55 @@ struct job_item {
 
 // NOLINTNEXTLINE(bugprone-exception-escape) -- example uses std::println and std::make_shared
 int main() {
-    auto pool_res = mthread::workers(3);
-    auto q_res = mthread::make_queue<job_item>(2);
-    if (!pool_res || !q_res) {
+    auto q_res = mthread::queue<job_item>::create(2);
+    if (!q_res) {
         return 1;
     }
-    const auto& pool = *pool_res;
-    const auto& q = *q_res;
+    auto q = std::move(*q_res);
+    mthread::guarded<int> total_sum{0};
+    mthread::deadline budget = 2s;
 
-    mthread::stop_source stop_src;
-    const mthread::stop_token tok = stop_src.token();
-    std::atomic<int> total_sum{0};
-
-    // Start 2 consumers draining jobs until the queue is closed and empty.
-    auto make_consumer = [&]() {
-        return pool.run([&q, &tok, &total_sum]() -> mthread::result<void> {
-            for (;;) {
-                auto item = q.get({.stop = tok});
-                if (!item) {
-                    if (item.error() == mthread::errc::closed) {
-                        return mthread::ok();
+    // Producer and consumers block on each other, so mthread::scope runs each on a dedicated
+    // thread.
+    auto piped = mthread::scope([&](mthread::task_scope& s) {
+        for (int w = 0; w < 2; ++w) {
+            s.run([&q, &total_sum, budget, tok = s.token()]() -> mthread::result<void> {
+                for (;;) {
+                    auto item = q.get_in(budget, tok);
+                    if (!item) {
+                        if (item.error() == mthread::errc::closed) {
+                            return mthread::ok();
+                        }
+                        return mthread::fail(item.error());
                     }
-                    return mthread::fail(item.error());
+                    total_sum.with([&](int& sum) { sum += *item->payload; });
                 }
-                total_sum.fetch_add(*item->payload, std::memory_order_relaxed);
-            }
-        });
-    };
-
-    auto c1 = make_consumer();
-    auto c2 = make_consumer();
-    if (!c1 || !c2) {
-        return 1;
-    }
-
-    // Producer submits 5 move-only, non-default-constructible jobs, then closes the queue.
-    auto producer = pool.run([&q, &tok]() -> mthread::result<void> {
-        for (int i = 1; i <= 5; ++i) {
-            if (auto put_res = q.put(job_item{i, std::make_unique<int>(i * 10)}, {.stop = tok});
-                !put_res) {
-                return put_res;
-            }
+            });
         }
-        q.close();
-        return mthread::ok();
+
+        s.run([&q, budget, tok = s.token()]() -> mthread::result<void> {
+            for (int i = 1; i <= 5; ++i) {
+                if (auto put_res =
+                        q.put_in(job_item{i, std::make_unique<int>(i * 10)}, budget, tok);
+                    !put_res) {
+                    q.close();
+                    return put_res;
+                }
+            }
+            q.close();
+            return mthread::ok();
+        });
     });
-    if (!producer) {
+
+    if (!piped) {
+        std::println(std::cerr, "[04] Pipeline failed: {}", piped.error());
+        return 1;
+    }
+    const int sum = total_sum.load();
+    if (sum != 150) {
         return 1;
     }
 
-    if (!producer->wait() || !c1->wait() || !c2->wait()) {
-        return 1;
-    }
-    if (total_sum.load(std::memory_order_relaxed) != 150) {
-        return 1;
-    }
-    if (!pool.close()) {
-        return 1;
-    }
-
-    std::println("[04] Processed 5 jobs via bounded queue (sum={})",
-                 total_sum.load(std::memory_order_relaxed));
+    std::println("[04] Processed 5 jobs via bounded queue + scope (sum={})", sum);
     return 0;
 }

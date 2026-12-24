@@ -62,19 +62,31 @@ namespace mthread {
 
 lock::lock() : state_(std::make_shared<sync::detail::lock_state>()) {}
 
-result<lock_guard> lock::hold(const wait_options& opts) const {
+lock_guard lock::hold() {
     auto s = state_;
-    if (!s) {
-        return fail(errc::misuse);
+    MTHREAD_REQUIRE(s != nullptr);
+    {
+        std::unique_lock lk(s->mtx);
+        const auto me = std::this_thread::get_id();
+        MTHREAD_REQUIRE(!(s->held && s->owner == me));
+        s->cv.wait(lk, [&] { return !s->held; });
+        s->held = true;
+        s->owner = me;
     }
-    auto hook = core::detail::make_wakeup_hook(opts.stop, s->mtx, s->cv);
+    return lock_guard{std::move(s)};
+}
+
+result<lock_guard> lock::hold_in(deadline d, const stop_token& st) {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
         const auto me = std::this_thread::get_id();
         if (s->held && s->owner == me) {
             return fail(errc::misuse);
         }
-        auto waited = core::detail::wait_with_options(lk, s->cv, opts, [&] { return !s->held; });
+        auto waited = core::detail::wait_until(lk, s->cv, d, st, [&] { return !s->held; });
         if (!waited) {
             return fail(waited.error());
         }
@@ -84,16 +96,50 @@ result<lock_guard> lock::hold(const wait_options& opts) const {
     return ok(lock_guard{std::move(s)});
 }
 
-result<limit_guard> limit::hold(const wait_options& opts) const {
+std::optional<lock_guard> lock::try_hold() {
     auto s = state_;
-    if (!s) {
-        return fail(errc::misuse);
+    MTHREAD_REQUIRE(s != nullptr);
+    {
+        std::scoped_lock lk(s->mtx);
+        if (s->held) {
+            return std::nullopt;
+        }
+        s->held = true;
+        s->owner = std::this_thread::get_id();
     }
-    auto hook = core::detail::make_wakeup_hook(opts.stop, s->mtx, s->cv);
+    return lock_guard{std::move(s)};
+}
+
+limit::limit(std::size_t slots) {
+    MTHREAD_REQUIRE(slots > 0);
+    state_ = std::make_shared<sync::detail::limit_state>(slots);
+}
+
+result<limit> limit::create(std::size_t slots) {
+    if (slots == 0) {
+        return fail(errc::invalid_argument);
+    }
+    return ok(limit{std::make_shared<sync::detail::limit_state>(slots)});
+}
+
+limit_guard limit::hold() {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
     {
         std::unique_lock lk(s->mtx);
-        auto waited =
-            core::detail::wait_with_options(lk, s->cv, opts, [&] { return s->free_slots > 0; });
+        s->cv.wait(lk, [&] { return s->free_slots > 0; });
+        --s->free_slots;
+    }
+    return limit_guard{std::move(s)};
+}
+
+result<limit_guard> limit::hold_in(deadline d, const stop_token& st) {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
+    {
+        std::unique_lock lk(s->mtx);
+        auto waited = core::detail::wait_until(lk, s->cv, d, st, [&] { return s->free_slots > 0; });
         if (!waited) {
             return fail(waited.error());
         }
@@ -102,20 +148,24 @@ result<limit_guard> limit::hold(const wait_options& opts) const {
     return ok(limit_guard{std::move(s)});
 }
 
-result<limit> make_limit(std::size_t n) {
-    if (n < 1) {
-        return fail(errc::invalid_argument);
+std::optional<limit_guard> limit::try_hold() {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    {
+        std::scoped_lock lk(s->mtx);
+        if (s->free_slots == 0) {
+            return std::nullopt;
+        }
+        --s->free_slots;
     }
-    return ok(limit{std::make_shared<sync::detail::limit_state>(n)});
+    return limit_guard{std::move(s)};
 }
 
 event::event() : state_(std::make_shared<sync::detail::event_state>()) {}
 
-void event::set() const noexcept {
+void event::set() noexcept {
     auto s = state_;
-    if (!s) {
-        return;
-    }
+    MTHREAD_REQUIRE(s != nullptr);
     {
         std::scoped_lock lk(s->mtx);
         s->is_set = true;
@@ -124,33 +174,29 @@ void event::set() const noexcept {
     s->cv.notify_all();
 }
 
-void event::reset() const noexcept {
+void event::reset() noexcept {
     auto s = state_;
-    if (!s) {
-        return;
-    }
+    MTHREAD_REQUIRE(s != nullptr);
     std::scoped_lock lk(s->mtx);
     s->is_set = false;
 }
 
-result<bool> event::wait(const wait_options& opts) const {
+bool event::is_set() const noexcept {
     auto s = state_;
-    if (!s) {
-        return fail(errc::misuse);
-    }
-    auto hook = core::detail::make_wakeup_hook(opts.stop, s->mtx, s->cv);
+    MTHREAD_REQUIRE(s != nullptr);
+    std::scoped_lock lk(s->mtx);
+    return s->is_set;
+}
+
+result<void> event::await_in(deadline d, const stop_token& st) {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
         const auto start = s->generation;
-        auto waited = core::detail::wait_with_options(
-            lk, s->cv, opts, [&] { return s->is_set || s->generation != start; });
-        if (!waited) {
-            if (waited.error() == errc::timed_out) {
-                return ok(false);
-            }
-            return fail(waited.error());
-        }
-        return ok(true);
+        return core::detail::wait_until(lk, s->cv, d, st,
+                                        [&] { return s->is_set || s->generation != start; });
     }
 }
 

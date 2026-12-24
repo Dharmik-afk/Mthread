@@ -11,18 +11,16 @@ namespace mthread::diag::detail {
 
 [[nodiscard]] constexpr inline std::string_view task_state_name(task_state s) noexcept {
     switch (s) {
-    case task_state::scheduled:
-        return "scheduled";
-    case task_state::queued:
-        return "queued";
+    case task_state::pending:
+        return "pending";
     case task_state::running:
         return "running";
-    case task_state::done:
-        return "done";
-    case task_state::failed:
-        return "failed";
+    case task_state::completed:
+        return "completed";
     case task_state::cancelled:
         return "cancelled";
+    case task_state::failed:
+        return "failed";
     }
     return "unknown";
 }
@@ -61,23 +59,6 @@ template <> struct formatter<mthread::version_info, char> {
     template <typename FormatContext>
     auto format(const mthread::version_info& ver, FormatContext& ctx) const {
         return format_to(ctx.out(), "{}", ver.string);
-    }
-};
-
-template <> struct formatter<mthread::errc, char> {
-    constexpr auto parse(format_parse_context& ctx) { return ctx.begin(); }
-
-    template <typename FormatContext> auto format(mthread::errc code, FormatContext& ctx) const {
-        return format_to(ctx.out(), "{}", mthread::error{code}.message());
-    }
-};
-
-template <> struct formatter<mthread::error, char> {
-    constexpr auto parse(format_parse_context& ctx) { return ctx.begin(); }
-
-    template <typename FormatContext>
-    auto format(const mthread::error& err, FormatContext& ctx) const {
-        return format_to(ctx.out(), "{}", err.message());
     }
 };
 

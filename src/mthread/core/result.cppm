@@ -14,19 +14,20 @@ enum class errc : std::uint8_t {
     closed,
     invalid_argument,
     misuse,
+    resource_exhausted,
 };
 
-struct [[nodiscard]] error {
-    errc code{errc::ok};
-
+class [[nodiscard]] error {
+public:
     constexpr inline error() noexcept = default;
-    constexpr inline error(errc c) noexcept : code(c) {}
+    constexpr inline error(errc c) noexcept : code_(c) {}
 
-    [[nodiscard]] constexpr inline bool is_ok() const noexcept { return code == errc::ok; }
-    [[nodiscard]] constexpr inline bool is_error() const noexcept { return code != errc::ok; }
+    [[nodiscard]] constexpr inline errc code() const noexcept { return code_; }
+    [[nodiscard]] constexpr inline bool is_ok() const noexcept { return code_ == errc::ok; }
+    [[nodiscard]] constexpr inline bool is_error() const noexcept { return code_ != errc::ok; }
 
     [[nodiscard]] constexpr inline std::string_view message() const noexcept {
-        switch (code) {
+        switch (code_) {
         case errc::ok:
             return "ok";
         case errc::timed_out:
@@ -39,12 +40,18 @@ struct [[nodiscard]] error {
             return "invalid argument";
         case errc::misuse:
             return "misuse";
+        case errc::resource_exhausted:
+            return "resource exhausted";
         }
         return "unknown error";
     }
 
     friend constexpr bool operator==(error, error) noexcept = default;
     friend constexpr auto operator<=>(error, error) noexcept = default;
+    friend constexpr bool operator==(error lhs, errc rhs) noexcept { return lhs.code_ == rhs; }
+
+private:
+    errc code_{errc::ok};
 };
 
 template <typename T = void> using result = std::expected<T, error>;
@@ -96,3 +103,24 @@ template <typename T> [[nodiscard]] inline T value_or_throw(result<T> res) {
 #endif
 
 } // namespace mthread
+
+export namespace std {
+
+template <> struct formatter<mthread::errc, char> {
+    constexpr auto parse(format_parse_context& ctx) { return ctx.begin(); }
+
+    template <typename FormatContext> auto format(mthread::errc code, FormatContext& ctx) const {
+        return format_to(ctx.out(), "{}", mthread::error{code}.message());
+    }
+};
+
+template <> struct formatter<mthread::error, char> {
+    constexpr auto parse(format_parse_context& ctx) { return ctx.begin(); }
+
+    template <typename FormatContext>
+    auto format(const mthread::error& err, FormatContext& ctx) const {
+        return format_to(ctx.out(), "{}", err.message());
+    }
+};
+
+} // namespace std

@@ -40,15 +40,15 @@ void cf_run() {
 
 #elif defined(MTHREAD_CF_COPY_LOCK_GUARD)
 void cf_run() {
-    auto lk = mthread::make_lock();
-    auto g1 = lk.hold().value();
+    mthread::lock lk;
+    auto g1 = lk.hold();
     [[maybe_unused]] auto g2 = g1;
 }
 
 #elif defined(MTHREAD_CF_COPY_LIMIT_GUARD)
 void cf_run() {
-    auto lim = mthread::make_limit(1).value();
-    auto g1 = lim.hold().value();
+    mthread::limit lim{1};
+    auto g1 = lim.hold();
     [[maybe_unused]] auto g2 = g1;
 }
 
@@ -65,28 +65,102 @@ void cf_run() {
     [[maybe_unused]] bool ok = tok.sleep(250);
 }
 
+#elif defined(MTHREAD_CF_UNITLESS_GET_IN)
+void cf_run() {
+    mthread::queue<int> q{2};
+    [[maybe_unused]] auto r = q.get_in(10);
+}
+
 #elif defined(MTHREAD_CF_UNITLESS_RUN_AFTER)
 void cf_run() {
-    auto pool = mthread::workers(1).value();
+    mthread::worker_pool pool{1};
     [[maybe_unused]] auto t = pool.run_after(250, [] {});
 }
 
 #elif defined(MTHREAD_CF_UNITLESS_RUN_EVERY)
 void cf_run() {
-    auto pool = mthread::workers(1).value();
+    mthread::worker_pool pool{1};
     [[maybe_unused]] auto t = pool.run_every(250, [] {});
 }
 
 #elif defined(MTHREAD_CF_MIXED_CLOCK_RUN_AT)
 void cf_run() {
-    auto pool = mthread::workers(1).value();
+    mthread::worker_pool pool{1};
     [[maybe_unused]] auto t = pool.run_at(std::chrono::system_clock::now(), [] {});
+}
+
+#elif defined(MTHREAD_CF_REF_RETURN_GUARDED_WITH)
+void cf_run() {
+    mthread::guarded<int> g{1};
+    [[maybe_unused]] auto& r = g.with([](int& x) -> int& { return x; });
+}
+
+#elif defined(MTHREAD_CF_REF_RETURN_RUN)
+void cf_run() {
+    auto t = mthread::run([]() -> int& {
+        static int x = 0;
+        return x;
+    });
+    (void)t;
+}
+
+#elif defined(MTHREAD_CF_POST_NON_VOID)
+void cf_run() {
+    mthread::worker_pool pool{1};
+    [[maybe_unused]] auto r = pool.post([] { return 42; });
+}
+
+#elif defined(MTHREAD_CF_COPY_LOCK)
+void cf_run() {
+    mthread::lock a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_LIMIT)
+void cf_run() {
+    mthread::limit a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_QUEUE)
+void cf_run() {
+    mthread::queue<int> a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_EVENT)
+void cf_run() {
+    mthread::event a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_GUARDED)
+void cf_run() {
+    mthread::guarded<int> a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_WORKER_POOL)
+void cf_run() {
+    mthread::worker_pool a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_TASK)
+void cf_run() {
+    auto a = mthread::run([] {});
+    [[maybe_unused]] auto b = a;
 }
 
 #elif defined(MTHREAD_CF_BAD_FORMAT)
 void cf_run() {
     mthread::error err{mthread::errc::timed_out};
     [[maybe_unused]] auto s = std::format("{:invalid}", err);
+}
+
+#elif defined(MTHREAD_CF_BAD_FORMAT_DIAG)
+void cf_run() {
+    [[maybe_unused]] auto s = std::format("{:invalid}", mthread::task_state::running);
 }
 
 #elif defined(MTHREAD_CF_THROW_IN_NOEXCEPT)

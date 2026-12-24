@@ -1,6 +1,6 @@
 # Mthread Release Roadmap (`v0.0.1` to `v1.0.0`)
 
-Mthread pairs an ergonomic, value-and-handle C++23 public API (`result<T>`, `stop_source`/`stop_token`, `wait_options`, `run`/`task<T>`, `workers`/`worker_pool`, `lock`, `limit`, `queue<T>`, `event`) with a strict modules-first (`import std;`), bottom-up verification-driven runtime. Pre-1.0, patch bumps (`0.x.y`) carry incremental milestones or fixes, while minor bumps (`0.x.0`) unlock major subsystems and public modules.
+Mthread pairs an ergonomic, value-and-handle C++23 public API (`result<T>`, `deadline`, `stopwatch`, `stop_source`/`stop_token`, `run`/`task<T>`, `scope`, `worker_pool`, `lock`, `guarded<T>`, `limit`, `queue<T>`, `event`) with a strict modules-first (`import std;`), bottom-up verification-driven runtime. Pre-1.0, patch bumps (`0.x.y`) carry incremental milestones or fixes, while minor bumps (`0.x.0`) unlock major subsystems and public modules.
 
 ## Milestones
 
@@ -12,27 +12,32 @@ Mthread pairs an ergonomic, value-and-handle C++23 public API (`result<T>`, `sto
 ### `v0.0.2-alpha` — Initial Core Foundations Prerelease *(Superseded by `v0.1.0`)*
 - **Goal**: Prototype core vocabulary types (`error_domain`, `inplace_stop_source`, `clock_source`, `task_context`, `concepts`), layout audit, and compile-fail diagnostics before the ergonomic public API rework.
 
-### `v0.1.0` — Reworked Public API, Sync Primitives, Worker Pool & Examples *(Current)*
+### `v0.1.0` — Reworked Public API, Sync Primitives, Worker Pool & Examples
 - **Goal**: Ship the complete reworked public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, umbrella `mthread`, and `examples/` with full `-fno-exceptions -fno-rtti` parity, move-only support, and race-free synchronization/pool internals.
+
+### `v0.1.1-beta` — Unified Public API (`deadline`, `guarded<T>`, `scope`, Move-Only Handles) *(Current)*
+- **Goal**: Unify the `v0.1.0` surface around direct construction / `T::create()`, plain verbs + `_in(deadline, stop_token)` + `try_hold()`, move-only handles, non-`const` mutating methods, `guarded<T>`, structured `task_scope`, `MTHREAD_REQUIRE` contract enforcement, and GMF-quarantined OS thread launching (`pthread_create` / `_beginthreadex`) with `-fno-exceptions` `resource_exhausted` reporting.
 - **Deliverables**:
   - `mthread.core`:
     - `:cache_line` (`cache_line_size`, `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `on_assert_fail()`, `detail_arch.cpp`)
-    - `:time` (`clock = std::chrono::steady_clock`, `duration = std::chrono::nanoseconds`, `time_point`, `saturating_deadline`)
-    - `:result` (1-byte trivially copyable lock-free `mthread::error`, `errc`, `result<T> = std::expected<T, error>`, `ok`/`fail`, `MTHREAD_CO_TRY`/`MTHREAD_CO_TRY_VOID`, optional `#if !MTHREAD_NO_EXCEPTIONS` `error_exception`/`value_or_throw`/`error_from_current_exception`)
+    - `:time` (`clock = std::chrono::steady_clock`, `duration = std::chrono::nanoseconds`, `time_point`, count-up `stopwatch`, saturating `deadline`)
+    - `:result` (1-byte trivially copyable lock-free `mthread::error` with `code()` & `operator==(error, errc)`, `errc::resource_exhausted`, `result<T>`, `ok`/`fail`, `std::formatter<errc/error>`, `MTHREAD_CO_TRY`/`MTHREAD_CO_TRY_VOID`, optional `#if !MTHREAD_NO_EXCEPTIONS` helpers)
     - `:unique_fn` (non-virtual RTTI-safe move-only 48B SBO callable wrapper `core::detail::unique_fn`)
-    - `:stop` (`stop_source`, `stop_token`, `stop_hook`, `wait_options`, `make_wakeup_hook`, `wait_with_options`, `stop.cpp`)
+    - `:stop` (`stop_source` with `request_stop() -> bool` & `stop_requested()`, `stop_token` with `sleep(deadline)`, `stop_hook`, `make_wakeup_hook`, `wait_until`)
   - `mthread.sync`:
-    - `:lock` (`lock`, `lock_guard`, `make_lock()` with same-thread misuse detection)
-    - `:limit` (`limit`, `limit_guard`, `make_limit(n)` counting semaphore)
-    - `:queue` (`queue<T>`, `make_queue<T>(size)` supporting move-only & non-default-constructible `T`)
-    - `:event` (`event`, `make_event()` manual-reset event)
+    - `:lock` (move-only non-reentrant `lock` with `hold()`, `hold(tok)`, `hold_in(d, tok)`, `try_hold()` + RAII `lock_guard`)
+    - `:guarded` (move-only `guarded<T>` with `with`, `with(tok, fn)`, `with_in(d, fn, tok)`, `load`, `store`)
+    - `:limit` (move-only `limit(n)`, `limit::create(n)`, `hold*`, `try_hold()` + RAII `limit_guard`)
+    - `:queue` (move-only `queue<T>(cap)`, `queue<T>::create(cap)`, `put`/`put_in` non-consuming on failure, `get`/`get_in`, `close`, `closed`, `size`, `capacity`)
+    - `:event` (move-only `event`, `set`, `reset`, `is_set`, `await`, `await_in` returning `result<void>`)
   - `mthread.exec`:
-    - `:task` (`task_state`, `is_final()`, `task<T>`, `run(fn, args...)` supporting `stop_token` injection, `result<R>` unwrapping, move-only & non-default-constructible types)
-    - `:worker_pool` (`pool_state`, `priority`, `worker_pool`, `workers(count)` with min-heap scheduled timers, priority aging `100ms`/`250ms`, `run_after`, `run_at`, `run_every`, `close`, `stop`, and RAII cleanup)
-  - `mthread.diag:formatters` (`std::formatter` for `version_info`, `errc`, `error`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`) conditionally re-exported by umbrella `mthread` when `MTHREAD_ENABLE_DIAG=ON`
-  - `examples/` (`01_tasks_and_cancellation.cpp`, `02_worker_pool.cpp`, `03_sync_primitives.cpp`, `04_producer_consumer_queue.cpp`)
-  - `tests/unit/` (`test_bootstrap`, `test_layout`, `test_core`, `test_sync`, `test_exec`, `test_no_except_parity`), `tests/compile_fail/`, `scripts/check_cache_lines.py`, and `.github/workflows/ci-layout-audit.yml`.
-- **Exit Gate**: All presets (`dev`, `release`, `asan`, `no-except`, `release-shared`, `no-diag`), all 4 examples, `cmake --install`, `scripts/check_cache_lines.py`, `clang-format --dry-run --Werror`, and `clang-tidy --warnings-as-errors='*'` pass cleanly.
+    - `:task` (`task_state::{pending, running, completed, cancelled, failed}`, `is_final()`, move-only single-consume `task<T>`, immediate `pending` cancel on drop, `mthread::run` with `stop_token` injection, `result<U>` unwrapping, and `os_thread` GMF launcher)
+    - `:scope` (`scoped_task<R>`, `task_scope`, `mthread::scope`)
+    - `:worker_pool` (`pool_state`, `priority` with aging `100ms`/`250ms`, move-only `worker_pool`, `create`, `threads`, `run`, `run_after`, `run_at`, `run_every`, `post`, `scope`, `close`, `stop`)
+  - `mthread.diag:formatters` (`std::formatter` for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`)
+  - `include/mthread/macros.hpp` (`MTHREAD_REQUIRE` always-on assert hook alongside `MTHREAD_ASSERT`)
+  - `examples/01`–`04`, `tests/unit/` (`test_death`, `test_update_example`, `test_bootstrap`, `test_layout`, `test_core`, `test_sync`, `test_exec`, `test_no_except_parity`), `tests/compile_fail/`, `scripts/check_cache_lines.py`.
+- **Exit Gate**: All presets (`dev`, `release`, `asan`, `no-except`, `release-shared`, `no-diag`, and `tsan` in CI), `mthread.death.*`, `mthread.update_example`, all 4 examples, `cmake --install`, `scripts/check_cache_lines.py`, `clang-format --dry-run --Werror`, and `clang-tidy --warnings-as-errors='*'` pass cleanly.
 
 ### `v0.1.5` — Sync Extensions, Work-Stealing Pool, Eventcount & Thread Affinity
 - **Goal**: Add extra sync primitives (`rw_lock`, `latch`, `barrier`, `sharded_counter`), `mthread.diag:stacktrace`, and upgrade `worker_pool` internals to a lock-free work-stealing scheduler without breaking the `v0.1.0` public API.

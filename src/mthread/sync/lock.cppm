@@ -57,15 +57,24 @@ private:
 class lock {
 public:
     MTHREAD_SYNC_API lock();
+    inline ~lock() noexcept = default;
 
-    [[nodiscard]] MTHREAD_SYNC_API result<lock_guard> hold(const wait_options& opts = {}) const;
+    lock(const lock&) = delete;
+    lock& operator=(const lock&) = delete;
+
+    inline lock(lock&&) noexcept = default;
+    inline lock& operator=(lock&&) noexcept = default;
+
+    [[nodiscard]] MTHREAD_SYNC_API lock_guard hold();
+    [[nodiscard]] inline result<lock_guard> hold(const stop_token& st) {
+        return hold_in(deadline::never(), st);
+    }
+    [[nodiscard]] MTHREAD_SYNC_API result<lock_guard> hold_in(deadline d,
+                                                              const stop_token& st = {});
+    [[nodiscard]] MTHREAD_SYNC_API std::optional<lock_guard> try_hold();
 
 private:
     std::shared_ptr<sync::detail::lock_state> state_;
 };
-
-[[nodiscard]] inline lock make_lock() {
-    return lock{};
-}
 
 } // namespace mthread

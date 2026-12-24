@@ -14,11 +14,24 @@ struct non_default_result {
     int value;
 };
 
+enum class parse_err : std::uint8_t { bad_input };
+
+struct scoped_spawn_countdown {
+    explicit scoped_spawn_countdown(int n) noexcept {
+        mthread::exec::detail::set_spawn_failure_countdown_for_test(n);
+    }
+    ~scoped_spawn_countdown() noexcept {
+        mthread::exec::detail::set_spawn_failure_countdown_for_test(-1);
+    }
+    scoped_spawn_countdown(const scoped_spawn_countdown&) = delete;
+    scoped_spawn_countdown& operator=(const scoped_spawn_countdown&) = delete;
+};
+
 } // namespace
 
 SUITE_BEGIN("mthread.exec", "[exec]")
 
-TEST("standalone run supports cooperative stop, repeated wait, move-only and non-default types") {
+TEST("standalone run supports stop_token, single get, domain expected, and RAII cleanup") {
     auto t = mthread::run(
         [](const mthread::stop_token& stop, int x) -> mthread::result<int> {
             if (!stop.sleep(10ms)) {
@@ -28,13 +41,44 @@ TEST("standalone run supports cooperative stop, repeated wait, move-only and non
         },
         21);
 
-    auto r1 = t.wait({.timeout = 500ms});
-    auto r2 = t.wait();
+    auto r1 = t.get_in(500ms);
     REQUIRE(r1.has_value());
     EXPECT_EQ(*r1, 42);
-    REQUIRE(r2.has_value());
-    EXPECT_EQ(*r2, 42);
-    EXPECT((t.state() == mthread::task_state::done));
+    EXPECT(t.done());
+    EXPECT((t.state() == mthread::task_state::completed));
+
+    // Second get() returns misuse (single consume).
+    auto r2 = t.get();
+    EXPECT(!r2 && r2.error() == mthread::errc::misuse);
+
+    // Wait timeout on slow task does not consume the result.
+    mthread::event slow_gate;
+    auto slow = mthread::run([&] {
+        (void)slow_gate.await();
+        return 7;
+    });
+    auto early = slow.get_in(5ms);
+    EXPECT(!early && early.error() == mthread::errc::timed_out);
+    EXPECT_FALSE(slow.done());
+    slow_gate.set();
+    auto final_val = slow.get();
+    REQUIRE(final_val.has_value());
+    EXPECT_EQ(*final_val, 7);
+
+    // Void task is also single-consume on get().
+    auto void_task = mthread::run([] {});
+    EXPECT(void_task.get().has_value());
+    auto void_again = void_task.get();
+    EXPECT(!void_again && void_again.error() == mthread::errc::misuse);
+
+    // std::expected<int, domain_err> is NOT unwrapped by run().
+    auto dom_task = mthread::run(
+        []() -> std::expected<int, parse_err> { return std::unexpected{parse_err::bad_input}; });
+    auto dom_res = dom_task.get();
+    REQUIRE(dom_res.has_value());
+    EXPECT((dom_task.state() == mthread::task_state::completed));
+    EXPECT(!dom_res->has_value());
+    EXPECT((dom_res->error() == parse_err::bad_input));
 
     // Move-only callable, move-only argument, move-only return value.
     auto mv_task = mthread::run(
@@ -42,17 +86,15 @@ TEST("standalone run supports cooperative stop, repeated wait, move-only and non
             return std::make_unique<int>(*capture + *arg);
         },
         std::make_unique<int>(32));
-    auto mv_res = mv_task.wait();
+    auto mv_res = mv_task.get();
     REQUIRE(mv_res.has_value());
     EXPECT_EQ(**mv_res, 42);
-
-    // Second wait on move-only task returns misuse instead of moved-from nullptr.
-    auto mv_res2 = mv_task.wait();
+    auto mv_res2 = mv_task.get();
     EXPECT(!mv_res2 && mv_res2.error() == mthread::errc::misuse);
 
     // Non-default-constructible return type.
     auto nd_task = mthread::run([] { return non_default_result{77}; });
-    auto nd_res = nd_task.wait();
+    auto nd_res = nd_task.get();
     REQUIRE(nd_res.has_value());
     EXPECT_EQ(nd_res->value, 77);
 
@@ -61,7 +103,7 @@ TEST("standalone run supports cooperative stop, repeated wait, move-only and non
     big[0] = 5;
     big[31] = 6;
     auto big_task = mthread::run([big] { return big[0] + big[31]; });
-    EXPECT_EQ(big_task.wait().value(), 11);
+    EXPECT_EQ(big_task.get().value(), 11);
 
     // Dropping standalone task cancels and joins on scope exit.
     std::atomic<bool> cleaned_up{false};
@@ -79,37 +121,41 @@ TEST("standalone run supports cooperative stop, repeated wait, move-only and non
 #if !MTHREAD_NO_EXCEPTIONS
     auto ex_task = mthread::run(
         []() -> int { throw mthread::error_exception{mthread::errc::invalid_argument}; });
-    auto ex_res = ex_task.wait();
+    auto ex_res = ex_task.get();
     EXPECT(!ex_res && ex_res.error() == mthread::errc::invalid_argument);
     EXPECT((ex_task.state() == mthread::task_state::failed));
 #endif
 }
 
-TEST("worker_pool runs priority tasks, run_after, run_at, run_every, close and misuse detection") {
-    auto bad_pool = mthread::workers(0);
+TEST("worker_pool runs priorities, timers, post, close, stop, and misuse detection") {
+    auto bad_pool = mthread::worker_pool::create(0);
     EXPECT(!bad_pool && bad_pool.error() == mthread::errc::invalid_argument);
 
-    auto pool_res = mthread::workers(2);
+    mthread::worker_pool clamped_pool{0};
+    EXPECT_EQ(clamped_pool.threads(), std::size_t{1});
+
+    auto pool_res = mthread::worker_pool::create(2);
     REQUIRE(pool_res.has_value());
-    const auto& pool = *pool_res;
+    auto pool = std::move(*pool_res);
+    EXPECT_EQ(pool.threads(), std::size_t{2});
     EXPECT((pool.state() == mthread::pool_state::open));
 
     auto hi = pool.run(mthread::priority::high, [] { return 10; });
-    REQUIRE(hi.has_value());
-    EXPECT_EQ(hi->wait().value_or(0), 10);
+    EXPECT_EQ(hi.get().value_or(0), 10);
 
     auto delayed = pool.run_after(15ms, [] { return 99; });
-    REQUIRE(delayed.has_value());
-    EXPECT_EQ(delayed->wait().value_or(0), 99);
+    EXPECT_EQ(delayed.get().value_or(0), 99);
 
     auto past = pool.run_at(mthread::clock::now() - 5ms, [] { return 7; });
-    REQUIRE(past.has_value());
-    EXPECT_EQ(past->wait().value_or(0), 7);
+    EXPECT_EQ(past.get().value_or(0), 7);
 
+    // Negative run_every returns pre-failed task with invalid_argument.
     auto bad_repeat = pool.run_every(-1ms, [] {});
-    EXPECT(!bad_repeat && bad_repeat.error() == mthread::errc::invalid_argument);
+    EXPECT((bad_repeat.state() == mthread::task_state::failed));
+    auto bad_repeat_res = bad_repeat.get();
+    EXPECT(!bad_repeat_res && bad_repeat_res.error() == mthread::errc::invalid_argument);
 
-    // Repeating task must stay non-final across ticks until stopped.
+    // Repeating task stays non-final across ticks until cancelled.
     std::atomic<int> ticks{0};
     auto ticker =
         pool.run_every(8ms, [&](const mthread::stop_token& stop) -> mthread::result<void> {
@@ -119,54 +165,81 @@ TEST("worker_pool runs priority tasks, run_after, run_at, run_every, close and m
             ticks.fetch_add(1, std::memory_order_relaxed);
             return mthread::ok();
         });
-    REQUIRE(ticker.has_value());
 
-    // Wait briefly before stopping: wait() must time out, NOT spuriously observe task_state::done.
-    auto mid_wait = ticker->wait({.timeout = 20ms});
+    auto mid_wait = ticker.get_in(20ms);
     EXPECT(!mid_wait && mid_wait.error() == mthread::errc::timed_out);
     EXPECT_GE(ticks.load(std::memory_order_relaxed), 1);
 
-    ticker->stop();
-    auto tick_end = ticker->wait();
+    ticker.cancel();
+    auto tick_end = ticker.get();
     EXPECT(!tick_end && tick_end.error() == mthread::errc::cancelled);
-    EXPECT((ticker->state() == mthread::task_state::cancelled));
+    EXPECT((ticker.state() == mthread::task_state::cancelled));
+
+    // Fire-and-forget post()
+    mthread::event posted_done;
+    EXPECT(pool.post([&] { posted_done.set(); }).has_value());
+    EXPECT(posted_done.await().has_value());
 
     // Calling close() from inside a pool task raises misuse.
-    auto bad_close = pool.run([pool]() { return pool.close(); });
-    REQUIRE(bad_close.has_value());
-    auto bad_res = bad_close->wait();
+    auto bad_close = pool.run([&pool]() { return pool.close(); });
+    auto bad_res = bad_close.get();
     EXPECT(!bad_res && bad_res.error() == mthread::errc::misuse);
 
     // Self-wait from inside a pool task raises misuse.
     {
-        auto gate_lk = mthread::make_lock();
-        auto gate_guard = gate_lk.hold().value();
-        mthread::result<mthread::task<void>> self_task = mthread::fail(mthread::errc::closed);
-        self_task = pool.run([&]() -> mthread::result<void> {
+        mthread::lock gate_lk;
+        auto gate_guard = gate_lk.hold();
+        std::optional<mthread::task<void>> self_task;
+        self_task.emplace(pool.run([&]() -> mthread::result<void> {
             auto g = gate_lk.hold();
-            if (!g) {
-                return mthread::fail(g.error());
-            }
-            return self_task->wait();
-        });
-        REQUIRE(self_task.has_value());
+            return self_task->get();
+        }));
         gate_guard.release();
-        auto self_res = self_task->wait();
+        auto self_res = self_task->get();
         EXPECT(!self_res && self_res.error() == mthread::errc::misuse);
     }
 
     EXPECT(pool.close().has_value());
     EXPECT((pool.state() == mthread::pool_state::closed));
-    EXPECT((pool.run([] { return 1; }).error() == mthread::errc::closed));
+
+    auto closed_task = pool.run([] { return 1; });
+    EXPECT((closed_task.state() == mthread::task_state::failed));
+    auto closed_res = closed_task.get();
+    EXPECT(!closed_res && closed_res.error() == mthread::errc::closed);
+
+    auto closed_post = pool.post([] {});
+    EXPECT(!closed_post && closed_post.error() == mthread::errc::closed);
+}
+
+TEST("dropping unstarted pending pool task cancels immediately without waiting for queue") {
+    mthread::worker_pool pool{1};
+    mthread::event worker_busy;
+    mthread::event release_worker;
+
+    auto blocker = pool.run([&] {
+        worker_busy.set();
+        (void)release_worker.await();
+    });
+    REQUIRE(worker_busy.await().has_value());
+
+    std::atomic<bool> second_ran{false};
+    {
+        auto unstarted = pool.run([&] { second_ran.store(true, std::memory_order_release); });
+        EXPECT((unstarted.state() == mthread::task_state::pending));
+        // unstarted drops here while the sole worker is still blocked!
+    }
+
+    release_worker.set();
+    EXPECT(blocker.get().has_value());
+    EXPECT(pool.close().has_value());
+    EXPECT_FALSE(second_ran.load(std::memory_order_acquire));
 }
 
 TEST("worker_pool priority aging promotes long-waiting low priority tasks and stop cancels") {
-    auto pool = mthread::workers(1).value();
+    mthread::worker_pool pool{1};
 
-    // Block the single worker briefly while enqueuing low vs normal tasks.
-    auto gate = mthread::make_event();
-    auto blocker = pool.run([&] { (void)gate.wait(); });
-    REQUIRE(blocker.has_value());
+    mthread::event gate;
+    auto blocker = pool.run([&] { (void)gate.await(); });
 
     std::vector<int> order;
     mthread::lock order_lk;
@@ -175,46 +248,64 @@ TEST("worker_pool priority aging promotes long-waiting low priority tasks and st
         auto g = order_lk.hold();
         order.push_back(1);
     });
-    // Wait past age_step_2 (250ms) so low ages to high before releasing gate.
     std::this_thread::sleep_for(270ms);
 
     auto t_norm = pool.run(mthread::priority::normal, [&] {
         auto g = order_lk.hold();
         order.push_back(2);
     });
-    REQUIRE(t_low && t_norm);
 
     gate.set();
-    EXPECT(t_low->wait().has_value());
-    EXPECT(t_norm->wait().has_value());
+    EXPECT(t_low.get().has_value());
+    EXPECT(t_norm.get().has_value());
     REQUIRE_EQ(order.size(), std::size_t{2});
     EXPECT_EQ(order[0], 1);
     EXPECT_EQ(order[1], 2);
 
-    // Immediate stop() cancels queued/scheduled work cleanly.
-    auto gate2 = mthread::make_event();
+    // Calling stop() from a worker thread requests stop without deadlocking.
+    mthread::event gate2;
+    mthread::event worker_stopped_called;
     auto running_blocker =
-        pool.run([&](mthread::stop_token stop) { (void)gate2.wait({.stop = std::move(stop)}); });
+        pool.run([&](const mthread::stop_token& stop) { (void)gate2.await(stop); });
     auto future_task = pool.run_after(10s, [] { return 1; });
-    REQUIRE(running_blocker && future_task);
-    std::this_thread::sleep_for(10ms);
 
-    EXPECT(pool.stop().has_value());
+    mthread::worker_pool pool2{1};
+    auto self_stopper = pool2.run([&] {
+        pool2.stop();
+        worker_stopped_called.set();
+    });
+    EXPECT(worker_stopped_called.await().has_value());
+    EXPECT(self_stopper.get().has_value());
+
+    std::this_thread::sleep_for(10ms);
+    pool.stop();
     EXPECT((pool.state() == mthread::pool_state::closed));
-    EXPECT((future_task->state() == mthread::task_state::cancelled));
+    EXPECT((future_task.state() == mthread::task_state::cancelled));
 }
 
-TEST("worker_pool cleans up workers on RAII handle drop without explicit close") {
+TEST("worker_pool cleans up workers on RAII drop and handles ~worker_pool from own worker") {
     std::atomic<int> done_count{0};
     {
-        auto pool = mthread::workers(2).value();
-        auto t = pool.run([&done_count] {
-            std::this_thread::sleep_for(10ms);
-            done_count.fetch_add(1, std::memory_order_relaxed);
-        });
-        REQUIRE(t.has_value());
+        mthread::worker_pool pool{2};
+        EXPECT(pool.post([&done_count] {
+                       std::this_thread::sleep_for(10ms);
+                       done_count.fetch_add(1, std::memory_order_relaxed);
+                   })
+                   .has_value());
     }
     EXPECT_EQ(done_count.load(std::memory_order_relaxed), 1);
+
+    // Destroying worker_pool from inside one of its own workers must not deadlock.
+    auto owned_pool = std::make_unique<mthread::worker_pool>(2);
+    mthread::event destroyed;
+    EXPECT(owned_pool
+               ->post([&] {
+                   owned_pool.reset();
+                   destroyed.set();
+               })
+               .has_value());
+    EXPECT(destroyed.await().has_value());
+    std::this_thread::sleep_for(10ms);
 }
 
 TEST("dropping standalone task joins thread and finishes capture destruction before return") {
@@ -243,22 +334,21 @@ TEST("dropping standalone task joins thread and finishes capture destruction bef
     EXPECT(destroyed.load(std::memory_order_acquire));
 }
 
-TEST("worker_pool close cancels queued repeating tasks before they execute") {
-    auto pool = mthread::workers(1).value();
-    auto started = mthread::make_event();
-    auto gate = mthread::make_event();
+TEST("worker_pool close cancels queued repeating tasks and scheduled timers") {
+    mthread::worker_pool pool{1};
+    mthread::event started;
+    mthread::event gate;
 
     auto blocker = pool.run([&] {
         started.set();
-        (void)gate.wait();
+        (void)gate.await();
     });
-    REQUIRE(blocker.has_value());
-    REQUIRE(started.wait().value_or(false));
+    REQUIRE(started.await().has_value());
 
     std::atomic<int> ran_count{0};
     auto repeating =
         pool.run_every(5ms, [&] { ran_count.fetch_add(1, std::memory_order_relaxed); });
-    REQUIRE(repeating.has_value());
+    auto future_timer = pool.run_after(30s, [] { return 42; });
 
     auto closer = mthread::run([&] { return pool.close(); });
     while (pool.state() != mthread::pool_state::closing) {
@@ -266,10 +356,170 @@ TEST("worker_pool close cancels queued repeating tasks before they execute") {
     }
     gate.set();
 
-    EXPECT(closer.wait().has_value());
+    EXPECT(closer.get().has_value());
     EXPECT((pool.state() == mthread::pool_state::closed));
-    EXPECT((repeating->state() == mthread::task_state::cancelled));
+    EXPECT((repeating.state() == mthread::task_state::cancelled));
+    EXPECT((future_timer.state() == mthread::task_state::cancelled));
     EXPECT_EQ(ran_count.load(std::memory_order_relaxed), 0);
+}
+
+TEST("spawn-failure test seam reports errc::resource_exhausted across run, pool, and scope") {
+    {
+        scoped_spawn_countdown fail_now{0};
+        auto failed_task = mthread::run([] { return 1; });
+        EXPECT((failed_task.state() == mthread::task_state::failed));
+        auto res = failed_task.get();
+        EXPECT(!res && res.error() == mthread::errc::resource_exhausted);
+    }
+
+    {
+        scoped_spawn_countdown fail_now{0};
+        mthread::worker_pool exhausted_pool{2};
+        EXPECT_EQ(exhausted_pool.threads(), std::size_t{0});
+        EXPECT((exhausted_pool.state() == mthread::pool_state::closed));
+        auto sub = exhausted_pool.run([] { return 1; });
+        EXPECT((sub.state() == mthread::task_state::failed));
+        EXPECT((sub.get().error() == mthread::errc::resource_exhausted));
+        auto post_res = exhausted_pool.post([] {});
+        EXPECT(!post_res && post_res.error() == mthread::errc::resource_exhausted);
+        auto scope_res = exhausted_pool.scope([](mthread::task_scope&) {});
+        EXPECT(!scope_res && scope_res.error() == mthread::errc::resource_exhausted);
+    }
+
+    {
+        scoped_spawn_countdown partial_fail{1};
+        mthread::worker_pool partial_pool{3};
+        EXPECT_EQ(partial_pool.threads(), std::size_t{1});
+        EXPECT((partial_pool.state() == mthread::pool_state::open));
+        auto ok_task = partial_pool.run([] { return 7; });
+        EXPECT_EQ(ok_task.get().value_or(0), 7);
+    }
+
+    {
+        scoped_spawn_countdown partial_fail{1};
+        auto created = mthread::worker_pool::create(3);
+        EXPECT(!created && created.error() == mthread::errc::resource_exhausted);
+    }
+
+    {
+        scoped_spawn_countdown fail_now{0};
+        std::optional<mthread::scoped_task<int>> saved;
+        auto sc_res =
+            mthread::scope([&](mthread::task_scope& s) { saved.emplace(s.run([] { return 9; })); });
+        EXPECT(!sc_res && sc_res.error() == mthread::errc::resource_exhausted);
+        REQUIRE(saved.has_value());
+        if (saved.has_value()) {
+            EXPECT((saved->state() == mthread::task_state::failed));
+            EXPECT((saved->get().error() == mthread::errc::resource_exhausted));
+        }
+    }
+}
+
+TEST("scope and worker_pool::scope manage structured lifetime, errors, and cancellation") {
+    // Blocking producer/consumer pipeline on mthread::scope + post-scope scoped_task inspection.
+    mthread::queue<int> jobs{4};
+    mthread::guarded<int> sum{0};
+    std::optional<mthread::scoped_task<std::expected<int, parse_err>>> dom_handle;
+
+    auto ok_scope = mthread::scope([&](mthread::task_scope& s) {
+        s.run([&]() -> mthread::result<void> {
+            for (int i = 1; i <= 5; ++i) {
+                if (auto r = jobs.put(i); !r) {
+                    return std::unexpected{r.error()};
+                }
+            }
+            jobs.close();
+            return {};
+        });
+        s.run([&]() -> mthread::result<void> {
+            while (true) {
+                auto item = jobs.get();
+                if (!item) {
+                    if (item.error() == mthread::errc::closed) {
+                        return {};
+                    }
+                    return std::unexpected{item.error()};
+                }
+                sum.with([&](int& v) { v += *item; });
+            }
+        });
+        dom_handle.emplace(s.run([]() -> std::expected<int, parse_err> {
+            return std::unexpected{parse_err::bad_input};
+        }));
+    });
+    EXPECT(ok_scope.has_value());
+    EXPECT_EQ(sum.load(), 15);
+    REQUIRE(dom_handle.has_value());
+    if (dom_handle.has_value()) {
+        EXPECT(dom_handle->done());
+        auto dom_out = dom_handle->get();
+        REQUIRE(dom_out.has_value());
+        EXPECT(!dom_out->has_value());
+        EXPECT((dom_out->error() == parse_err::bad_input));
+    }
+
+    // Scope returns first execution error, ignores errc::cancelled and domain errors.
+    auto err_scope = mthread::scope([&](mthread::task_scope& s) {
+        s.run([]() -> mthread::result<void> { return mthread::fail(mthread::errc::cancelled); });
+        s.run([]() -> mthread::result<void> { return mthread::fail(mthread::errc::timed_out); });
+    });
+    EXPECT(!err_scope && err_scope.error() == mthread::errc::timed_out);
+
+    // cancel_all() triggers s.token() and stops tasks without failing the scope.
+    mthread::event stopped_observed;
+    auto cancel_scope = mthread::scope([&](mthread::task_scope& s) {
+        s.run([&](const mthread::stop_token& tok) -> mthread::result<void> {
+            if (!tok.sleep(5s)) {
+                stopped_observed.set();
+                return mthread::fail(mthread::errc::cancelled);
+            }
+            return {};
+        });
+        std::this_thread::sleep_for(5ms);
+        s.cancel_all();
+        EXPECT(s.token().requested());
+    });
+    EXPECT(cancel_scope.has_value());
+    EXPECT(stopped_observed.is_set());
+
+    // pool.scope shares pool workers and rejects nested own-worker call with errc::misuse.
+    mthread::worker_pool pool{2};
+    std::atomic<int> pool_sum{0};
+    auto p_scope = pool.scope([&](mthread::task_scope& s) {
+        for (int i = 1; i <= 4; ++i) {
+            s.run([&, i] { pool_sum.fetch_add(i, std::memory_order_relaxed); });
+        }
+    });
+    EXPECT(p_scope.has_value());
+    EXPECT_EQ(pool_sum.load(std::memory_order_relaxed), 10);
+
+    auto nested = pool.run([&] { return pool.scope([](mthread::task_scope&) {}); });
+    auto nested_res = nested.get();
+    EXPECT(!nested_res && nested_res.error() == mthread::errc::misuse);
+
+#if !MTHREAD_NO_EXCEPTIONS
+    // Escaping exception from scope body cancels and joins running tasks before unwinding.
+    mthread::event task_started;
+    std::atomic<bool> joined_on_unwind{false};
+    bool caught = false;
+    try {
+        (void)mthread::scope([&](mthread::task_scope& s) {
+            s.run([&](const mthread::stop_token& tok) {
+                task_started.set();
+                while (!tok.requested()) {
+                    std::this_thread::sleep_for(1ms);
+                }
+                joined_on_unwind.store(true, std::memory_order_release);
+            });
+            (void)task_started.await();
+            throw mthread::error_exception{mthread::errc::invalid_argument};
+        });
+    } catch (const mthread::error_exception& ex) {
+        caught = (ex.value() == mthread::errc::invalid_argument);
+    }
+    EXPECT(caught);
+    EXPECT(joined_on_unwind.load(std::memory_order_acquire));
+#endif
 }
 
 SUITE_END()

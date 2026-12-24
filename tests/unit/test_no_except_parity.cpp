@@ -137,48 +137,74 @@ int main() {
     auto t = mthread::run(
         [](const mthread::stop_token& stop,
            std::unique_ptr<int> p) -> mthread::result<non_default_val> {
-            if (!stop.sleep(2ms)) {
+            if (!stop.sleep(mthread::deadline{2ms})) {
                 return mthread::fail(mthread::errc::cancelled);
             }
             return mthread::ok(non_default_val{*p * 2});
         },
         std::make_unique<int>(21));
-    auto t_res = t.wait();
+    auto t_res = t.get();
     MTHREAD_ASSERT(t_res.has_value());
     MTHREAD_ASSERT(t_res->v == 42);
+    MTHREAD_ASSERT(t.done());
 
-    // Worker pool
-    auto pool_res = mthread::workers(2);
-    MTHREAD_ASSERT(pool_res.has_value());
-    const auto& pool = *pool_res;
+    // Spawn failure test seam under -fno-exceptions
+    mthread::exec::detail::set_spawn_failure_countdown_for_test(0);
+    auto failed_spawn = mthread::run([] { return 1; });
+    MTHREAD_ASSERT(failed_spawn.state() == mthread::task_state::failed);
+    MTHREAD_ASSERT(failed_spawn.get().error() == mthread::errc::resource_exhausted);
+    mthread::exec::detail::set_spawn_failure_countdown_for_test(-1);
+
+    // Worker pool, post, and scopes
+    auto pool = mthread::worker_pool::create(2).value();
+    MTHREAD_ASSERT(pool.threads() == 2);
     auto p_task = pool.run(mthread::priority::high, [] { return 10; });
-    MTHREAD_ASSERT(p_task.has_value());
-    MTHREAD_ASSERT(p_task->wait().value_or(0) == 10);
+    MTHREAD_ASSERT(p_task.get().value_or(0) == 10);
+    MTHREAD_ASSERT(pool.post([] {}).has_value());
+
+    mthread::guarded<int> scope_sum{0};
+    auto ps = pool.scope(
+        [&](mthread::task_scope& s) { s.run([&] { scope_sum.with([](int& v) { v += 5; }); }); });
+    MTHREAD_ASSERT(ps.has_value());
+
+    auto ts = mthread::scope([&](mthread::task_scope& s) {
+        auto h = s.run([&] { scope_sum.with([](int& v) { v += 7; }); });
+        MTHREAD_ASSERT(h.get().has_value());
+    });
+    MTHREAD_ASSERT(ts.has_value());
+    MTHREAD_ASSERT(scope_sum.load() == 12);
     MTHREAD_ASSERT(pool.close().has_value());
 
-    // Lock, limit, queue, event
-    auto lk = mthread::make_lock();
+    // Lock, guarded, limit, queue, event
+    mthread::lock lk;
     {
         auto g = lk.hold();
-        MTHREAD_ASSERT(g.has_value());
-        MTHREAD_ASSERT(lk.hold().error() == mthread::errc::misuse);
+        MTHREAD_ASSERT(g.active());
+        MTHREAD_ASSERT(lk.hold(src.token()).error() == mthread::errc::misuse);
+        MTHREAD_ASSERT(!lk.try_hold().has_value());
     }
 
-    auto lim = mthread::make_limit(1).value();
+    mthread::guarded<int> g_val{5};
+    MTHREAD_ASSERT(g_val.with([](int& x) { return x * 2; }) == 10);
+    g_val.store(7);
+    MTHREAD_ASSERT(g_val.load() == 7);
+
+    auto lim = mthread::limit::create(1).value();
     {
         auto s = lim.hold();
-        MTHREAD_ASSERT(s.has_value());
-        MTHREAD_ASSERT(lim.hold({.timeout = 1ms}).error() == mthread::errc::timed_out);
+        MTHREAD_ASSERT(s.active());
+        MTHREAD_ASSERT(lim.hold_in(1ms).error() == mthread::errc::timed_out);
     }
 
-    auto q = mthread::make_queue<non_default_val>(2).value();
+    auto q = mthread::queue<non_default_val>::create(2).value();
     MTHREAD_ASSERT(q.put(non_default_val{9}).has_value());
     MTHREAD_ASSERT(q.get().value().v == 9);
 
-    auto ev = mthread::make_event();
-    MTHREAD_ASSERT(ev.wait({.timeout = 1ms}).value() == false);
+    mthread::event ev;
+    MTHREAD_ASSERT(ev.await_in(1ms).error() == mthread::errc::timed_out);
     ev.set();
-    MTHREAD_ASSERT(ev.wait().value() == true);
+    MTHREAD_ASSERT(ev.is_set());
+    MTHREAD_ASSERT(ev.await().has_value());
 
 #if MTHREAD_ENABLE_DIAG
     const auto formatted = std::format("{}", mthread::error{mthread::errc::timed_out});

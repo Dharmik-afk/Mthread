@@ -9,24 +9,60 @@ import mthread.core;
 export namespace mthread {
 
 enum class task_state : std::uint8_t {
-    scheduled,
-    queued,
+    pending,
     running,
-    done,
-    failed,
+    completed,
     cancelled,
+    failed,
 };
 
 [[nodiscard]] constexpr inline bool is_final(task_state s) noexcept {
-    return s == task_state::done || s == task_state::failed || s == task_state::cancelled;
+    return s == task_state::completed || s == task_state::cancelled || s == task_state::failed;
 }
 
 template <typename T> class task;
+template <typename R> class scoped_task;
+class task_scope;
 class worker_pool;
 
 } // namespace mthread
 
 export namespace mthread::exec::detail {
+
+struct scope_state;
+
+MTHREAD_EXEC_API void record_scope_error(scope_state& scope, error err) noexcept;
+MTHREAD_EXEC_API void set_spawn_failure_countdown_for_test(int successes_before_failure) noexcept;
+
+class os_thread {
+public:
+    inline os_thread() noexcept = default;
+    MTHREAD_EXEC_API ~os_thread();
+
+    os_thread(const os_thread&) = delete;
+    os_thread& operator=(const os_thread&) = delete;
+
+    inline os_thread(os_thread&& other) noexcept : impl_(std::exchange(other.impl_, nullptr)) {}
+
+    inline os_thread& operator=(os_thread&& other) noexcept {
+        if (this != &other) {
+            reset();
+            impl_ = std::exchange(other.impl_, nullptr);
+        }
+        return *this;
+    }
+
+    [[nodiscard]] inline bool joinable() const noexcept { return impl_ != nullptr; }
+    [[nodiscard]] MTHREAD_EXEC_API bool is_current_thread() const noexcept;
+    [[nodiscard]] MTHREAD_EXEC_API bool start(core::detail::unique_fn<void() noexcept> fn) noexcept;
+    MTHREAD_EXEC_API void join() noexcept;
+    MTHREAD_EXEC_API void detach() noexcept;
+    MTHREAD_EXEC_API void reset() noexcept;
+
+private:
+    struct impl;
+    impl* impl_{nullptr};
+};
 
 template <typename T> struct is_result : std::false_type {};
 
@@ -57,13 +93,18 @@ template <typename Fn, typename... Args> struct invoke_task_return {
     static constexpr bool takes_stop =
         std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>;
 
-    using raw_type =
+    using raw_invoke =
         std::conditional_t<takes_stop,
                            std::invoke_result<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>,
                            std::invoke_result<std::decay_t<Fn>, std::decay_t<Args>...>>;
 
-    using value_type = typename unwrap_result<typename raw_type::type>::type;
+    using raw_type = typename raw_invoke::type;
+    using safe_raw = std::conditional_t<std::is_reference_v<raw_type>, void, raw_type>;
+    using value_type = std::remove_cv_t<typename unwrap_result<safe_raw>::type>;
 };
+
+template <typename Fn, typename... Args>
+using task_raw_return_t = typename invoke_task_return<Fn, Args...>::raw_type;
 
 template <typename Fn, typename... Args>
 using task_value_t = typename invoke_task_return<Fn, Args...>::value_type;
@@ -73,10 +114,11 @@ using task_value_t = typename invoke_task_return<Fn, Args...>::value_type;
 struct task_shared_base {
     std::mutex mtx;
     std::condition_variable cv;
-    task_state state{task_state::queued};
+    task_state state{task_state::pending};
     stop_source stop_src{};
     std::thread::id running_thread{};
-    std::thread owned_thread{};
+    os_thread owned_thread{};
+    std::weak_ptr<scope_state> scope_ref{};
     bool is_repeating{false};
     bool value_consumed{false};
     error err{};
@@ -102,80 +144,119 @@ template <typename T> struct task_shared final : task_shared_base {
 
 template <> struct task_shared<void> final : task_shared_base {};
 
-struct task_handle_lifetime {
-    std::shared_ptr<task_shared_base> shared;
-
-    explicit inline task_handle_lifetime(std::shared_ptr<task_shared_base> s) noexcept
-        : shared(std::move(s)) {}
-
-    inline ~task_handle_lifetime() noexcept {
-        if (shared) {
-            shared->stop_and_wait_on_release();
+template <typename T>
+[[nodiscard]] result<T> wait_and_consume_task(const std::shared_ptr<task_shared<T>>& s, deadline d,
+                                              const stop_token& st) {
+    MTHREAD_REQUIRE(s != nullptr);
+    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
+    {
+        std::unique_lock lk(s->mtx);
+        if (s->running_thread == std::this_thread::get_id()) {
+            return fail(errc::misuse);
+        }
+        auto waited =
+            core::detail::wait_until(lk, s->cv, d, st, [&] { return is_final(s->state); });
+        if (!waited) {
+            return fail(waited.error());
+        }
+        if (s->value_consumed) {
+            return fail(errc::misuse);
+        }
+        s->value_consumed = true;
+        if (s->state == task_state::cancelled) {
+            return fail(errc::cancelled);
+        }
+        if (s->state == task_state::failed) {
+            return fail(s->err);
+        }
+        if constexpr (std::is_void_v<T>) {
+            return ok();
+        } else {
+            if (!s->value.has_value()) {
+                return fail(errc::misuse);
+            }
+            return ok(std::move(*s->value));
         }
     }
-
-    task_handle_lifetime(const task_handle_lifetime&) = delete;
-    task_handle_lifetime& operator=(const task_handle_lifetime&) = delete;
-    task_handle_lifetime(task_handle_lifetime&&) = delete;
-    task_handle_lifetime& operator=(task_handle_lifetime&&) = delete;
-};
+}
 
 // NOLINTBEGIN(bugprone-exception-escape) -- body is enclosed in try/catch
 template <typename T, typename Fn, typename... Args>
 void execute_task_body(const std::shared_ptr<task_shared<T>>& shared, Fn& fn,
                        std::tuple<Args...>& args) noexcept {
-    auto invoke_fn = [&]() {
+    auto invoke_local = [&](auto& local_fn, auto& local_args) {
         if constexpr (std::invocable<Fn, stop_token, Args...>) {
             return std::apply(
                 [&](auto&... a) {
-                    return std::invoke(std::move(fn), shared->stop_src.token(), std::move(a)...);
+                    return std::invoke(std::move(local_fn), shared->stop_src.token(),
+                                       std::move(a)...);
                 },
-                args);
+                local_args);
         } else {
             return std::apply(
-                [&](auto&... a) { return std::invoke(std::move(fn), std::move(a)...); }, args);
+                [&](auto&... a) { return std::invoke(std::move(local_fn), std::move(a)...); },
+                local_args);
         }
     };
 
 #if !MTHREAD_NO_EXCEPTIONS
     try {
 #endif
-        using raw_ret = decltype(invoke_fn());
-        if constexpr (is_result<raw_ret>::value) {
-            auto res = invoke_fn();
-            if (!res) {
-                shared->finish_error(res.error());
-                return;
-            }
-            if constexpr (!std::is_void_v<T>) {
-                {
-                    std::scoped_lock lk(shared->mtx);
-                    shared->value.emplace(std::move(*res));
-                    shared->state = task_state::done;
-                    shared->running_thread = {};
+        if constexpr (std::is_void_v<T>) {
+            std::optional<error> failure;
+            {
+                auto local_fn = std::move(fn);
+                auto local_args = std::move(args);
+                using raw_ret = decltype(invoke_local(local_fn, local_args));
+                if constexpr (is_result<raw_ret>::value) {
+                    auto res = invoke_local(local_fn, local_args);
+                    if (!res) {
+                        failure = res.error();
+                    }
+                } else {
+                    invoke_local(local_fn, local_args);
                 }
-                shared->cv.notify_all();
+            }
+            if (failure) {
+                shared->finish_error(*failure);
             } else {
                 shared->finish_void();
             }
-        } else if constexpr (std::is_void_v<raw_ret>) {
-            invoke_fn();
-            shared->finish_void();
         } else {
-            auto val = invoke_fn();
+            std::optional<T> out_value;
+            std::optional<error> failure;
             {
-                std::scoped_lock lk(shared->mtx);
-                shared->value.emplace(std::move(val));
-                shared->state = task_state::done;
-                shared->running_thread = {};
+                auto local_fn = std::move(fn);
+                auto local_args = std::move(args);
+                using raw_ret = decltype(invoke_local(local_fn, local_args));
+                if constexpr (is_result<raw_ret>::value) {
+                    auto res = invoke_local(local_fn, local_args);
+                    if (!res) {
+                        failure = res.error();
+                    } else {
+                        out_value.emplace(std::move(*res));
+                    }
+                } else {
+                    out_value.emplace(invoke_local(local_fn, local_args));
+                }
             }
-            shared->cv.notify_all();
+            if (failure) {
+                shared->finish_error(*failure);
+            } else {
+                {
+                    std::scoped_lock lk(shared->mtx);
+                    shared->value.emplace(std::move(*out_value));
+                    shared->state = task_state::completed;
+                    shared->running_thread = {};
+                }
+                shared->cv.notify_all();
+            }
         }
 #if !MTHREAD_NO_EXCEPTIONS
     } catch (const error_exception& ex) {
         shared->finish_error(ex.value());
     } catch (...) {
-        shared->finish_error(errc::misuse);
+        shared->finish_error(error_from_current_exception());
     }
 #endif
 }
@@ -212,7 +293,7 @@ template <typename Fn, typename... Args>
         shared->finish_error(ex.value());
         return false;
     } catch (...) {
-        shared->finish_error(errc::misuse);
+        shared->finish_error(error_from_current_exception());
         return false;
     }
 #endif
@@ -225,57 +306,46 @@ export namespace mthread {
 
 template <typename T = void> class [[nodiscard]] task {
 public:
-    inline task() noexcept = default;
-
-    [[nodiscard]] result<T> wait(const wait_options& opts = {}) const {
-        auto s = shared_;
-        if (!s) {
-            return fail(errc::misuse);
-        }
-        auto hook = core::detail::make_wakeup_hook(opts.stop, s->mtx, s->cv);
-        {
-            std::unique_lock lk(s->mtx);
-            if (s->running_thread == std::this_thread::get_id()) {
-                return fail(errc::misuse);
-            }
-            auto waited = core::detail::wait_with_options(lk, s->cv, opts,
-                                                          [&] { return is_final(s->state); });
-            if (!waited) {
-                return fail(waited.error());
-            }
-            if (s->state == task_state::cancelled) {
-                return fail(errc::cancelled);
-            }
-            if (s->state == task_state::failed) {
-                return fail(s->err);
-            }
-            if constexpr (std::is_void_v<T>) {
-                return ok();
-            } else {
-                if (!s->value.has_value()) {
-                    return fail(errc::misuse);
-                }
-                if constexpr (std::copy_constructible<T>) {
-                    return ok(*s->value);
-                } else {
-                    if (s->value_consumed) {
-                        return fail(errc::misuse);
-                    }
-                    s->value_consumed = true;
-                    return ok(std::move(*s->value));
-                }
-            }
+    inline ~task() noexcept {
+        if (shared_) {
+            shared_->stop_and_wait_on_release();
         }
     }
 
-    inline void stop() const noexcept {
-        if (shared_) {
-            shared_->request_stop();
+    task(const task&) = delete;
+    task& operator=(const task&) = delete;
+
+    inline task(task&&) noexcept = default;
+
+    inline task& operator=(task&& other) noexcept {
+        if (this != &other) {
+            if (shared_) {
+                shared_->stop_and_wait_on_release();
+            }
+            shared_ = std::move(other.shared_);
         }
+        return *this;
     }
 
     [[nodiscard]] inline task_state state() const noexcept {
-        return shared_ ? shared_->snapshot_state() : task_state::cancelled;
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return shared_->snapshot_state();
+    }
+
+    [[nodiscard]] inline bool done() const noexcept { return is_final(state()); }
+
+    inline void cancel() noexcept {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        shared_->request_stop();
+    }
+
+    [[nodiscard]] inline result<T> get(const stop_token& st = {}) {
+        return get_in(deadline::never(), st);
+    }
+
+    [[nodiscard]] inline result<T> get_in(deadline d, const stop_token& st = {}) {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return exec::detail::wait_and_consume_task(shared_, d, st);
     }
 
 private:
@@ -287,12 +357,10 @@ private:
                   std::move_constructible<exec::detail::task_value_t<Fn, Args...>>)
     friend auto run(Fn&& fn, Args&&... args);
 
-    inline task(std::shared_ptr<exec::detail::task_shared<T>> shared,
-                std::shared_ptr<exec::detail::task_handle_lifetime> lifetime) noexcept
-        : shared_(std::move(shared)), lifetime_(std::move(lifetime)) {}
+    explicit inline task(std::shared_ptr<exec::detail::task_shared<T>> shared) noexcept
+        : shared_(std::move(shared)) {}
 
     std::shared_ptr<exec::detail::task_shared<T>> shared_;
-    std::shared_ptr<exec::detail::task_handle_lifetime> lifetime_;
 };
 
 // Starts `fn(args...)` (or `fn(stop_token, args...)` if `fn` accepts a `stop_token`)
@@ -302,41 +370,37 @@ template <typename Fn, typename... Args>
              (std::is_void_v<exec::detail::task_value_t<Fn, Args...>> ||
               std::move_constructible<exec::detail::task_value_t<Fn, Args...>>)
 [[nodiscard]] auto run(Fn&& fn, Args&&... args) {
+    static_assert(!std::is_reference_v<exec::detail::task_raw_return_t<Fn, Args...>>,
+                  "mthread::run callable cannot return a reference; return by value");
     using R = exec::detail::task_value_t<Fn, Args...>;
     auto shared = std::make_shared<exec::detail::task_shared<R>>();
-    shared->state = task_state::running;
+    shared->state = task_state::pending;
 
     auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
     auto bound_args = std::make_tuple(std::forward<Args>(args)...);
 
-    auto entry = [shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
-        {
-            std::scoped_lock lk(shared->mtx);
-            if (shared->state == task_state::cancelled || shared->stop_src.requested()) {
-                shared->state = task_state::cancelled;
-                shared->err = errc::cancelled;
-                shared->cv.notify_all();
-                return;
+    core::detail::unique_fn<void() noexcept> entry{
+        [shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
+            {
+                std::scoped_lock lk(shared->mtx);
+                if (shared->state == task_state::cancelled || shared->stop_src.stop_requested()) {
+                    shared->state = task_state::cancelled;
+                    shared->err = errc::cancelled;
+                    shared->cv.notify_all();
+                    return;
+                }
+                shared->state = task_state::running;
+                shared->running_thread = std::this_thread::get_id();
             }
-            shared->running_thread = std::this_thread::get_id();
-        }
-        exec::detail::execute_task_body<R>(shared, f, a);
-    };
+            exec::detail::execute_task_body<R>(shared, f, a);
+        }};
 
-#if !MTHREAD_NO_EXCEPTIONS
-    try {
-        shared->owned_thread = std::thread(std::move(entry));
-    } catch (...) {
-        shared->state = task_state::failed;
-        shared->err = errc::misuse;
-        return task<R>{std::move(shared), nullptr};
+    if (!shared->owned_thread.start(std::move(entry))) {
+        shared->finish_error(errc::resource_exhausted);
+        return task<R>{std::move(shared)};
     }
-#else
-    shared->owned_thread = std::thread(std::move(entry));
-#endif
 
-    auto lifetime = std::make_shared<exec::detail::task_handle_lifetime>(shared);
-    return task<R>{std::move(shared), std::move(lifetime)};
+    return task<R>{std::move(shared)};
 }
 
 } // namespace mthread

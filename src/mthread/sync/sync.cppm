@@ -5,6 +5,7 @@ export module mthread.sync;
 
 export import mthread.core;
 export import :lock;
+export import :guarded;
 export import :limit;
 export import :queue;
 export import :event;

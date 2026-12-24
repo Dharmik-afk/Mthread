@@ -60,6 +60,7 @@ jobs:
           src/mthread/core/detail_arch.cpp
           src/mthread/core/stop.cpp
           src/mthread/sync/sync.cpp
+          src/mthread/exec/os_thread.cpp
           src/mthread/exec/exec.cpp
           src/mthread/diag/diag.cpp
           src/mthread/mthread.cpp
@@ -68,3 +69,5 @@ jobs:
           tests/unit/test_core.cpp
           tests/unit/test_sync.cpp
           tests/unit/test_exec.cpp
+          tests/unit/test_death.cpp
+          tests/unit/test_update_example.cpp

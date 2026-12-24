@@ -5,6 +5,7 @@ export module mthread.exec;
 
 export import mthread.core;
 export import :task;
+export import :scope;
 export import :worker_pool;
 
 export namespace mthread::exec::detail {

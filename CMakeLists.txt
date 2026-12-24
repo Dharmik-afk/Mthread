@@ -104,6 +104,18 @@ target_include_directories(mthread_core
 )
 mthread_configure_submodule(mthread_core core MTHREAD_CORE)
 
+if(PROJECT_IS_TOP_LEVEL)
+    add_custom_target(mthread_compile_commands_symlink ALL
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/UpdateCompileCommands.cmake"
+        COMMENT "Updating build/compile_commands.json symlink"
+        VERBATIM
+    )
+    add_dependencies(mthread_core mthread_compile_commands_symlink)
+endif()
+
 set(_mthread_install_targets mthread_core)
 
 # --- mthread.sync ---
@@ -117,6 +129,7 @@ target_sources(mthread_sync
         FILES
             src/mthread/sync/sync.cppm
             src/mthread/sync/lock.cppm
+            src/mthread/sync/guarded.cppm
             src/mthread/sync/limit.cppm
             src/mthread/sync/queue.cppm
             src/mthread/sync/event.cppm
@@ -138,11 +151,17 @@ target_sources(mthread_exec
         FILES
             src/mthread/exec/exec.cppm
             src/mthread/exec/task.cppm
+            src/mthread/exec/scope.cppm
             src/mthread/exec/worker_pool.cppm
     PRIVATE
+        src/mthread/exec/os_thread.cpp
         src/mthread/exec/exec.cpp
 )
 target_link_libraries(mthread_exec PUBLIC mthread::core)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(mthread_exec PRIVATE Threads::Threads)
+endif()
 mthread_configure_submodule(mthread_exec exec MTHREAD_EXEC)
 list(APPEND _mthread_install_targets mthread_exec)
 
