@@ -46,25 +46,14 @@ cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failur
 
 cmake --install build/dev --prefix build/install-test
 
-# Formatting, cache-line / module hygiene audit & clang-tidy (build BMIs first)
-find src include tests -type f \( -name '*.cpp' -o -name '*.cppm' -o -name '*.hpp' \) \
-  | xargs clang-format --dry-run --Werror
+# Unified verification runner (replaces manual multi-preset loops; logs in build/.verify-logs/)
+python3 scripts/Verify.py --quick
+python3 scripts/Verify.py --full          # includes release-shared, no-diag, install & examples
+python3 scripts/Verify.py --status        # read-only repo, build-dir & toolchain summary
+
+# Formatting/text hygiene, version sync, cache-line / module audit & parallel clang-tidy (build BMIs first)
+python3 scripts/CheckHygiene.py
+python3 scripts/CheckVersionSync.py
 python3 scripts/check_cache_lines.py
-clang-tidy --warnings-as-errors='*' -p build/dev \
-  src/mthread/core/core.cpp \
-  src/mthread/core/detail_arch.cpp \
-  src/mthread/core/stop.cpp \
-  src/mthread/sync/sync.cpp \
-  src/mthread/exec/os_thread.cpp \
-  src/mthread/exec/exec.cpp \
-  src/mthread/diag/diag.cpp \
-  src/mthread/mthread.cpp \
-  tests/unit/test_bootstrap.cpp \
-  tests/unit/test_layout.cpp \
-  tests/unit/test_core.cpp \
-  tests/unit/test_sync.cpp \
-  tests/unit/test_exec.cpp \
-  tests/unit/test_death.cpp \
-  tests/unit/test_update_example.cpp
-clang-tidy --warnings-as-errors='*' -p build/no-except tests/unit/test_no_except_parity.cpp
+python3 scripts/RunTidy.py --changed      # or omit --changed for all 20 .cpp units
 ```

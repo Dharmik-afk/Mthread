@@ -19,5 +19,9 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Python bytecode / cache
+__pycache__/
+*.py[cod]
+
 # Temporary local scratch files
 temp/

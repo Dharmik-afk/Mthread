@@ -96,8 +96,14 @@ cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failur
 ./build/dev/examples/mthread_example_sync
 ./build/dev/examples/mthread_example_queue
 
-# Cache-line & module hygiene audit
-python3 scripts/check_cache_lines.py
+# Verification & hygiene scripts (Python 3.10+, read-only by default)
+python3 scripts/Verify.py --quick         # dev configure/build/test (logs in build/.verify-logs/)
+python3 scripts/Verify.py --full          # full matrix, install staging & all examples
+python3 scripts/Verify.py --status        # repo, build-dir, and toolchain summary
+python3 scripts/CheckHygiene.py           # UTF-8/LF/newline/whitespace + clang-format (--fix available)
+python3 scripts/CheckVersionSync.py       # verify VERSION matches docs and roadmap
+python3 scripts/RunTidy.py --changed      # parallel clang-tidy with dev/no-except routing
+python3 scripts/check_cache_lines.py      # cache-line & .cppm module hygiene audit
 ```
 
 Top-level builds in any mode automatically maintain `build/compile_commands.json` as a symlink to the last compiled build directory's `compile_commands.json` for editor and LSP integration.

@@ -10,35 +10,24 @@
 4. **Explicit `inline` Discipline**: In C++20/23 module interfaces, member functions defined inside a class body are **not** implicitly `inline`. Every non-template, non-`constexpr` function defined in-class inside `.cppm` must carry explicit `inline` to avoid hidden-visibility linker errors under `BUILD_SHARED_LIBS=ON` and cross-TU call overhead.
 5. **RTTI-Safe Core Interfaces**: Library targets build with `-fno-rtti` under `MTHREAD_NO_EXCEPTIONS=ON`, while `mtest` unit tests compile with RTTI enabled. Cross-boundary abstractions (`core::detail::unique_fn`, `task_shared_base`, opaque pimpl states) must remain free of `virtual` vtables and `typeinfo`.
 
-## Formatting, Layout Audit & Linting
+## Formatting, Layout Audit, Version Sync & Linting
 
-Build module BMIs before running `clang-tidy`:
-
-```bash
-cmake --preset dev
-cmake --build --preset dev
-clang-tidy --warnings-as-errors='*' -p build/dev \
-  src/mthread/core/core.cpp \
-  src/mthread/core/detail_arch.cpp \
-  src/mthread/core/stop.cpp \
-  src/mthread/sync/sync.cpp \
-  src/mthread/exec/exec.cpp \
-  src/mthread/diag/diag.cpp \
-  src/mthread/mthread.cpp \
-  tests/unit/test_bootstrap.cpp \
-  tests/unit/test_layout.cpp \
-  tests/unit/test_core.cpp \
-  tests/unit/test_sync.cpp \
-  tests/unit/test_exec.cpp
-
-cmake --preset no-except && cmake --build --preset no-except
-clang-tidy --warnings-as-errors='*' -p build/no-except tests/unit/test_no_except_parity.cpp
-```
-
-Check formatting and cache-line / module hygiene across the tree:
+Use the helper scripts under `scripts/` (all are read-only by default and require Python 3.10+):
 
 ```bash
-find src include tests examples -type f \( -name '*.cpp' -o -name '*.cppm' -o -name '*.hpp' \) \
-  | xargs clang-format --dry-run --Werror
+# Configure, build, and test (build module BMIs before running clang-tidy)
+python3 scripts/Verify.py --quick         # dev preset
+python3 scripts/Verify.py --full          # dev, release, asan, no-except, release-shared, no-diag, install, examples
+python3 scripts/Verify.py --status        # read-only repo, build-dir, and toolchain summary
+
+# Run clang-tidy in parallel (auto-discovers .cpp units, routes dev vs no-except, -warnings-as-errors='*')
+python3 scripts/RunTidy.py --changed      # changed C++ files only
+python3 scripts/RunTidy.py                # all tracked .cpp units (excludes compile_fail/ and .cppm)
+
+# Check text hygiene (.editorconfig) and clang-format (--fix repairs in place; supports --dry-run)
+python3 scripts/CheckHygiene.py
+
+# Cache-line & .cppm module hygiene audit, and VERSION-to-docs sync check
 python3 scripts/check_cache_lines.py
+python3 scripts/CheckVersionSync.py
 ```

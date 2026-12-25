@@ -118,7 +118,11 @@ Mthread/
 │   └── 04_producer_consumer_queue.cpp
 │
 └── scripts/
-    └── check_cache_lines.py
+    ├── check_cache_lines.py               # Cache-line layout & .cppm module hygiene audit
+    ├── CheckHygiene.py                    # Text hygiene (.editorconfig) & clang-format checker/fixer
+    ├── CheckVersionSync.py                # VERSION-to-docs & roadmap API-compat sync validator
+    ├── RunTidy.py                         # Parallel clang-tidy runner (dev vs no-except routing)
+    └── Verify.py                          # Unified build/test/install/example verification runner
 ```
 
 ## 2. Design Rationale — Ergonomic Surface Over Systems Internals

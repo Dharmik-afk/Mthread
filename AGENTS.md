@@ -14,7 +14,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
 > **Current State (`v0.1.1`) vs. Planned Roadmap (`v0.1.5`–`v1.0.0`):**
-> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/check_cache_lines.py` exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
+> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
 
@@ -64,37 +64,33 @@ cmake --install build/dev --prefix build/install-test
 - **`import std;` manifest fallback:** If CMake fails to detect `CMAKE_CXX_COMPILER_IMPORT_STD`, pass `-DCMAKE_CXX_STDLIB_MODULES_JSON=/path/to/libc++.modules.json` (or `libstdc++.modules.json`).
 - **Offline `Mtest` override:** [tests/CMakeLists.txt](tests/CMakeLists.txt) checks `find_package(mtest CONFIG QUIET)` and falls back to pinned `FetchContent` (`GIT_TAG afd971dbb1d76555fce69b404b3416c6600fa098f3118f044eb482fe630afd84`, `FETCHCONTENT_UPDATES_DISCONNECTED ON`). In offline environments without installed `mtest`, pass `-DFETCHCONTENT_SOURCE_DIR_MTEST=/path/to/Mtest` (or `-Dmtest_DIR=...`).
 
-### Formatting & `clang-tidy`
+### Automation Scripts (`scripts/`), Formatting & `clang-tidy`
+
+Prefer the repository Python scripts over hand-typed loops or file lists (all scripts are read-only by default, anchor paths to the repo root, and exit `0` pass / `1` check failure / `2` missing tool or unsafe state):
 
 ```bash
-# Check formatting across the repository (.clang-format)
-find src include tests examples -type f \( -name '*.cpp' -o -name '*.cppm' -o -name '*.hpp' \) \
-  | xargs clang-format --dry-run --Werror
+# Read-only repo, build-dir, and toolchain status
+python3 scripts/Verify.py --status
 
-# Build module BMIs BEFORE running clang-tidy
-cmake --preset dev
-cmake --build --preset dev
-clang-tidy --warnings-as-errors='*' -p build/dev \
-  src/mthread/core/core.cpp \
-  src/mthread/core/detail_arch.cpp \
-  src/mthread/core/stop.cpp \
-  src/mthread/sync/sync.cpp \
-  src/mthread/exec/os_thread.cpp \
-  src/mthread/exec/exec.cpp \
-  src/mthread/diag/diag.cpp \
-  src/mthread/mthread.cpp \
-  tests/unit/test_bootstrap.cpp \
-  tests/unit/test_layout.cpp \
-  tests/unit/test_core.cpp \
-  tests/unit/test_sync.cpp \
-  tests/unit/test_exec.cpp \
-  tests/unit/test_death.cpp \
-  tests/unit/test_update_example.cpp \
-  examples/01_tasks_and_cancellation.cpp \
-  examples/02_worker_pool.cpp \
-  examples/03_sync_primitives.cpp \
-  examples/04_producer_consumer_queue.cpp
-clang-tidy --warnings-as-errors='*' -p build/no-except tests/unit/test_no_except_parity.cpp
+# Quick (dev) or full (dev, release, asan, no-except, release-shared, no-diag, install, examples)
+python3 scripts/Verify.py --quick
+python3 scripts/Verify.py --full          # Logs saved under build/.verify-logs/
+python3 scripts/Verify.py --full --tsan   # TSan auto-skips on Android/Bionic unless --force-tsan
+
+# Text hygiene (.editorconfig) + clang-format (--fix applies changes; supports --dry-run)
+python3 scripts/CheckHygiene.py
+python3 scripts/CheckHygiene.py --fix --dry-run
+
+# Version synchronization across VERSION, AGENTS.md, README.md, CHANGELOG.md, and plan/
+python3 scripts/CheckVersionSync.py
+
+# Cache-line & .cppm module hygiene audit
+python3 scripts/check_cache_lines.py
+
+# Build module BMIs BEFORE running clang-tidy (auto-discovers 20 .cpp units, excludes compile_fail/ and .cppm,
+# routes build/dev vs build/no-except, applies --warnings-as-errors='*' by default)
+python3 scripts/RunTidy.py --changed
+python3 scripts/RunTidy.py                # Full run across src/, tests/unit/, and examples/
 ```
 
 ### Verified Host Probe Notes (`aarch64-unknown-linux-android24`)
@@ -189,6 +185,10 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `tests/compile_fail/compile_fail_cases.cpp` | Medium | Negative compile-fail cases (`ignored_*`, `bare_int_error`, `copy_*` move-only handles/guards, `throwing_stop_callback`, unitless durations, `mixed_clock_run_at`, `ref_return_*`, `post_non_void`, `bad_format*`, `throw_in_noexcept`). |
 | `tests/compile_fail/run_compile_fail.cmake` | Medium | CTest driver invoking `cmake --build` on a compile-fail target and asserting non-zero exit status plus matching regex diagnostics. |
 | `scripts/check_cache_lines.py` | High | Static audit enforcing `cache_line_size` definitions, `test_layout.cpp` assertions, `.cppm` purity (no `import std.compat;`, anonymous namespaces, or unauthorized `#include`s), and multi-atomic cache alignment. |
+| `scripts/Verify.py` | High | Unified build/test/install/example runner (`--quick`, `--full`, `--status`, opt-in `--tsan` with Android/Bionic auto-skip, OS lock guard, compact summary table, logs under `build/.verify-logs/`). |
+| `scripts/RunTidy.py` | High | Parallel `clang-tidy` runner with auto-discovery (excludes `compile_fail/` and `.cppm`), `build/dev` vs `build/no-except` routing, BMI presence check, RAM-aware `-j`, noise filtering, `--warnings-as-errors='*'`, and `--changed`. |
+| `scripts/CheckHygiene.py` | Medium | Read-only-by-default UTF-8/BOM, LF, final-newline, trailing-whitespace, and chunked `clang-format` checker/fixer (`--check`, `--fix`, `--dry-run`, `--skip-clang-format`). |
+| `scripts/CheckVersionSync.py` | Medium | Read-only validator checking canonical `VERSION` against `AGENTS.md`, `README.md`, `CHANGELOG.md`, `plan/README.md`, and `plan/roadmap.md` (`*(Current)*` marker and API-compat target). |
 | `.github/workflows/ci-matrix.yml` | Medium | GitHub Actions matrix testing Linux (Clang 19, GCC 15), macOS (Clang), and Windows (MSVC) across Debug, Release Shared, and `clang-tidy`. |
 | `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow running `asan` (ASan+UBSan+LSan), `tsan`, and `no-except` presets on Ubuntu Clang 19. |
 | `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow running `scripts/check_cache_lines.py` and `mthread_test_layout`. |
@@ -226,7 +226,7 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
 | `.clang-tidy` | Low | Static analysis check configuration (`bugprone-*`, `concurrency-*`, `performance-*`, `modernize-*`, scoped to `(src|include)/mthread/.*`). |
 | `.editorconfig` | Low | Enforces UTF-8, LF line endings, final newlines, trailing-whitespace trimming, and per-language indentation rules. |
 | `.gitattributes` | Low | Enforces consistent LF normalization across scripts, CMake, C++, YAML, JSON, and Markdown files. |
-| `.gitignore` | Low | Excludes `build/`, `_deps/`, `.cache/`, `compile_commands.json`, BMI artifacts (`*.pcm`, `*.bmi`, `*.gcm`, `*.ifc`), and IDE/OS temp files. |
+| `.gitignore` | Low | Excludes `build/`, `_deps/`, `.cache/`, `compile_commands.json`, BMI artifacts (`*.pcm`, `*.bmi`, `*.gcm`, `*.ifc`), Python cache (`__pycache__/`, `*.py[cod]`), and IDE/OS temp files. |
 | `.github/CODEOWNERS` | Low | Default code owner assignment (`* @Dharmik-afk`). |
 
 ### Module Dependency Topology (Implemented & Planned)
@@ -283,14 +283,29 @@ Do **not** break these rules when adding or modifying code:
 
 ---
 
+## Version Bump Checklist
+
+Whenever bumping the project version (patch, minor, or major), complete every tick box below in the same release commit so no doc or roadmap reference goes stale:
+
+- [ ] Bump [VERSION](VERSION) (`MAJOR.MINOR.PATCH` only; never hardcode the version literal in CMake or C++).
+- [ ] Update `AGENTS.md`: **Current Status**, **Current State vs. Planned Roadmap** banner, and the `VERSION` row in the Repository Source Inventory.
+- [ ] Update [README.md](README.md): current version line (and API overview/examples if changed).
+- [ ] Update [CHANGELOG.md](CHANGELOG.md): add `## [X.Y.Z] - YYYY-MM-DD` (include a short `### Upgrading from <prev>` note whenever a pre-1.0 release breaks the public API).
+- [ ] Update [plan/README.md](plan/README.md): Milestone Tracker status and git ref.
+- [ ] Update [plan/roadmap.md](plan/roadmap.md): move `*(Current)*` to the new milestone and update the next milestone's API-compatibility target (e.g., "without breaking the `vX.Y.Z` public API").
+- [ ] Run `python3 scripts/CheckVersionSync.py`, `python3 scripts/CheckHygiene.py`, `python3 scripts/check_cache_lines.py`, `python3 scripts/Verify.py --full` (reconfigures/builds/tests `dev` — validating `VERSION` vs `MTHREAD_VERSION_*` and `library_version()` — plus `release`, `asan`, `no-except`, `release-shared`, `no-diag`, install, and examples), and `python3 scripts/RunTidy.py`.
+- [ ] Commit and tag the release (`git tag vX.Y.Z`), and verify `git remote -v` if pushing the tag.
+
+---
+
 ## Promotion Gates & Agent Verification Checklist
 
 From `v0.1.0` onward, [plan/roadmap.md](plan/roadmap.md) tracks progressive verification gates before tagging: **Module Hygiene**, **Memory & Thread Safety**, **Weak-Memory Correctness** (from `v0.1.5` lock-free deques), **Exception-Free Parity**, **Cache-Line Discipline**, and **Deterministic Replay** (from `v0.2.5` `mthread.sim`).
 
 Before finishing any change:
-1. Run `clang-format --dry-run --Werror` across `src/`, `include/`, `tests/`, and `examples/`.
-2. Build module BMIs (`cmake --build --preset dev`) and run `clang-tidy --warnings-as-errors='*' -p build/dev ...` on modified `.cpp` and test files.
-3. Run `ctest --preset dev --output-on-failure` (plus `release`, `asan`, `no-except`, and `build/release-shared` when modifying CMake, module interfaces, macros, or runtime/concurrency behavior).
-4. Verify modified `.md`/`.cmake`/`.yml`/C++ files comply with `.editorconfig` (LF endings, final newline, no trailing whitespace).
+1. Run `python3 scripts/CheckHygiene.py` (checks UTF-8/BOM, LF, final newline, trailing whitespace, and `clang-format` across tracked files).
+2. Build module BMIs (`python3 scripts/Verify.py --quick`) and run `python3 scripts/RunTidy.py --changed` (or full `python3 scripts/RunTidy.py` for broader changes).
+3. For CMake, module-interface, macro, or runtime/concurrency changes, run `python3 scripts/Verify.py --full` (and `python3 scripts/check_cache_lines.py`).
+4. When touching version numbers or release docs, run `python3 scripts/CheckVersionSync.py`.
 5. Synchronize [README.md](README.md), [CHANGELOG.md](CHANGELOG.md), [plan/](plan/README.md), and `AGENTS.md` whenever modules, targets, options, or commands change.
 6. Do not judge a file's contents from its description in this inventory. Open the file before reporting what it contains or lacks; if it is unavailable, say it is unverified.

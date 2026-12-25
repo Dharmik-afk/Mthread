@@ -158,9 +158,8 @@ TEST("worker_pool runs priorities, timers, post, close, stop, and misuse detecti
     // Repeating task waits one interval before its first tick (unless interval == 0).
     {
         std::atomic<int> delayed_ticks{0};
-        auto delayed_ticker = pool.run_every(200ms, [&] {
-            delayed_ticks.fetch_add(1, std::memory_order_relaxed);
-        });
+        auto delayed_ticker =
+            pool.run_every(200ms, [&] { delayed_ticks.fetch_add(1, std::memory_order_relaxed); });
         std::this_thread::sleep_for(20ms);
         EXPECT_EQ(delayed_ticks.load(std::memory_order_relaxed), 0);
         delayed_ticker.cancel();
