@@ -5,7 +5,8 @@ using namespace std::chrono_literals;
 
 enum class parse_err : std::uint8_t { empty, invalid };
 
-// Compiles and runs plan/archive/v0.1.1-api-update.md Section 5 example.
+// Compiles and runs plan/archive/v0.1.1-api-update.md Section 5 example
+// (updated for v0.2.0 deadline-first queue::put_in).
 // NOLINTNEXTLINE(bugprone-exception-escape)
 int main() {
     mthread::stopwatch timer;
@@ -16,7 +17,7 @@ int main() {
     auto piped = mthread::scope([&](mthread::task_scope& s) {
         s.run([&]() -> mthread::result<void> {
             for (int i = 1; i <= 10; ++i) {
-                if (auto sent = jobs.put_in(i, budget); !sent) {
+                if (auto sent = jobs.put_in(budget, i); !sent) {
                     jobs.close();
                     return std::unexpected(sent.error());
                 }

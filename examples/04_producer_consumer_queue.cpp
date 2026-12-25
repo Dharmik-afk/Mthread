@@ -46,7 +46,7 @@ int main() {
         s.run([&q, budget, tok = s.token()]() -> mthread::result<void> {
             for (int i = 1; i <= 5; ++i) {
                 if (auto put_res =
-                        q.put_in(job_item{i, std::make_unique<int>(i * 10)}, budget, tok);
+                        q.put_in(budget, job_item{i, std::make_unique<int>(i * 10)}, tok);
                     !put_res) {
                     q.close();
                     return put_res;

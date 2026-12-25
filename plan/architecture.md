@@ -68,13 +68,17 @@ Mthread/
 │       │
 │       ├── sync/                          # mthread.sync (blocking synchronization & bounded channels)
 │       │   ├── sync.cppm                  # export module mthread.sync;
-│       │   ├── sync.cpp                   # sync_abi_version() + pimpl lock/limit/event state
+│       │   ├── sync.cpp                   # sync_abi_version() + pimpl lock/rw_lock/limit/latch/barrier/sharded_counter/event state
 │       │   ├── lock.cppm                  # mthread.sync:lock (move-only lock, lock_guard)
+│       │   ├── rw_lock.cppm               # mthread.sync:rw_lock (writer-preferring rw_lock, read_guard, write_guard)
 │       │   ├── guarded.cppm               # mthread.sync:guarded (move-only guarded<T>)
 │       │   ├── limit.cppm                 # mthread.sync:limit (move-only limit, limit_guard)
+│       │   ├── latch.cppm                 # mthread.sync:latch (move-only single-use latch)
+│       │   ├── barrier.cppm               # mthread.sync:barrier (move-only reusable barrier)
+│       │   ├── sharded_counter.cppm       # mthread.sync:sharded_counter (64-shard cache-aligned counter)
 │       │   ├── queue.cppm                 # mthread.sync:queue (move-only bounded queue<T>, sole MPMC name)
 │       │   ├── event.cppm                 # mthread.sync:event (move-only manual-reset event)
-│       │   └── [Planned]                  # v0.2.0: rw_lock, latch, barrier, sharded_counter; v0.3.0: spsc_queue, oneshot, watch
+│       │   └── [Planned]                  # v0.3.0: spsc_queue, oneshot, watch
 │       │
 │       ├── exec/                          # mthread.exec (tasks, scopes & worker pools)
 │       │   ├── exec.cppm                  # export module mthread.exec;

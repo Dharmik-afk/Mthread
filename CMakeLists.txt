@@ -129,8 +129,12 @@ target_sources(mthread_sync
         FILES
             src/mthread/sync/sync.cppm
             src/mthread/sync/lock.cppm
+            src/mthread/sync/rw_lock.cppm
             src/mthread/sync/guarded.cppm
             src/mthread/sync/limit.cppm
+            src/mthread/sync/latch.cppm
+            src/mthread/sync/barrier.cppm
+            src/mthread/sync/sharded_counter.cppm
             src/mthread/sync/queue.cppm
             src/mthread/sync/event.cppm
     PRIVATE

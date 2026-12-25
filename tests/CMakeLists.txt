@@ -73,6 +73,15 @@ foreach(_death_case IN ITEMS
     moved_from_lock
     moved_from_pool
     moved_from_task
+    rw_lock_read_reentry
+    rw_lock_write_reentry
+    rw_lock_read_to_write_reentry
+    rw_lock_write_to_read_reentry
+    latch_negative
+    latch_over_countdown
+    barrier_zero
+    moved_from_rw_lock
+    moved_from_sharded_counter
 )
     add_test(
         NAME "mthread.death.${_death_case}"

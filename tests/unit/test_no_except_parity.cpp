@@ -198,7 +198,40 @@ int main() {
 
     auto q = mthread::queue<non_default_val>::create(2).value();
     MTHREAD_ASSERT(q.put(non_default_val{9}).has_value());
+    MTHREAD_ASSERT(q.put_in(5ms, non_default_val{10}).has_value());
     MTHREAD_ASSERT(q.get().value().v == 9);
+    MTHREAD_ASSERT(q.get_in(5ms).value().v == 10);
+
+    mthread::rw_lock rw;
+    {
+        auto r = rw.hold_shared();
+        MTHREAD_ASSERT(r.active());
+        MTHREAD_ASSERT(!rw.try_hold().has_value());
+        MTHREAD_ASSERT(!rw.try_hold_shared().has_value());
+        MTHREAD_ASSERT(rw.hold_in(1ms).error() == mthread::errc::misuse);
+        MTHREAD_ASSERT(rw.hold_shared_in(1ms).error() == mthread::errc::misuse);
+    }
+    {
+        auto w = rw.hold();
+        MTHREAD_ASSERT(w.active());
+        MTHREAD_ASSERT(!rw.try_hold().has_value());
+        MTHREAD_ASSERT(!rw.try_hold_shared().has_value());
+        MTHREAD_ASSERT(rw.hold_in(1ms).error() == mthread::errc::misuse);
+        MTHREAD_ASSERT(rw.hold_shared_in(1ms).error() == mthread::errc::misuse);
+    }
+
+    auto lat = mthread::latch::create(1).value();
+    MTHREAD_ASSERT(lat.await_in(1ms).error() == mthread::errc::timed_out);
+    lat.count_down();
+    MTHREAD_ASSERT(lat.await().has_value());
+
+    auto bar = mthread::barrier::create(1).value();
+    MTHREAD_ASSERT(bar.arrive_and_await_in(1ms).has_value());
+
+    mthread::sharded_counter sc;
+    sc.add(3);
+    sc.add(-1);
+    MTHREAD_ASSERT(sc.load() == 2);
 
     mthread::event ev;
     MTHREAD_ASSERT(ev.await_in(1ms).error() == mthread::errc::timed_out);

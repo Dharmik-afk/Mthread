@@ -69,20 +69,20 @@ public:
     }
 
     [[nodiscard]] inline result<void> put(T&& value, const stop_token& st = {}) {
-        return put_in(std::move(value), deadline::never(), st);
+        return put_in(deadline::never(), std::move(value), st);
     }
 
     [[nodiscard]] inline result<void> put(const T& value, const stop_token& st = {})
         requires std::copy_constructible<T>
     {
-        return put_in(value, deadline::never(), st);
+        return put_in(deadline::never(), value, st);
     }
 
-    [[nodiscard]] inline result<void> put_in(T&& value, deadline d, const stop_token& st = {}) {
+    [[nodiscard]] inline result<void> put_in(deadline d, T&& value, const stop_token& st = {}) {
         return put_impl(d, st, [&](std::deque<T>& items) { items.push_back(std::move(value)); });
     }
 
-    [[nodiscard]] inline result<void> put_in(const T& value, deadline d, const stop_token& st = {})
+    [[nodiscard]] inline result<void> put_in(deadline d, const T& value, const stop_token& st = {})
         requires std::copy_constructible<T>
     {
         return put_impl(d, st, [&](std::deque<T>& items) { items.push_back(value); });

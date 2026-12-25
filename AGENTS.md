@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.1.1` (`VERSION` `0.1.1`, unified public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters`, umbrella `mthread`, and `examples/`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.2.0` (`VERSION` `0.2.0`, `v0.2.0-alpha.1` checkpoint — deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, and `sharded_counter` across `mthread.sync`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,7 +13,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.1.1`) vs. Planned Roadmap (`v0.2.0`–`v1.0.0`):**
+> **Current State (`v0.2.0` / `v0.2.0-alpha.1`) vs. Planned Roadmap (`v0.2.0-beta.1`–`v1.0.0`):**
 > `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
@@ -113,7 +113,7 @@ Changes here affect the entire module graph, ABI stability, cancellation semanti
 | File | Importance | Description |
 | :--- | :--- | :--- |
 | `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()`, defines `mthread_core` (`mthread::core`), `mthread_sync` (`mthread::sync`), `mthread_exec` (`mthread::exec`), optional `mthread_diag` (`mthread::diag`), umbrella `mthread` (`mthread::mthread`), wires `tests/` and `examples/`, and exports `MthreadTargets.cmake`. |
-| `VERSION` | Critical | Single canonical SemVer (`0.1.1`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
+| `VERSION` | Critical | Single canonical SemVer (`0.2.0`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
 | `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining DLL visibility macros (`MTHREAD_*_API` for all current and planned sub-modules), `MTHREAD_ASSERT`, `MTHREAD_REQUIRE` (always-on), `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
 | `src/mthread/core/result.cppm` | Critical | Module partition `mthread.core:result`: 1-byte lock-free `errc` (`resource_exhausted`) and `error` (`code()`, `operator==(error, errc)`), `result<T>` (`std::expected<T, error>`), `ok`/`fail` helpers, `std::formatter<errc/error>`, and `#if !MTHREAD_NO_EXCEPTIONS` helpers. |
 | `src/mthread/core/stop.cppm` | Critical | Module partition `mthread.core:stop`: public `stop_source` (`request_stop() -> bool`, `stop_requested()`), copyable `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`), movable RAII `stop_hook`, and overflow-safe `core::detail::wait_until()`. |

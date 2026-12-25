@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.1.1** (`VERSION` `0.1.1`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
+Currently at **v0.2.0** (`VERSION` `0.2.0`, `v0.2.0-alpha.1` checkpoint) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
 
 ### Implemented Modules
 
@@ -15,9 +15,13 @@ Currently at **v0.1.1** (`VERSION` `0.1.1`) across **`mthread.core`**, **`mthrea
   - **Hardware Layout & Internals (`:cache_line`, `:unique_fn`)**: `cache_line_size` (64B / 128B Apple Silicon), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `MTHREAD_ASSERT` / `MTHREAD_REQUIRE`, and RTTI-safe move-only 48B SBO callable wrapper `mthread::core::detail::unique_fn`.
 - **`mthread.sync`** (`mthread::sync`):
   - **Lock (`:lock`)**: Move-only non-reentrant `lock` (`hold()`, `hold(stop_token)`, `hold_in(deadline, stop_token)`, `try_hold()`) + movable RAII `lock_guard`.
+  - **Read-Write Lock (`:rw_lock`)**: Move-only writer-preferring `rw_lock` with full writer+reader re-entry tracking (`hold*`, `hold_shared*`, `try_hold*`) + movable RAII `write_guard` / `read_guard`.
   - **Guarded State (`:guarded`)**: Move-only `guarded<T>` (`with()`, `with(stop_token, fn)`, `with_in(deadline, fn, stop_token)`, `load()`, `store()`) with `result<U>` flattening and compile-time reference return rejection.
   - **Limit (`:limit`)**: Move-only counting semaphore `limit` (`limit(n)`, `limit::create(n)`, `hold()`, `hold(stop_token)`, `hold_in()`, `try_hold()`) + movable RAII `limit_guard`.
-  - **Bounded Queue (`:queue`)**: Move-only bounded MPMC `queue<T>` (`queue(cap)`, `queue<T>::create(cap)`, `put()`, `put_in()`, `get()`, `get_in()`, `close()`, `closed()`, `size()`, `capacity()`), leaving values untouched on failed `put` and supporting move-only / non-default-constructible types.
+  - **Latch (`:latch`)**: Move-only single-use `latch` (`latch(n)`, `latch::create(n)`, `count_down(n)`, `await()`, `await_in()`).
+  - **Barrier (`:barrier`)**: Move-only reusable `barrier` (`barrier(n)`, `barrier::create(n)`, `arrive_and_await()`, `arrive_and_await_in()`).
+  - **Sharded Counter (`:sharded_counter`)**: Move-only cache-aligned 64-shard `sharded_counter` (`add(delta)`, `load()`).
+  - **Bounded Queue (`:queue`)**: Move-only bounded MPMC `queue<T>` (`queue(cap)`, `queue<T>::create(cap)`, `put()`, `put_in(deadline, value, tok)`, `get()`, `get_in()`, `close()`, `closed()`, `size()`, `capacity()`), leaving values untouched on failed `put` and supporting move-only / non-default-constructible types.
   - **Event (`:event`)**: Move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`).
 - **`mthread.exec`** (`mthread::exec`):
   - **Tasks (`:task`)**: `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only `task<T>` (`state()`, `done()`, `cancel()`, single-consume `get()`, `get_in()`), and `mthread::run(fn, args...)` with `stop_token` injection, `result<U>` unwrapping, `errc::resource_exhausted` on thread-start failure (even under `-fno-exceptions`), and RAII cancel-and-join on drop.

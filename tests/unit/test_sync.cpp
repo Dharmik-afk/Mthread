@@ -179,7 +179,7 @@ TEST("queue supports bounded put/get, non-consuming failure, close draining, and
     const int two = 2;
     EXPECT(q.put(two).has_value());
     EXPECT_EQ(q.size(), std::size_t{2});
-    EXPECT((q.put_in(3, 10ms).error() == mthread::errc::timed_out));
+    EXPECT((q.put_in(10ms, 3).error() == mthread::errc::timed_out));
 
     mthread::stop_source src;
     src.request_stop();
@@ -198,7 +198,7 @@ TEST("queue supports bounded put/get, non-consuming failure, close draining, and
     EXPECT(ptr_q.put(std::make_unique<int>(77)).has_value());
 
     auto unsent = std::make_unique<int>(88);
-    auto timed_put = ptr_q.put_in(std::move(unsent), 5ms);
+    auto timed_put = ptr_q.put_in(5ms, std::move(unsent));
     EXPECT(!timed_put && timed_put.error() == mthread::errc::timed_out);
     // NOLINTNEXTLINE(bugprone-use-after-move) -- failed put_in leaves value untouched
     REQUIRE((unsent != nullptr));
@@ -299,6 +299,236 @@ TEST("event wakes waiters when set and immediately reset") {
         waiter.join();
         EXPECT(woken.load(std::memory_order_acquire));
     }
+}
+
+TEST("rw_lock is writer-preferring, enforces re-entry misuse, and supports cross-thread guard "
+     "release") {
+    mthread::rw_lock rw;
+    mthread::stop_source unused_src;
+
+    // All 4 self-re-entry combinations fail with errc::misuse on fallible overloads.
+    {
+        auto r1 = rw.hold_shared();
+        EXPECT(r1.active());
+        EXPECT_FALSE(rw.try_hold().has_value());
+        EXPECT_FALSE(rw.try_hold_shared().has_value()); // self already holds shared lock
+        EXPECT((rw.hold_shared(unused_src.token()).error() == mthread::errc::misuse));
+        EXPECT((rw.hold_shared_in(20ms).error() == mthread::errc::misuse));
+        EXPECT((rw.hold(unused_src.token()).error() == mthread::errc::misuse));
+        EXPECT((rw.hold_in(20ms).error() == mthread::errc::misuse));
+
+        // Second thread can acquire shared concurrently when no writer is waiting.
+        std::thread concurrent_reader([&] {
+            auto r2 = rw.try_hold_shared();
+            REQUIRE(r2.has_value());
+            EXPECT(r2->active());
+            EXPECT_FALSE(rw.try_hold().has_value());
+        });
+        concurrent_reader.join();
+
+        // Moving read_guard to another thread and releasing there releases original owner.
+        std::thread releaser([g = std::move(r1)]() mutable { g.release(); });
+        releaser.join();
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- verifying moved-from guard is inactive
+        EXPECT_FALSE(r1.active());
+    }
+
+    {
+        auto w1 = rw.hold();
+        EXPECT(w1.active());
+        EXPECT_FALSE(rw.try_hold().has_value());
+        EXPECT_FALSE(rw.try_hold_shared().has_value());
+        EXPECT((rw.hold(unused_src.token()).error() == mthread::errc::misuse));
+        EXPECT((rw.hold_in(20ms).error() == mthread::errc::misuse));
+        EXPECT((rw.hold_shared(unused_src.token()).error() == mthread::errc::misuse));
+        EXPECT((rw.hold_shared_in(20ms).error() == mthread::errc::misuse));
+
+        mthread::write_guard moved_w;
+        moved_w = std::move(w1);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- verifying moved-from guard is inactive
+        EXPECT_FALSE(w1.active());
+        EXPECT(moved_w.active());
+    }
+
+    // Writer-preferring ordering: queued writer acquires before subsequently arriving reader.
+    {
+        auto r1 = rw.hold_shared();
+        std::atomic<bool> writer_started{false};
+        std::atomic<bool> reader2_started{false};
+        std::mutex order_mtx;
+        std::vector<int> order;
+
+        std::thread writer([&] {
+            writer_started.store(true, std::memory_order_release);
+            auto w = rw.hold();
+            {
+                std::scoped_lock lk(order_mtx);
+                order.push_back(1);
+            }
+            std::this_thread::sleep_for(5ms);
+            w.release();
+        });
+
+        while (!writer_started.load(std::memory_order_acquire)) {
+            mthread::cpu_pause();
+        }
+        std::this_thread::sleep_for(5ms);
+        EXPECT_FALSE(rw.try_hold_shared().has_value()); // blocked by waiting writer
+
+        std::thread reader2([&] {
+            reader2_started.store(true, std::memory_order_release);
+            auto r2 = rw.hold_shared();
+            std::scoped_lock lk(order_mtx);
+            order.push_back(2);
+        });
+
+        while (!reader2_started.load(std::memory_order_acquire)) {
+            mthread::cpu_pause();
+        }
+        std::this_thread::sleep_for(5ms);
+        r1.release();
+
+        writer.join();
+        reader2.join();
+        REQUIRE_EQ(order.size(), std::size_t{2});
+        EXPECT_EQ(order[0], 1);
+        EXPECT_EQ(order[1], 2);
+    }
+
+    // Writer timeout wakes blocked readers cleanly without hanging.
+    {
+        auto r1 = rw.hold_shared();
+        std::atomic<bool> writer_started{false};
+        std::thread timed_w([&] {
+            writer_started.store(true, std::memory_order_release);
+            auto w = rw.hold_in(15ms);
+            EXPECT(!w && w.error() == mthread::errc::timed_out);
+        });
+        while (!writer_started.load(std::memory_order_acquire)) {
+            mthread::cpu_pause();
+        }
+        std::this_thread::sleep_for(3ms);
+        std::thread blocked_r([&] {
+            auto r2 = rw.hold_shared_in(200ms);
+            EXPECT(r2.has_value());
+        });
+        timed_w.join();
+        blocked_r.join();
+    }
+
+    // Cancel beats timeout when contended; completion wins when free.
+    mthread::stop_source stopped;
+    stopped.request_stop();
+    {
+        auto w = rw.hold();
+        std::thread contender([&] {
+            auto rc = rw.hold_shared_in(0ms, stopped.token());
+            EXPECT(!rc && rc.error() == mthread::errc::cancelled);
+            auto wc = rw.hold_in(0ms, stopped.token());
+            EXPECT(!wc && wc.error() == mthread::errc::cancelled);
+        });
+        contender.join();
+    }
+    EXPECT(rw.hold_in(0ms, stopped.token()).has_value());
+    EXPECT(rw.hold_shared_in(0ms, stopped.token()).has_value());
+}
+
+TEST("latch validates input, fans in count_down, and honors timeout/stop/completion rules") {
+    auto bad = mthread::latch::create(-1);
+    EXPECT(!bad && bad.error() == mthread::errc::invalid_argument);
+
+    mthread::stop_source stopped;
+    stopped.request_stop();
+
+    auto ready = mthread::latch::create(0);
+    REQUIRE(ready.has_value());
+    EXPECT(ready->await_in(0ms, stopped.token()).has_value()); // completion wins
+
+    auto lat_res = mthread::latch::create(3);
+    REQUIRE(lat_res.has_value());
+    auto lat = std::move(*lat_res);
+
+    EXPECT((lat.await_in(10ms).error() == mthread::errc::timed_out));
+    EXPECT((lat.await_in(0ms, stopped.token()).error() == mthread::errc::cancelled));
+
+    std::atomic<int> arrived{0};
+    std::thread w1([&] {
+        EXPECT(lat.await_in(500ms).has_value());
+        arrived.fetch_add(1, std::memory_order_relaxed);
+    });
+    std::thread w2([&] {
+        EXPECT(lat.await().has_value());
+        arrived.fetch_add(1, std::memory_order_relaxed);
+    });
+
+    lat.count_down(1);
+    std::this_thread::sleep_for(5ms);
+    EXPECT_EQ(arrived.load(std::memory_order_relaxed), 0);
+    lat.count_down(2);
+
+    w1.join();
+    w2.join();
+    EXPECT_EQ(arrived.load(std::memory_order_relaxed), 2);
+}
+
+TEST("barrier supports multi-phase reuse and restores phase count on timeout or cancel") {
+    EXPECT((mthread::barrier::create(0).error() == mthread::errc::invalid_argument));
+    EXPECT((mthread::barrier::create(-2).error() == mthread::errc::invalid_argument));
+
+    mthread::stop_source stopped;
+    stopped.request_stop();
+
+    auto single = mthread::barrier::create(1);
+    REQUIRE(single.has_value());
+    EXPECT(single->arrive_and_await_in(0ms, stopped.token()).has_value());
+
+    auto bar_res = mthread::barrier::create(3);
+    REQUIRE(bar_res.has_value());
+    auto bar = std::move(*bar_res);
+
+    // Timeout and cancellation restore remaining count without poisoning the barrier.
+    EXPECT((bar.arrive_and_await_in(10ms).error() == mthread::errc::timed_out));
+    EXPECT((bar.arrive_and_await_in(50ms, stopped.token()).error() == mthread::errc::cancelled));
+
+    // Reuse across 5 phases with 3 threads.
+    std::atomic<int> phase_total{0};
+    std::vector<std::thread> workers;
+    workers.reserve(3);
+    for (int i = 0; i < 3; ++i) {
+        workers.emplace_back([&] {
+            for (int p = 0; p < 5; ++p) {
+                phase_total.fetch_add(1, std::memory_order_relaxed);
+                auto res = bar.arrive_and_await_in(500ms);
+                EXPECT(res.has_value());
+            }
+        });
+    }
+    for (auto& t : workers) {
+        t.join();
+    }
+    EXPECT_EQ(phase_total.load(std::memory_order_relaxed), 15);
+}
+
+TEST("sharded_counter aggregates concurrent deltas and supports move transfer") {
+    mthread::sharded_counter counter;
+    EXPECT_EQ(counter.load(), std::int64_t{0});
+
+    std::vector<std::thread> threads;
+    threads.reserve(4);
+    for (int i = 0; i < 4; ++i) {
+        threads.emplace_back([&counter, i] {
+            for (int k = 0; k < 500; ++k) {
+                counter.add(i % 2 == 0 ? 3 : -1);
+            }
+        });
+    }
+    for (auto& t : threads) {
+        t.join();
+    }
+
+    auto moved = std::move(counter);
+    moved.add(10);
+    EXPECT_EQ(moved.load(), std::int64_t{2010});
 }
 
 SUITE_END()

@@ -71,6 +71,18 @@ void cf_run() {
     [[maybe_unused]] auto r = q.get_in(10);
 }
 
+#elif defined(MTHREAD_CF_UNITLESS_PUT_IN)
+void cf_run() {
+    mthread::queue<int> q{2};
+    [[maybe_unused]] auto r = q.put_in(10, 1);
+}
+
+#elif defined(MTHREAD_CF_OLD_PUT_IN_ORDER)
+void cf_run() {
+    mthread::queue<int> q{2};
+    [[maybe_unused]] auto r = q.put_in(1, 10ms);
+}
+
 #elif defined(MTHREAD_CF_UNITLESS_RUN_AFTER)
 void cf_run() {
     mthread::worker_pool pool{1};
@@ -149,6 +161,44 @@ void cf_run() {
 #elif defined(MTHREAD_CF_COPY_TASK)
 void cf_run() {
     auto a = mthread::run([] {});
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_RW_LOCK)
+void cf_run() {
+    mthread::rw_lock a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_READ_GUARD)
+void cf_run() {
+    mthread::rw_lock rw;
+    auto g1 = rw.hold_shared();
+    [[maybe_unused]] auto g2 = g1;
+}
+
+#elif defined(MTHREAD_CF_COPY_WRITE_GUARD)
+void cf_run() {
+    mthread::rw_lock rw;
+    auto g1 = rw.hold();
+    [[maybe_unused]] auto g2 = g1;
+}
+
+#elif defined(MTHREAD_CF_COPY_LATCH)
+void cf_run() {
+    mthread::latch a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_BARRIER)
+void cf_run() {
+    mthread::barrier a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_SHARDED_COUNTER)
+void cf_run() {
+    mthread::sharded_counter a;
     [[maybe_unused]] auto b = a;
 }
 

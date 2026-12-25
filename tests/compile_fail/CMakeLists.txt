@@ -49,6 +49,8 @@ mthread_add_compile_fail_test(copy_limit_guard MTHREAD_CF_COPY_LIMIT_GUARD "(del
 mthread_add_compile_fail_test(throwing_stop_callback MTHREAD_CF_THROWING_STOP_CALLBACK "(on_request|is_nothrow_invocable|error:|error C)")
 mthread_add_compile_fail_test(unitless_sleep MTHREAD_CF_UNITLESS_SLEEP "(sleep|error:|error C)")
 mthread_add_compile_fail_test(unitless_get_in MTHREAD_CF_UNITLESS_GET_IN "(get_in|error:|error C)")
+mthread_add_compile_fail_test(unitless_put_in MTHREAD_CF_UNITLESS_PUT_IN "(put_in|error:|error C)")
+mthread_add_compile_fail_test(old_put_in_order MTHREAD_CF_OLD_PUT_IN_ORDER "(put_in|error:|error C)")
 mthread_add_compile_fail_test(unitless_run_after MTHREAD_CF_UNITLESS_RUN_AFTER "(run_after|error:|error C)")
 mthread_add_compile_fail_test(unitless_run_every MTHREAD_CF_UNITLESS_RUN_EVERY "(run_every|error:|error C)")
 mthread_add_compile_fail_test(mixed_clock_run_at MTHREAD_CF_MIXED_CLOCK_RUN_AT "(run_at|time_point|error:|error C)")
@@ -62,6 +64,12 @@ mthread_add_compile_fail_test(copy_event MTHREAD_CF_COPY_EVENT "(deleted|error:|
 mthread_add_compile_fail_test(copy_guarded MTHREAD_CF_COPY_GUARDED "(deleted|error:|error C)")
 mthread_add_compile_fail_test(copy_worker_pool MTHREAD_CF_COPY_WORKER_POOL "(deleted|error:|error C)")
 mthread_add_compile_fail_test(copy_task MTHREAD_CF_COPY_TASK "(deleted|error:|error C)")
+mthread_add_compile_fail_test(copy_rw_lock MTHREAD_CF_COPY_RW_LOCK "(deleted|error:|error C)")
+mthread_add_compile_fail_test(copy_read_guard MTHREAD_CF_COPY_READ_GUARD "(deleted|error:|error C)")
+mthread_add_compile_fail_test(copy_write_guard MTHREAD_CF_COPY_WRITE_GUARD "(deleted|error:|error C)")
+mthread_add_compile_fail_test(copy_latch MTHREAD_CF_COPY_LATCH "(deleted|error:|error C)")
+mthread_add_compile_fail_test(copy_barrier MTHREAD_CF_COPY_BARRIER "(deleted|error:|error C)")
+mthread_add_compile_fail_test(copy_sharded_counter MTHREAD_CF_COPY_SHARDED_COUNTER "(deleted|error:|error C)")
 
 mthread_add_compile_fail_test(bad_format MTHREAD_CF_BAD_FORMAT "(error:|error C)")
 

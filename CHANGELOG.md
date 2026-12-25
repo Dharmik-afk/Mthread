@@ -5,6 +5,24 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
+## [0.2.0] - Unreleased (v0.2.0-alpha.1)
+
+Wave 1A checkpoint `v0.2.0-alpha.1` (`VERSION` `0.2.0`): deadline-first `queue<T>::put_in` normalization and new `mthread.sync` primitives (`rw_lock`, `latch`, `barrier`, `sharded_counter`).
+
+### Added
+- `mthread.sync:rw_lock`: move-only writer-preferring `rw_lock` with `read_guard` and `write_guard`, full writer+reader owner tracking (`MTHREAD_REQUIRE` on `hold()` / `hold_shared()` self-re-entry, `errc::misuse` on fallible overloads, `std::nullopt` on `try_hold()` / `try_hold_shared()`), and cross-thread `read_guard` release support.
+- `mthread.sync:latch`: move-only single-use `latch` (`latch(expected)`, `latch::create(expected)`, `count_down(n)`, `await()`, `await_in()`).
+- `mthread.sync:barrier`: move-only reusable multi-phase `barrier` (`barrier(expected)`, `barrier::create(expected)`, `arrive_and_await()`, `arrive_and_await_in()`) with arrival-count restoration on timeout or cancellation.
+- `mthread.sync:sharded_counter`: move-only 64-shard `cache_aligned<std::atomic<std::int64_t>>` counter (`add(delta)`, `load()`).
+- Expanded unit, layout, death, `-fno-exceptions` parity, and compile-fail tests covering deadline-first `put_in` and all four new `mthread.sync` primitives.
+
+### Changed
+- Renamed `queue<T>::put_in(value, d, tok)` to `queue<T>::put_in(d, value, tok)` (decision #1) so all bounded `_in` verbs take `deadline` first. Updated `examples/04_producer_consumer_queue.cpp`, `tests/unit/test_sync.cpp`, `tests/unit/test_update_example.cpp`, and `tests/unit/test_no_except_parity.cpp`.
+
+### Upgrading from 0.1.1
+Last planned pre-1.0 breaking change (subsequent `v0.3.0`–`v0.9.0` waves are strictly additive):
+- **`queue<T>::put_in` parameter order:** Replace `q.put_in(value, deadline, tok)` with `q.put_in(deadline, value, tok)` (both `T&&` and `const T&` overloads).
+
 ## [0.1.1] - 2026-12-24
 
 Official `v0.1.1` release (`VERSION` `0.1.1`, code release commit `114b75d` on 2026-12-24; annotated tag `v0.1.1` at `2232090` on 2026-12-25 including verification scripts and docs) unifying the public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, tests, and examples, with consumer packaging and scheduler fixes.

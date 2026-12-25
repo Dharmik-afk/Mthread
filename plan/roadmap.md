@@ -88,7 +88,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 ### `v0.1.0` — Reworked Public API, Sync, Worker Pool & Examples *(Completed — `ab50cb2`)*
 - Shipped reworked `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters`, umbrella `mthread`, and buildable `examples/01`–`04` with `-fno-exceptions -fno-rtti` parity.
 
-### `v0.1.1` — Unified Public API *(Current)*
+### `v0.1.1` — Unified Public API *(Completed — `2232090`)*
 - Unified the public surface around `deadline`, `stopwatch`, `guarded<T>`, `task_scope` / `scoped_task<R>` / `scope`, plain / `_in` / `try_hold` verbs, move-only handles, `MTHREAD_REQUIRE`, `errc::resource_exhausted`, GMF-quarantined `os_thread`, `mthread.core` error formatters, and `find_dependency(Threads)` packaging.
 - Historical record: [archive/v0.1.1-api-update.md](archive/v0.1.1-api-update.md) and [CHANGELOG.md](../CHANGELOG.md). Tag `v0.1.1` points to `2232090` (code release commit `114b75d`).
 
@@ -96,7 +96,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 
 All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`.
 
-### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization
+### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization *(Current)*
 - **Depends On:** `v0.1.1`
 - **API Impact:** Last planned pre-1.0 breaking change — renames `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` (decision #1) so `v0.3.0`–`v0.9.0` remain strictly additive.
 - **Checkpoints:** `v0.2.0-alpha.1` (sync extensions + `put_in` rename), `v0.2.0-beta.1` (work-stealing scheduler + affinity + `stacktrace`).

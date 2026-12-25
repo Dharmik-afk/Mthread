@@ -41,6 +41,11 @@ static_assert(sizeof(mthread::cache_aligned<std::atomic<std::uint64_t>>) ==
 static_assert(alignof(mthread::cache_aligned<std::atomic<std::uint64_t>>) ==
               mthread::cache_line_size);
 static_assert(std::is_standard_layout_v<mthread::cache_aligned<std::atomic<std::uint64_t>>>);
+static_assert(sizeof(mthread::cache_aligned<std::atomic<std::int64_t>>) ==
+              mthread::cache_line_size);
+static_assert(alignof(mthread::cache_aligned<std::atomic<std::int64_t>>) ==
+              mthread::cache_line_size);
+static_assert(std::is_standard_layout_v<mthread::cache_aligned<std::atomic<std::int64_t>>>);
 static_assert(offsetof(padded_counters, first) >= mthread::cache_line_size);
 static_assert((offsetof(padded_counters, first) % mthread::cache_line_size) == 0);
 static_assert((offsetof(padded_counters, second) - offsetof(padded_counters, first)) >=

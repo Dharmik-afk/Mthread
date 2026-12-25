@@ -15,8 +15,8 @@ Planned work is grouped into cohesive SemVer `0.MINOR.0` waves with no calendar 
 
 ```mermaid
 flowchart LR
-    V011["v0.1.1 (Current)\nUnified Public API"]
-    V020["Wave 1A: v0.2.0\nSync Ext, Work-Stealing\n& put_in Normalization"]
+    V011["v0.1.1\nUnified Public API"]
+    V020["Wave 1A: v0.2.0 (Current)\nSync Ext, Work-Stealing\n& put_in Normalization"]
     V030["Wave 1B: v0.3.0\nMemory Reclamation\n& Lock-Free Channels"]
     V040["Wave 2: v0.4.0\nSim Core & Fault Injection"]
     V050["Wave 3: v0.5.0\nCoroutines, Async Sync\n& Combinators"]
@@ -50,7 +50,7 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` 
 | `v0.0.2-alpha` | Superseded | Initial Core Foundations Prerelease (superseded by `v0.1.0`) | `v0.0.1` | Prerelease Tag | `v0.0.2-alpha` (`060eec0`) |
 | `v0.1.0` | Done | Reworked Public API, Sync, Worker Pool & Examples | `v0.0.1` | Completed & Verified Locally | `v0.1.0` (`ab50cb2`) |
 | `v0.1.1` | Done | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, move-only handles) | `v0.1.0` | Completed & Released | `v0.1.1` (`2232090`) |
-| `v0.2.0` | Wave 1A | Sync Extensions, Work-Stealing Pool, Affinity, `stacktrace` & `queue::put_in` Normalization | `v0.1.1` | Planned | — |
+| `v0.2.0` | Wave 1A | Sync Extensions, Work-Stealing Pool, Affinity, `stacktrace` & `queue::put_in` Normalization | `v0.1.1` | In Progress (`v0.2.0-alpha.1`) | — |
 | `v0.3.0` | Wave 1B | Slab Allocator, EBR, Hazard Pointers, `errc::would_block` & Split Channels | `v0.2.0` | Planned | — |
 | `v0.4.0` | Wave 2 | Deterministic Simulation Core & Fault Injection (`mthread.sim`) | `v0.2.0` | Planned | — |
 | `v0.5.0` | Wave 3 | Coroutines, Structured Scopes, Async Sync, Strands & Combinators (`mthread.coro`) | `v0.3.0`, `v0.4.0` | Planned | — |
