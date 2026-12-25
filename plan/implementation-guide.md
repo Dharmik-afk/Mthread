@@ -19,12 +19,19 @@
 Observed with `Clang 21.1.8`, `libc++ 21`, `CMake 4.5.2`, `Ninja 1.13.2`:
 - `MTHREAD_HAS_STD_MDSPAN = 1` (`std::mdspan` supported)
 - `MTHREAD_HAS_STD_MOVE_ONLY_FUNCTION = 0` (`mthread::core::detail::unique_fn` provides portable move-only 48B SBO callables without `std::move_only_function`)
-- `MTHREAD_HAS_STD_STACKTRACE = 0` (stub/fallback required in future `mthread.diag:stacktrace`)
+- `MTHREAD_HAS_STD_STACKTRACE = 0` (`mthread.diag:stacktrace` uses GMF-quarantined `detail_stacktrace.cpp` with `_Unwind_Backtrace` + `dladdr()` on API 24+, probed via `MTHREAD_HAS_UNWIND_BACKTRACE`, with empty stub fallback; `<execinfo.h>` is unavailable on API 24)
 - `std::format` and `std::expected` compile and run cleanly under `-fno-exceptions -fno-rtti` when `formatter::parse` avoids `throw` expressions (`return ctx.begin()` delegates format-spec validation to `std::format` `consteval` checks).
 - `sys/epoll.h` found; `liburing.h` and `numa.h` absent.
 - Android Bionic requires `ASAN_OPTIONS=detect_leaks=0` in `CTest` for `asan` preset and saturating/capped `wait_until` slices (`<= 24h`) to prevent `pthread_cond_timedwait` `EINVAL` on far-future deadlines.
 
-## 4. Standard Local Verification Commands
+## 4. Planned Feature Implementation Rules
+
+- **API Conventions:** Follow the five conventions and proposed signatures in [roadmap.md](roadmap.md).
+- **Sub-Module Wiring:** Configure planned targets (`memory`, `coro`, `sim`, `io`, `sim.io`, `par`) via `mthread_configure_submodule(...)` using the visibility macros already defined in `include/mthread/macros.hpp` (`MTHREAD_<MOD>_API`), and export an ABI anchor symbol from each `.cpp` unit for clean Windows `BUILD_SHARED_LIBS=ON` import libraries.
+- **Feature-Probe Gating:** Honor `cmake/FeatureOptions.cmake` and `cmake/PlatformBackends.cmake` probes — `mthread.diag:stacktrace` uses `std::stacktrace` when `MTHREAD_HAS_STD_STACKTRACE == 1`, GMF-quarantined platform unwind (`_Unwind_Backtrace` + `dladdr()` when `MTHREAD_HAS_UNWIND_BACKTRACE == 1`, or `CaptureStackBackTrace` on Windows) otherwise, and an empty stub fallback, exposing `stacktrace::is_supported()`. Gate `mthread.par:mdspan` on `MTHREAD_HAS_STD_MDSPAN`.
+- **Mandatory Test Extensions:** Alongside every new public primitive, extend `tests/unit/test_no_except_parity.cpp`, `tests/unit/test_layout.cpp` (for aligned/lock-free types), `tests/unit/test_death.cpp` (for new `MTHREAD_REQUIRE` contracts), and `tests/compile_fail/compile_fail_cases.cpp` (for move-only, `[[nodiscard]]`, and reference-return rules).
+
+## 5. Standard Local Verification Commands
 
 ```bash
 # Configure, build & test dev preset (Debug + strict warnings)

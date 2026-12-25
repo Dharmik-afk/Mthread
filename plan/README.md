@@ -1,42 +1,69 @@
 # Mthread Project Plan
 
-This directory stores the authoritative engineering roadmap, C++23 modules-first architecture specification, promotion gates, and implementation conventions for **Mthread**.
+This directory holds the four canonical engineering planning documents for **Mthread**, plus archived historical design records under `archive/`.
 
 ## Documents
 
-- [Release Roadmap (`v0.0.1` – `v1.0.0`) & Promotion Gates](roadmap.md)
-- [Modules-First C++23 Architecture Blueprint](architecture.md)
-- [CMake 4.5, Toolchain, Testing & Verification Guide](implementation-guide.md)
+- [Release Roadmap (`v0.0.1` – `v1.0.0`)](roadmap.md) — **single source of truth** for versioning policy, API conventions, proposed public APIs, additive `errc` and CMake option plans, design decisions, milestone exit gates, and mandatory promotion gates.
+- [Architecture Blueprint](architecture.md) — implemented and planned repository tree, subsystem rationale, module/pimpl/lock-ordering invariants.
+- [Implementation & Verification Guide](implementation-guide.md) — CMake 4.5+ module rules, toolchain probe findings, wiring rules, and standard verification commands.
+- **Archive:** [v0.1.1 API Update](archive/v0.1.1-api-update.md) — historical specification implemented in `v0.1.1`.
+
+## Dependency-Ordered Timeline
+
+Planned work is grouped into cohesive SemVer `0.MINOR.0` waves with no calendar or duration estimates. `0.MINOR.PATCH` (`PATCH >= 1`) is reserved strictly for bugfixes, docs, and non-breaking updates (see [roadmap.md](roadmap.md)).
+
+```mermaid
+flowchart LR
+    V011["v0.1.1 (Current)\nUnified Public API"]
+    V020["Wave 1A: v0.2.0\nSync Ext, Work-Stealing\n& put_in Normalization"]
+    V030["Wave 1B: v0.3.0\nMemory Reclamation\n& Lock-Free Channels"]
+    V040["Wave 2: v0.4.0\nSim Core & Fault Injection"]
+    V050["Wave 3: v0.5.0\nCoroutines, Async Sync\n& Combinators"]
+    V060["Wave 4: v0.6.0\nTiming Wheel, IO Driver,\nNet, Files, IPC & Process"]
+    V070["Wave 5: v0.7.0\nData Parallelism\n& Task Graphs"]
+    V080["Wave 6: v0.8.0\nDiagnostics, Fuzzing\n& Debugger Tooling"]
+    V090["Wave 7: v0.9.0\nRC: API Freeze, Docs\n& Packaging"]
+    V100["Wave 8: v1.0.0\nGeneral Availability"]
+
+    V011 --> V020
+    V020 --> V030
+    V020 --> V040
+    V030 --> V050
+    V040 --> V050
+    V040 --> V060
+    V050 --> V060
+    V020 --> V070
+    V060 --> V080
+    V070 --> V080
+    V080 --> V090
+    V090 --> V100
+```
+
+Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` (`mthread.memory` / lock-free channels), and `v0.7.0` (`mthread.par`) depends only on `v0.2.0`.
 
 ## Milestone Tracker
 
-| Version | Milestone | Status | Git Ref |
-|---|---|---|---|
-| `v0.0.1` | Bootstrap & `import std;` Proof-of-Life | Completed & Verified Locally | `v0.0.1` (`5e0b651`) |
-| `v0.0.2-alpha` | Initial Core Foundations Prerelease (superseded by `v0.1.0` API rework) | Prerelease Tag | `v0.0.2-alpha` (`060eec0`) |
-| `v0.1.0` | Reworked Public API, Sync, Worker Pool & Examples (`mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, `examples/`) | Completed & Verified Locally | `v0.1.0` |
-| `v0.1.1` | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, `_in`/`try_hold`, move-only handles, `MTHREAD_REQUIRE`, `os_thread`) | Completed & Released | `v0.1.1` |
-| `v0.1.5` | Sync Extensions, Work-Stealing Pool, Eventcount & Thread Affinity | Planned | — |
-| `v0.2.0` | Slab Allocator, EBR & Lock-Free Channels (`mthread.memory`, `mthread.sync`) | Planned | — |
-| `v0.2.5` | Hazard Pointers & Simulation Core (`mthread.memory`, `mthread.sim`) | Planned | — |
-| `v0.3.0` | C++23 Coroutines & Structured Scopes (`mthread.coro`) | Planned | — |
-| `v0.3.5` | Async Synchronization, Strands & Cooperative Budgeting | Planned | — |
-| `v0.4.0` | Composable Async Combinators (`when_all`, `when_any`, `then`) | Planned | — |
-| `v0.5.0` | Deterministic Simulation Fault Injection & CI Sweep | Planned | — |
-| `v0.5.5` | Timing Wheel, Exported I/O Driver & Linux Proactor Core | Planned | — |
-| `v0.6.0` | Cross-Platform Async Networking (`tcp`, `udp`, `dns`, `signal`) | Planned | — |
-| `v0.6.5` | Async Files, IPC & Subprocesses | Planned | — |
-| `v0.7.0` | Data Parallelism & Task Dependency Graphs (`mthread.par`) | Planned | — |
-| `v0.8.0` | Diagnostics, Fuzzing & Debugger Tooling | Planned | — |
-| `v0.9.0` | Release Candidate — API Freeze, Docs & Packaging | Planned | — |
-| `v1.0.0` | General Availability & Stability Guarantee | Planned | — |
+| Version | Wave | Milestone | Depends On | Status | Git Ref |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `v0.0.1` | Done | Bootstrap & `import std;` Proof-of-Life | — | Completed & Verified Locally | `v0.0.1` (`5e0b651`) |
+| `v0.0.2-alpha` | Superseded | Initial Core Foundations Prerelease (superseded by `v0.1.0`) | `v0.0.1` | Prerelease Tag | `v0.0.2-alpha` (`060eec0`) |
+| `v0.1.0` | Done | Reworked Public API, Sync, Worker Pool & Examples | `v0.0.1` | Completed & Verified Locally | `v0.1.0` (`ab50cb2`) |
+| `v0.1.1` | Done | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, move-only handles) | `v0.1.0` | Completed & Released | `v0.1.1` (`2232090`) |
+| `v0.2.0` | Wave 1A | Sync Extensions, Work-Stealing Pool, Affinity, `stacktrace` & `queue::put_in` Normalization | `v0.1.1` | Planned | — |
+| `v0.3.0` | Wave 1B | Slab Allocator, EBR, Hazard Pointers, `errc::would_block` & Split Channels | `v0.2.0` | Planned | — |
+| `v0.4.0` | Wave 2 | Deterministic Simulation Core & Fault Injection (`mthread.sim`) | `v0.2.0` | Planned | — |
+| `v0.5.0` | Wave 3 | Coroutines, Structured Scopes, Async Sync, Strands & Combinators (`mthread.coro`) | `v0.3.0`, `v0.4.0` | Planned | — |
+| `v0.6.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC & Processes (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.5.0` | Planned | — |
+| `v0.7.0` | Wave 5 | Data Parallelism & Task Dependency Graphs (`mthread.par`) | `v0.2.0` | Planned | — |
+| `v0.8.0` | Wave 6 | Diagnostics (`deadlock`, `metrics`), Fuzzing & Debugger Tooling | `v0.6.0`, `v0.7.0` | Planned | — |
+| `v0.9.0` | Wave 7 | Release Candidate — API Freeze (`v0.9.0-rc.1`), Docs & Packaging | `v0.8.0` | Planned | — |
+| `v1.0.0` | Wave 8 | General Availability & Stability Guarantee | `v0.9.0` | Planned | — |
 
 ## Promotion Gates Summary
 
-Progressive promotion gates enforced by milestone scope:
-1. **Module Hygiene** (`v0.1.0+`: no OS headers outside GMFs; no private details exported)
-2. **Memory & Thread Safety** (`v0.1.0+`: ASan, UBSan, LSan, TSan where supported)
-3. **Weak-Memory Correctness** (`v0.1.5+`: GenMC + ARM64 CI runners)
-4. **Exception-Free Parity** (`v0.1.0+`: target-scoped `-fno-exceptions -fno-rtti`)
-5. **Cache-Line Discipline** (`v0.1.0+`: `static_assert` offsets + `scripts/check_cache_lines.py`)
-6. **Deterministic Replay** (`v0.2.5+`: `tests/sim/` 64-bit `--seed` sweep)
+Full gate definitions and blocking criteria live in [roadmap.md](roadmap.md#mandatory-promotion-gates):
+
+- **Module Hygiene** (`v0.1.0+`), **Memory & Thread Safety** (`v0.1.0+`), **Exception-Free Parity** (`v0.1.0+`), and **Cache-Line Discipline** (`v0.1.0+`)
+- **Weak-Memory Correctness** (`v0.2.0+`: GenMC + ARM64 CI)
+- **Deterministic Replay** (`v0.4.0+`: `tests/sim/` 64-bit `--seed` sweep)

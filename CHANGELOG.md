@@ -3,11 +3,11 @@
 All notable changes to Mthread are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
 ## [0.1.1] - 2026-12-24
 
-Official `v0.1.1` release (`VERSION` `0.1.1`) unifying the public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, tests, and examples, with consumer packaging and scheduler fixes.
+Official `v0.1.1` release (`VERSION` `0.1.1`, code release commit `114b75d` on 2026-12-24; annotated tag `v0.1.1` at `2232090` on 2026-12-25 including verification scripts and docs) unifying the public API across `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`, tests, and examples, with consumer packaging and scheduler fixes.
 
 ### Added
 - `mthread.core:time`: `deadline` (implicit from any `std::chrono::duration`, shareable across calls, saturating) and count-up `stopwatch`.
@@ -41,7 +41,7 @@ Pre-1.0 breaking change with no deprecated aliases:
 - **Waits & timeouts**: Replace `wait_options{.timeout = d, .stop = tok}` with plain verbs (`hold()`, `get()`, `put(v)`, `await()`) taking an optional trailing `stop_token`, `_in(deadline, tok)` for bounded waits, and `try_hold()` for non-blocking attempts.
 - **Events & tasks**: `event::wait(opts) -> result<bool>` is now `await()` / `await_in()` returning `result<void>`. `task<T>` is now move-only with single-consume `get()` / `get_in()` (replacing `wait()`), and `worker_pool::run*()` returns `task<R>` directly (failures surface via `get()`).
 - **Stop & errors**: `stop_source::requested()` is now `stop_requested()`, `request_stop()` returns `bool`, `error::code` is now `error::code()`, and `std::formatter<errc>` / `std::formatter<error>` moved from `mthread.diag` to `mthread.core`.
-- **Full table**: See Section 6 of `update.md`.
+- **Full table**: See Section 6 of [plan/archive/v0.1.1-api-update.md](plan/archive/v0.1.1-api-update.md).
 
 ## [0.1.0] - 2026-12-23
 

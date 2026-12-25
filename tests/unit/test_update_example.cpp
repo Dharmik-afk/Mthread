@@ -5,7 +5,8 @@ using namespace std::chrono_literals;
 
 enum class parse_err : std::uint8_t { empty, invalid };
 
-// NOLINTNEXTLINE(bugprone-exception-escape) -- compiles and runs update.md Section 5 example
+// Compiles and runs plan/archive/v0.1.1-api-update.md Section 5 example.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 int main() {
     mthread::stopwatch timer;
     mthread::deadline budget = 1s;
@@ -46,7 +47,8 @@ int main() {
     }
 
     auto parse = mthread::run(
-        // NOLINTNEXTLINE(performance-unnecessary-value-param) -- preserves update.md Section 5 text
+        // Preserves plan/archive/v0.1.1-api-update.md Section 5 text.
+        // NOLINTNEXTLINE(performance-unnecessary-value-param)
         [](mthread::stop_token, std::string_view text) -> std::expected<int, parse_err> {
             if (text.empty()) {
                 return std::unexpected(parse_err::empty);
@@ -76,12 +78,13 @@ int main() {
     std::println("Parsed: {}, Sum: {}, Elapsed: {}", **outcome, total.load(),
                  timer.elapsed<std::chrono::milliseconds>());
 
-    // Pool-based fan-out snippet from update.md Section 5.
+    // Pool-based fan-out snippet from plan/archive/v0.1.1-api-update.md Section 5.
     mthread::worker_pool pool;
 
     auto doubled = pool.run(mthread::priority::high, [](int x) { return x * 2; }, 21);
     auto status = pool.post([] {});
-    // NOLINTNEXTLINE(performance-unnecessary-value-param) -- preserves update.md Section 5 text
+    // Preserves plan/archive/v0.1.1-api-update.md Section 5 text.
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     auto tick = pool.run_every(250ms, [](mthread::stop_token) {});
 
     if (!status) {

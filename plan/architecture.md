@@ -43,10 +43,12 @@ Mthread/
 │       └── version.hpp.in                 # Configured MTHREAD_VERSION_* macros (zero standard headers)
 │
 ├── plan/
-│   ├── README.md
-│   ├── roadmap.md
-│   ├── architecture.md
-│   └── implementation-guide.md
+│   ├── README.md                          # Index, dependency-ordered timeline & tracker
+│   ├── roadmap.md                         # Versioning policy, conventions, milestones, APIs & gates
+│   ├── architecture.md                    # Repo tree, rationale & runtime invariants
+│   ├── implementation-guide.md            # CMake 4.5+, toolchain, testing & verification rules
+│   └── archive/
+│       └── v0.1.1-api-update.md           # Historical API spec implemented in v0.1.1
 │
 ├── src/
 │   └── mthread/
@@ -70,8 +72,9 @@ Mthread/
 │       │   ├── lock.cppm                  # mthread.sync:lock (move-only lock, lock_guard)
 │       │   ├── guarded.cppm               # mthread.sync:guarded (move-only guarded<T>)
 │       │   ├── limit.cppm                 # mthread.sync:limit (move-only limit, limit_guard)
-│       │   ├── queue.cppm                 # mthread.sync:queue (move-only bounded queue<T>)
-│       │   └── event.cppm                 # mthread.sync:event (move-only manual-reset event)
+│       │   ├── queue.cppm                 # mthread.sync:queue (move-only bounded queue<T>, sole MPMC name)
+│       │   ├── event.cppm                 # mthread.sync:event (move-only manual-reset event)
+│       │   └── [Planned]                  # v0.2.0: rw_lock, latch, barrier, sharded_counter; v0.3.0: spsc_queue, oneshot, watch
 │       │
 │       ├── exec/                          # mthread.exec (tasks, scopes & worker pools)
 │       │   ├── exec.cppm                  # export module mthread.exec;
@@ -79,19 +82,21 @@ Mthread/
 │       │   ├── exec.cpp                   # exec_abi_version(), task_shared_base, scope_state, min-heap + priority aging pool
 │       │   ├── task.cppm                  # mthread.exec:task (move-only task<T>, task_state, run)
 │       │   ├── scope.cppm                 # mthread.exec:scope (task_scope, scoped_task<R>, scope)
-│       │   └── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority)
+│       │   ├── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority)
+│       │   └── [Planned]                  # v0.2.0: eventcount, Chase-Lev deque, detail_affinity.cpp
 │       │
 │       ├── diag/                          # mthread.diag (diagnostics & formatters)
 │       │   ├── diag.cppm                  # export module mthread.diag;
 │       │   ├── diag.cpp                   # diag_abi_version()
-│       │   └── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
+│       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
+│       │   └── [Planned]                  # v0.2.0: stacktrace + detail_stacktrace.cpp; v0.8.0: deadlock, metrics
 │       │
 │       └── [Planned Sub-Modules]
-│           ├── memory/                    # mthread.memory (slab, ebr, hazard_ptr, pmr)
-│           ├── coro/                      # mthread.coro (co_awaitable tasks, async_scope, sync_wait, stream)
-│           ├── par/                       # mthread.par (partitioners, parallel algorithms, mdspan, task_graph)
-│           ├── io/                        # mthread.io (timing wheel, buffers, tcp, udp, dns, file, ipc, process)
-│           └── sim/                       # mthread.sim + mthread.sim.io (deterministic replay & fault injection)
+│           ├── memory/                    # mthread.memory (v0.3.0: slab, ebr, hazard_ptr)
+│           ├── coro/                      # mthread.coro (v0.5.0: co_task, async_scope, sync_wait, stream, async_lock/limit/event, strand, combinators)
+│           ├── par/                       # mthread.par (v0.7.0: partitioner, algorithms, mdspan, task_graph)
+│           ├── io/                        # mthread.io (v0.6.0: timer, buffer, driver, linux_uring/epoll, bsd_kqueue, win_iocp, tcp, udp, dns, signal, file, ipc, process)
+│           └── sim/                       # mthread.sim (v0.4.0: scheduler, clock, faults) + mthread.sim.io (v0.6.0)
 │
 ├── tests/
 │   ├── CMakeLists.txt
@@ -105,10 +110,16 @@ Mthread/
 │   │   ├── run_death_test.cmake
 │   │   ├── test_update_example.cpp
 │   │   └── test_no_except_parity.cpp
-│   └── compile_fail/
-│       ├── CMakeLists.txt
-│       ├── compile_fail_cases.cpp
-│       └── run_compile_fail.cmake
+│   ├── compile_fail/
+│   │   ├── CMakeLists.txt
+│   │   ├── compile_fail_cases.cpp
+│   │   └── run_compile_fail.cmake
+│   └── [Planned]                          # tests/sim/ (v0.4.0+), tests/fuzz/ (v0.8.0+)
+│
+├── [Planned] specs/                       # TLA+ proofs (chase_lev_deque, eventcount, async_scope_teardown)
+├── [Planned] benchmarks/                  # bench_pool_scaling, bench_timers
+├── [Planned] packaging/                   # conanfile.py, vcpkg/portfile.cmake, mthread.cps.in
+├── [Planned] docs/                        # API docs finalized at v0.9.0
 │
 ├── examples/
 │   ├── CMakeLists.txt
@@ -151,3 +162,9 @@ Mthread/
   - Blocking calls always construct `stop_hook` **before** locking any internal mutex (`hook -> mtx -> cv.wait -> ~lk -> ~hook`).
   - `worker_pool` lock order is strictly `pool_shared::mtx -> task_shared_base::mtx`, never reversed; discarded tasks and cancelled items are always dropped outside `pool_shared::mtx` so user destructors cannot deadlock the pool.
   - `worker_pool` handles are move-only and shut down in `~worker_pool()`, while worker threads hold `std::shared_ptr<pool_shared>` with no reference cycle back to handles.
+
+### C. Planned Extension Architecture (`v0.2.0` – `v0.9.0`)
+- **API Conventions & Proposals:** Defined once in [roadmap.md](roadmap.md) (do not duplicate convention prose here).
+- **No Duplicate Public Names:** `queue<T>` remains the single public MPMC channel name (`v0.3.0`); `co_task<T>` remains the single coroutine task type (`v0.5.0`, with an awaiter adapter for `mthread::task<T>`).
+- **Backend Quarantine:** Future OS I/O backends (`linux_uring.cpp`, `linux_epoll.cpp`, `bsd_kqueue.cpp`, `win_iocp.cpp`), thread affinity (`detail_affinity.cpp`), and stacktrace unwinding (`detail_stacktrace.cpp`) isolate all platform headers inside `.cpp` GMFs; `mthread.io:driver` exposes pure-C++23 completion contracts mirrored by `mthread.sim.io`.
+- **Shared Weak-Memory Harnesses (`v0.2.0+`):** Because GenMC does not consume C++23 `import std;` modules directly, core lock-free atomic state machines (starting with Chase-Lev deque and `eventcount`) live in small header-only or macro-guarded harnesses compiled by both the module `.cpp` implementation and GenMC litmus tests so verification cannot drift from production code.

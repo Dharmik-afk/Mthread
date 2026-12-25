@@ -13,7 +13,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.1.1`) vs. Planned Roadmap (`v0.1.5`–`v1.0.0`):**
+> **Current State (`v0.1.1`) vs. Planned Roadmap (`v0.2.0`–`v1.0.0`):**
 > `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
@@ -179,7 +179,7 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `tests/unit/test_sync.cpp` | High | Unit suite covering `lock` (`hold*`, `try_hold`, re-entry `misuse`), `guarded<T>`, `limit` (`create`, `try_hold`), `queue<T>` (non-consuming `put` failure, close draining, observers), and `event` (`await*`, `is_set`). |
 | `tests/unit/test_exec.cpp` | High | Unit suite covering `mthread::run`, `task<T>` single-consume `get*`, immediate pending drop cancel, `worker_pool` (`create`, `post`, `scope`, timers, aging, `stop()`, `~worker_pool()` from own worker), spawn-failure test seam, and `mthread::scope`. |
 | `tests/unit/test_death.cpp` | High | Pure-Mthread death test harness (driven by `tests/unit/run_death_test.cmake`) verifying always-on `MTHREAD_REQUIRE` terminations in all build modes (`lock::hold()`, `guarded::with()`, `limit(0)`, `queue(0)`, moved-from handles). |
-| `tests/unit/test_update_example.cpp` | High | Standalone test compiling and verifying the complete Section 5 example from `update.md`. |
+| `tests/unit/test_update_example.cpp` | High | Standalone test compiling and verifying the complete Section 5 example from `plan/archive/v0.1.1-api-update.md`. |
 | `tests/unit/test_bootstrap.cpp` | Medium | Smoke test validating `library_version()` against `VERSION` macros, `umbrella_abi_version()`, `MTHREAD_ASSERT`, and `import std;` integration. |
 | `tests/compile_fail/CMakeLists.txt` | Medium | Registers negative compile-fail CTest targets ensuring misused APIs fail to build with expected compiler diagnostics. |
 | `tests/compile_fail/compile_fail_cases.cpp` | Medium | Negative compile-fail cases (`ignored_*`, `bare_int_error`, `copy_*` move-only handles/guards, `throwing_stop_callback`, unitless durations, `mixed_clock_run_at`, `ref_return_*`, `post_non_void`, `bad_format*`, `throw_in_noexcept`). |
@@ -213,10 +213,11 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
 | File | Importance | Description |
 | :--- | :--- | :--- |
 | `AGENTS.md` | High | Primary AI-agent and contributor engineering guide, command reference, ranked file inventory, and architectural invariants. |
-| `plan/README.md` | Medium | Plan index tracking milestone statuses (`v0.0.1`–`v1.0.0`) and progressive promotion gate summary. |
-| `plan/roadmap.md` | Medium | Detailed milestone specifications, deliverables, exit gates, and promotion gate table from `v0.0.1` to `v1.0.0`. |
-| `plan/architecture.md` | Medium | Full implemented-and-planned repository tree, design rationale table, and module/pimpl/lock-ordering micro-details. |
-| `plan/implementation-guide.md` | Medium | CMake 4.5+ module rules, `Mtest` / `-fno-exceptions` / cross-RTTI rules, local Android Clang probe findings, and verification commands. |
+| `plan/README.md` | Medium | Plan index, Mermaid dependency-ordered timeline (`v0.1.1`–`v1.0.0`), milestone tracker, and promotion gate summary. |
+| `plan/roadmap.md` | Medium | Single source of truth for versioning policy, API conventions, proposed public APIs, `errc`/CMake plans, design decisions, milestones, exit gates, and promotion gates (`v0.0.1`–`v1.0.0`). |
+| `plan/architecture.md` | Medium | Full implemented-and-planned repository tree, design rationale table, and module/pimpl/lock-ordering invariants. |
+| `plan/implementation-guide.md` | Medium | CMake 4.5+ module rules, `Mtest` / `-fno-exceptions` / cross-RTTI rules, local Android Clang probe findings, wiring rules, and verification commands. |
+| `plan/archive/v0.1.1-api-update.md` | Low | Archived historical API update design spec implemented in `v0.1.1`. |
 | `README.md` | Medium | User-facing project overview, implemented module catalog, requirements, quick example, and build/run instructions. |
 | `CONTRIBUTING.md` | Medium | Contributor guidelines covering `import std;`, GMF quarantine, explicit `inline`, RTTI safety, formatting, and `clang-tidy`. |
 | `CHANGELOG.md` | Medium | Keep-a-Changelog release history; authoritative record of released changes. Read the file itself for the versions it covers. |
@@ -239,13 +240,14 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
    └── mthread.diag (mthread::diag, optional)
         └── re-exported by umbrella `mthread` (mthread::mthread)
 
-[Planned Sub-Modules (see plan/architecture.md & plan/roadmap.md)]
+[Planned Sub-Modules & Extensions (see plan/architecture.md & plan/roadmap.md)]
   mthread.core
-   ├── mthread.memory    (v0.2.0–v0.2.5)
-   ├── mthread.sim       (v0.2.5–v0.5.0)
-   ├── mthread.coro      (v0.3.0)
-   ├── mthread.io        (v0.5.5–v0.6.5)
-   ├── mthread.sim.io    (v0.5.5, built when MTHREAD_ENABLE_IO=ON)
+   ├── mthread.diag      (extensions: stacktrace v0.2.0; deadlock & metrics v0.8.0)
+   ├── mthread.memory    (v0.3.0)
+   ├── mthread.sim       (v0.4.0)
+   ├── mthread.coro      (v0.5.0)
+   ├── mthread.io        (v0.6.0)
+   ├── mthread.sim.io    (v0.6.0, built when MTHREAD_ENABLE_IO=ON)
    └── mthread.par       (v0.7.0)
 ```
 
@@ -292,7 +294,7 @@ Whenever bumping the project version (patch, minor, or major), complete every ti
 - [ ] Update [README.md](README.md): current version line (and API overview/examples if changed).
 - [ ] Update [CHANGELOG.md](CHANGELOG.md): add `## [X.Y.Z] - YYYY-MM-DD` (include a short `### Upgrading from <prev>` note whenever a pre-1.0 release breaks the public API).
 - [ ] Update [plan/README.md](plan/README.md): Milestone Tracker status and git ref.
-- [ ] Update [plan/roadmap.md](plan/roadmap.md): move `*(Current)*` to the new milestone and update the next milestone's API-compatibility target (e.g., "without breaking the `vX.Y.Z` public API").
+- [ ] Update [plan/roadmap.md](plan/roadmap.md): move `*(Current)*` to the new milestone (pre-1.0: `0.MINOR.0` for cohesive feature waves — may break with an `### Upgrading from <prev>` note; `0.MINOR.PATCH` strictly for bugfixes/docs/non-breaking updates; use git prerelease tags for multi-stage checkpoints).
 - [ ] Run `python3 scripts/CheckVersionSync.py`, `python3 scripts/CheckHygiene.py`, `python3 scripts/check_cache_lines.py`, `python3 scripts/Verify.py --full` (reconfigures/builds/tests `dev` — validating `VERSION` vs `MTHREAD_VERSION_*` and `library_version()` — plus `release`, `asan`, `no-except`, `release-shared`, `no-diag`, install, and examples), and `python3 scripts/RunTidy.py`.
 - [ ] Commit and tag the release (`git tag vX.Y.Z`), and verify `git remote -v` if pushing the tag.
 
@@ -300,7 +302,7 @@ Whenever bumping the project version (patch, minor, or major), complete every ti
 
 ## Promotion Gates & Agent Verification Checklist
 
-From `v0.1.0` onward, [plan/roadmap.md](plan/roadmap.md) tracks progressive verification gates before tagging: **Module Hygiene**, **Memory & Thread Safety**, **Weak-Memory Correctness** (from `v0.1.5` lock-free deques), **Exception-Free Parity**, **Cache-Line Discipline**, and **Deterministic Replay** (from `v0.2.5` `mthread.sim`).
+From `v0.1.0` onward, [plan/roadmap.md](plan/roadmap.md) tracks progressive verification gates before tagging: **Module Hygiene**, **Memory & Thread Safety**, **Weak-Memory Correctness** (from `v0.2.0` lock-free deques), **Exception-Free Parity**, **Cache-Line Discipline**, and **Deterministic Replay** (from `v0.4.0` `mthread.sim`).
 
 Before finishing any change:
 1. Run `python3 scripts/CheckHygiene.py` (checks UTF-8/BOM, LF, final newline, trailing whitespace, and `clang-format` across tracked files).
