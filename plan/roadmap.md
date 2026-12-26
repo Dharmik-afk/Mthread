@@ -5,6 +5,7 @@ Single authoritative source for Mthread's versioning policy, API conventions, pl
 - For the visual dependency-ordered timeline and status tracker, see [README.md](README.md).
 - For the repository tree, subsystem rationale, and runtime invariants, see [architecture.md](architecture.md).
 - For CMake 4.5+, toolchain probes, testing, and verification commands, see [implementation-guide.md](implementation-guide.md).
+- For the optional runtime layer that grows across waves, see [`mthread.manager` Design Charter](#mthreadmanager-design-charter-decision-15) and [Manager Track at a Glance](#manager-track-at-a-glance).
 
 ## Versioning & Release Policy
 
@@ -18,7 +19,7 @@ Effective after `v0.1.1`:
 - **Post-`1.0.0` (`MAJOR.MINOR.PATCH`):** Standard SemVer 2.0.0 (breaking changes require `MAJOR`, additive features require `MINOR`, bugfixes require `PATCH`).
 - **Historical baseline:** `v0.0.1`, `v0.0.2-alpha`, `v0.1.0`, and `v0.1.1` predate this policy and remain immutable in git tags and [CHANGELOG.md](../CHANGELOG.md).
 
-## API Conventions (Baseline: `v0.1.1`)
+## API Conventions (Baseline: `v0.2.0`)
 
 All planned public APIs follow these five conventions until frozen at `v0.9.0-rc.1`:
 
@@ -28,15 +29,64 @@ All planned public APIs follow these five conventions until frozen at `v0.9.0-rc
 4. **Ownership:** Move-only handles, non-`const` mutating methods, RAII guards, single-consume results. Moved-from misuse terminates via always-on `MTHREAD_REQUIRE`.
 5. **Coroutines:** Same verb names and argument order as blocking equivalents, invoked with `co_await` (`MTHREAD_CO_TRY` / `MTHREAD_CO_TRY_VOID` ship in [macros.hpp](../include/mthread/macros.hpp)).
 
+`mthread.manager` follows these five conventions **and** the Manager Design Charter below.
+
+## `mthread.manager` Design Charter (Decision #15)
+
+`mthread::manager` is an **optional policy layer over the public primitives** for the most common use case: "give me a sensible runtime and handle the threads for me." It is never required. Everything it does can be done by hand with the same public modules a user can already import.
+
+### Charter Rules
+
+1. **Optional leaf.** No other Mthread module imports `mthread.manager`. It is the topmost module (it imports public `core`, `sync`, `exec`, and later `sim`, `coro`, `io`, `par`, `diag`), gated by `MTHREAD_ENABLE_MANAGER`, and re-exported by the umbrella `mthread` only when enabled.
+2. **Manual-Equivalence Rule.** Every capability the manager uses must be reachable by users through public API. `mthread.manager` imports **only public modules**: never the private support modules (`mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`) and never `exec/internal/` headers. If the manager needs something that is not public yet, the primitive is made public first (additively), so users benefit too.
+3. **Escape hatches, no manager-only types.** Accessors return the underlying public objects (`compute()`, `blocking()`, `token()`, later `io()` and `timers()`). Submission returns the same `task<T>`, `result<T>`, and guard types the raw primitives return. A user can take any object out of the manager and keep using it directly.
+4. **Policy, not engine.** The manager decides *placement, priority, admission, tracking, and shutdown order at submit/teardown time*. It never runs its own queue, never creates scheduler threads of its own beyond the pools it owns, and never changes work-stealing, priority aging, or parking behavior inside `worker_pool`.
+5. **Same verbs, same argument order.** Manager methods reuse `worker_pool` names (`run`, `run_after`, `run_at`, `run_every`, `post`, `scope`, `close`, `stop`) and the five API conventions (`_in` deadline-first, `try_` non-blocking, `result<T>` errors).
+6. **Additive growth.** Each wave adds manager capabilities without changing earlier manager signatures. A default-constructed `manager` always keeps working; new options default to neutral/off; capabilities that compose an optional module compile only when that module's `MTHREAD_ENABLE_*` flag is on.
+7. **Exception-free parity.** Every manager capability is covered by the `-fno-exceptions -fno-rtti` parity test.
+8. **Parity proof per feature.** Each capability ships with (a) unit tests, (b) a **by-hand parity test** that reproduces the same behavior using only public primitives, and (c) a by-hand recipe in the documentation/examples. This is enforced by the **Manual Parity** promotion gate.
+
+### Manager Track at a Glance
+
+All signatures are proposals until implemented and frozen at `v0.9.0-rc.1`. A slice lands only when the public features it composes exist.
+
+| Slice | Lands In | Manager Capability | Composes (public primitives) | By-Hand Equivalent |
+| :--- | :--- | :--- | :--- | :--- |
+| **M1** Core Runtime | `v0.3.0-beta.2` | Hardware-sized compute pool, forwarded `run`/`run_after`/`run_at`/`run_every`/`post`/`scope`, root `stop_token`, tracked submission with `in_flight()` / `wait_idle_in()`, `close()` / `stop()` / `shutdown_in(deadline)`, pool adoption | `worker_pool`, `stop_source::link`, `worker_pool::in_worker()`, `result<void> stop()` (decision #13), `guarded` / `sharded_counter` / `event`, `deadline` | Construct a `worker_pool` + `stop_source`; wrap submitted callables with a counter decrement; call `close()` then `stop()` on a timer |
+| **M2** Blocking Pool, Topology & Admission | `v0.3.0-beta.3` | Optional blocking pool + `run_blocking`, topology policy (non-oversubscribing pools), per-class concurrency caps (`add_class`, `run`/`run_in`/`try_run` with a class), debug misuse guard | second `worker_pool`, `pool_options` / `affinity_policy`, `limit` / `limit_guard`, `errc::would_block` (beta.1), `in_worker()` | Two `worker_pool`s with disjoint `pool_options`; acquire a `limit_guard` before submit and move it into the task |
+| **M3** Deterministic Runtime | `v0.4.0-beta.2` | `sim_manager` mirroring the manager's submit/track/shutdown surface on `sim_scheduler` (decision #17); shutdown-race sweeps | `mthread.sim:{scheduler,clock,faults}` | Drive `sim_scheduler` directly |
+| **M4** Coroutine Runtime | `v0.5.0-beta.2` | `run(co_task<T>)` overload, `strand()` factory, `async_scope()`, root-token propagation into coroutine scopes, manager shutdown covered by `async_scope_teardown.tla` | `co_task`, `async_scope`, `strand`, `when_all` / `when_any` | Build `async_scope` / `strand` on `compute()` yourself |
+| **M5** I/O Runtime | `v0.6.0-beta.2` | `io()` / `timers()` accessors, owned `io_driver` + `timer_wheel` (when `MTHREAD_ENABLE_IO=ON`), blocking-pool fallback for blocking file work, extended shutdown ordering | `io_driver`, `timer_wheel`, `file`, `tcp_listener` | `io_driver::create`, `timer_wheel`, close in reverse order |
+| **M6** Parallel Defaults | `v0.7.0` | `for_each` / `reduce` / `transform_reduce` / `scan` / `sort` / `run_graph` sugar defaulting to `compute()` + root token | `mthread.par` free functions, `task_graph` | Call `par::*(pool, ...)` with your own pool/token |
+| **M7** Observability | `v0.8.0` | `metrics()` composing per-pool `pool_metrics` plus in-flight and per-class counters; debugger-visible manager state; shutdown fuzz target | `pool_metrics`, `deadlock_detector`, `metrics_snapshot` | Call `pool_metrics(pool)` per pool |
+| **M8** Optional State Slots | `v0.8.0` *(non-blocking for GA, see decision #20)* | Typed shared-state slots with directional handles and deadlock-free multi-slot locking | `rw_lock`, `lock`, `guarded<T>`, `sync::lock_all` (`v0.7.0`) | `guarded<T>` + `sync::lock_all` directly |
+| **M9** Freeze | `v0.9.0-rc.1` | API audit against the five conventions and this Charter; manager cookbook where every recipe shows its by-hand equivalent | — | — |
+
+```mermaid
+flowchart LR
+    M1["M1 Core Runtime\nv0.3.0-beta.2"] --> M2["M2 Blocking Pool,\nTopology & Admission\nv0.3.0-beta.3"]
+    M1 --> M3["M3 sim_manager\nv0.4.0-beta.2"]
+    M2 --> M4["M4 Coroutine Runtime\nv0.5.0-beta.2"]
+    M3 --> M4
+    M4 --> M5["M5 I/O Runtime\nv0.6.0-beta.2"]
+    M2 --> M6["M6 Parallel Defaults\nv0.7.0"]
+    M5 --> M7["M7 Observability\nv0.8.0"]
+    M6 --> M7
+    M7 --> M8["M8 Optional State Slots\nv0.8.0"]
+    M7 --> M9["M9 Freeze\nv0.9.0-rc.1"]
+```
+
 ## Additive `errc` Evolution (`mthread.core:result`)
 
-`mthread::errc` is backed by `std::uint8_t` (7 values in `v0.1.1`: `ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`, `resource_exhausted`). Planned additions keep `sizeof(error) == 1` and preserve exception-free `std::formatter<errc>` / `std::formatter<error>`:
+`mthread::errc` is backed by `std::uint8_t` (7 values in `v0.2.0`: `ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`, `resource_exhausted`). Planned additions keep `sizeof(error) == 1` and preserve exception-free `std::formatter<errc>` / `std::formatter<error>`:
 
 | Target Version | Checkpoint | Proposed `errc` Additions | Primary Consumers |
 | :--- | :--- | :--- | :--- |
-| `v0.3.0` | `v0.3.0-beta.1` | `would_block` *(decided — #2)* | `spsc_sender::try_put`, `spsc_receiver::try_get`, `oneshot_sender::try_put`, `oneshot_receiver::try_get` |
+| `v0.3.0` | `v0.3.0-beta.1` | `would_block` *(decided — #2)* | `spsc_sender::try_put`, `spsc_receiver::try_get`, `oneshot_sender::try_put`, `oneshot_receiver::try_get`, `manager::try_run` *(M2)* |
 | `v0.6.0` | `v0.6.0-alpha.2` | `io_error`, `connection_refused`, `connection_reset`, `broken_pipe`, `address_in_use`, `dns_failed` | `mthread.io:{tcp,udp,dns,signal}`, `mthread.sim.io` |
 | `v0.6.0` | `v0.6.0-beta.1` | `not_found`, `permission_denied`, `already_exists`, `process_failed` | `mthread.io:{file,ipc,process}` |
+
+`mthread.manager` adds **no** error codes of its own; it reuses `timed_out`, `cancelled`, `closed`, `misuse`, `would_block`, and `resource_exhausted`.
 
 ## Planned CMake Feature Options
 
@@ -45,12 +95,13 @@ Existing options in [FeatureOptions.cmake](../cmake/FeatureOptions.cmake): `MTHR
 | Option | Target Version | Controls |
 | :--- | :--- | :--- |
 | `MTHREAD_ENABLE_MEMORY` | `v0.3.0` | `mthread.memory` (`MTHREAD_MEMORY_API`) |
+| `MTHREAD_ENABLE_MANAGER` | `v0.3.0` (default `ON`) | `mthread.manager` (`MTHREAD_MANAGER_API`). Manager slices that compose optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching option is also `ON`. |
 | `MTHREAD_ENABLE_SIM` | `v0.4.0` | `mthread.sim` (`MTHREAD_SIM_API`) |
 | `MTHREAD_ENABLE_CORO` | `v0.5.0` | `mthread.coro` (`MTHREAD_CORO_API`) |
 | `MTHREAD_ENABLE_IO` *(exists)* | `v0.6.0` | `mthread.io` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`) |
 | `MTHREAD_ENABLE_PAR` | `v0.7.0` | `mthread.par` (`MTHREAD_PAR_API`) |
 
-Visibility macros for every planned sub-module already exist in [macros.hpp](../include/mthread/macros.hpp).
+Visibility macros for every planned sub-module already exist in [macros.hpp](../include/mthread/macros.hpp) **except** `MTHREAD_MANAGER_API`, which is added in `v0.3.0-beta.2` following the exact existing `MTHREAD_<MOD>_SHARED` / `MTHREAD_<MOD>_EXPORTS` pattern.
 
 ## Cross-Cutting Design Decisions
 
@@ -62,6 +113,12 @@ Visibility macros for every planned sub-module already exist in [macros.hpp](../
 | 2 | `v0.3.0` | Error code returned by non-blocking `try_put` / `try_get` when full or empty | **Decided:** Add `errc::would_block` in `v0.3.0` alongside its first consumers (distinguishing full/empty from `errc::closed` and `errc::timed_out`). |
 | 3 | `v0.3.0` | Channel handle topology for `spsc_queue<T>`, `oneshot<T>`, `watch<T>` | **Decided:** Split into move-only `(sender, receiver)` pairs returned by `T::create(...)`; dropping either half closes the channel. |
 | 8 | `v0.2.0` | `mthread.diag:stacktrace` backend when `std::stacktrace` is unavailable | **Decided:** **(b)** Optional platform unwind inside GMF-quarantined `diag/stacktrace.cpp`, with **(a)** empty stub fallback when unavailable/disabled. Use `_Unwind_Backtrace` (`<unwind.h>`) + `dladdr()` (`<dlfcn.h>`) on Android API 24+/Linux/macOS (avoiding `<execinfo.h>`, which Bionic added in API 33) with raw hex PC fallback, and `CaptureStackBackTrace` on Windows. Probe `MTHREAD_HAS_UNWIND_BACKTRACE` in `cmake/PlatformBackends.cmake` and expose `stacktrace::is_supported()`. Under `MTHREAD_NO_EXCEPTIONS=ON`, pass `-funwind-tables` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1` so `capture()` still yields frames. |
+| 10 | `v0.3.0` | Backwards-compatibility / alias policy for `v0.3.0` API-ergonomics changes | **Decided:** Hard renames and signature changes directly in `v0.3.0` with no temporary `[[deprecated]]` forwarders (pre-1.0 early development; document migration in `CHANGELOG.md`). |
+| 11 | `v0.3.0` | OS-thread launcher naming (`mthread::run` / `mthread::scope`) | **Decided:** Rename `mthread::run(...)` → `mthread::spawn(...)` and `mthread::scope(...)` → `mthread::thread_scope(...)`; keep `worker_pool::run*`, `worker_pool::scope`, and `task_scope::run`. |
+| 12 | `v0.3.0` | `worker_pool::scope()` called from a worker thread | **Decided:** **Option A** — keep `errc::misuse` on same-pool worker threads, add `worker_pool::in_worker() const noexcept -> bool`, and document the cross-pool blocking caution explicitly. `mthread.manager` uses `in_worker()` for its blocking-wait misuse guards. |
+| 13 | `v0.3.0` | `worker_pool` shutdown verbs | **Decided:** Stopping a pool uses `stop()` (cancels all work and joins on external threads; non-blocking request-only on own worker), updated to return `[[nodiscard]] result<void>`. Keep `[[nodiscard]] result<void> close()` for graceful drain+join and document that no trailing `close()` is needed after `stop()`. |
+| 14 | `v0.3.0` | Minor readability tweaks & additive helpers | **Decided:** Keep `stop_token::sleep(deadline) -> bool`; rename `latch::try_await()` → `latch::is_ready()`; templatize `deadline::remaining<Dur = duration>()`; guard `fail(errc)` / `fail(error)` against `ok` via `MTHREAD_REQUIRE` (when `!consteval`); add `cache_aligned<T>` `operator->`/`operator*`/`get()`, `stop_source::link`, `stop_token::on_request_weak`, and `notify_on_stop`. |
+| 15 | `v0.3.0` | Role and boundaries of `mthread.manager` | **Decided:** Optional policy layer over `worker_pool`, grown slice by slice (M1–M9) as the primitives it composes become available. Governed by the Manager Design Charter above: optional leaf module, Manual-Equivalence Rule (public modules only), escape hatches with no manager-only types, policy-not-engine, same verbs, additive growth, parity proof per feature. Gated by the **Manual Parity** promotion gate. |
 
 ### Open Decisions
 
@@ -71,11 +128,16 @@ Resolve each open decision before starting its owning milestone:
 | :--- | :--- | :--- | :--- |
 | 4 | `v0.3.0` | `watch_receiver<T>::await_change` lost-update protection | **(a)** Explicit `std::uint64_t seen_version` parameter (shown below), or **(b)** per-subscriber handle cursor. |
 | 5 | `v0.5.0` | Return shape of `when_all`, `when_any`, `then`, `transfer` | **(a)** Return lazy `co_task<...>` for coroutine composition, or **(b)** overload on input handle (`task<T>` -> `task<...>`, `co_task<T>` -> `co_task<...>`). |
-| 6 | `v0.5.0` | `strand` construction | **(a)** `strand(worker_pool&)` / `strand::create(worker_pool&)`, or **(b)** `worker_pool::strand()` member factory. |
-| 7 | `v0.6.0` | `io_driver` threading model & OS error preservation | **(a)** Thread-per-core driver vs. shared driver, and **(b)** pure `errc` vs. `errc` + optional OS error detail inside `mthread.io`. |
-| 9 | `v0.3.0` | Visibility of `mthread.memory` (`slab`, `ebr`, `hazard_ptr`) | **(a)** Public module with stable API, or **(b)** internal detail module consumed only by `mthread.sync`/`mthread.exec` until `v0.9.0`. |
+| 6 | `v0.5.0` | `strand` construction | **(a)** `strand(worker_pool&)` / `strand::create(worker_pool&)`, or **(b)** `worker_pool::strand()` member factory. `manager::strand()` (M4) forwards to whichever is chosen. |
+| 7 | `v0.6.0` | `io_driver` threading model & OS error preservation | **(a)** Thread-per-core driver vs. shared driver, and **(b)** pure `errc` vs. `errc` + optional OS error detail inside `mthread.io`. The manager's defaults (M5) pick a model, but users can still construct `io_driver` by hand. |
+| 9 | `v0.3.0` | Visibility of `mthread.memory` (`slab`, `ebr`, `hazard_ptr`) | **(a)** Public module with stable API, or **(b)** internal detail module consumed only by `mthread.sync`/`mthread.exec` until `v0.9.0`. Under the Manual-Equivalence Rule, `mthread.manager` may only use these if the answer is **(a)**. |
+| 16 | `v0.3.0` | Tracked vs. untracked submission on the manager (M1) | **(a)** *(proposed)* Everything submitted through the manager is tracked; untracked fire-and-forget is `manager.compute().post(...)` via the escape hatch, or **(b)** add an explicit `post_untracked` to the manager. |
+| 17 | `v0.4.0` | Simulation executor shape for the manager (M3) | **(a)** *(proposed)* Separate `sim_manager` type mirroring the manager surface (precedent: `sim_io_driver` mirrors `io_driver`), or **(b)** make `manager` generic over an executor concept (cost paid by every user). |
+| 18 | `v0.3.0` | Pool adoption in `manager` (M1) | **(a)** *(proposed)* Move-in only: `manager(worker_pool&&)`, manager owns shutdown, or **(b)** additionally allow a borrowed `worker_pool&` with a documented caller-lifetime rule (manager cannot guarantee teardown order for borrowed pools). |
+| 19 | `v0.3.0` | Manager lifecycle verb surface (M1) | **(a)** *(proposed)* Mirror the pool: `close()` (drain + join), `stop()` (cancel + join), plus `shutdown_in(deadline)` (drain until `deadline`, then cancel + join), or **(b)** only `shutdown_in(deadline)`. |
+| 20 | `v0.8.0` | Typed shared-state slots on the manager (M8) | **(a)** Ship `mthread.manager:state` from the earlier slot/handle draft, with prerequisites: a cross-slot nested-access guard (callback holding slot A must not acquire slot B outside `lock_all`), `slot_handle` layout independent of `NDEBUG`, and `lock_all` shipping first in `mthread.sync`, or **(b)** defer to a post-`1.0` additive `MINOR`. **Non-blocking for GA either way.** |
 
-## Historical Milestones (`v0.0.1` – `v0.1.1`)
+## Historical & Current Milestones (`v0.0.1` – `v0.2.0`)
 
 Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 
@@ -92,91 +154,59 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 - Unified the public surface around `deadline`, `stopwatch`, `guarded<T>`, `task_scope` / `scoped_task<R>` / `scope`, plain / `_in` / `try_hold` verbs, move-only handles, `MTHREAD_REQUIRE`, `errc::resource_exhausted`, GMF-quarantined `os_thread`, `mthread.core` error formatters, and `find_dependency(Threads)` packaging.
 - Historical record: [archive/v0.1.1-api-update.md](archive/v0.1.1-api-update.md) and [CHANGELOG.md](../CHANGELOG.md). Tag `v0.1.1` points to `2232090` (code release commit `114b75d`).
 
-## Planned Milestones (`v0.2.0` – `v1.0.0`)
+### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization *(Current)* (`c4ebd76`; TLC/GenMC CI pending)
+- **Depends On:** `v0.1.1`
+- **API Impact:** Wave 1A breaking change — renamed `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` (decision #1). Post-`v0.2.0-beta.1` API-ergonomics review items are resolved as decisions `#10`–`#14` for `v0.3.0`.
+- **Archive:** [archive/v0.2.0-release-summary.md](archive/v0.2.0-release-summary.md) and [CHANGELOG.md](../CHANGELOG.md).
+- **Checkpoints:** `v0.2.0-alpha.1` (`e09193e`: sync extensions + `put_in` rename), `v0.2.0-beta.1` (`cbe81c5`/`46651a3`: work-stealing scheduler + affinity + `stacktrace`), `b62a68b` (private support module refactor), `c4ebd76` (`v0.2.0` release polish & archive; git tag `v0.2.0` not yet cut).
+- **Shipped Deliverables:**
+  - Private non-re-exported support modules `mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`; single-TU umbrella `mthread` with `module :private;`; `extern "C" mthread_on_assert_fail`; `mthread::abi` anchors; 6 negative compile-fail encapsulation tests.
+  - `mthread.sync:{rw_lock,latch,barrier,sharded_counter}` (`MTHREAD_SYNC_API`): writer-preferring `rw_lock` with full writer+reader re-entry tracking, atomic CAS fast-path `latch` (`try_await`, `arrive_and_await*`), reusable `barrier` (`arrive_and_drop`), and hardware-sized `cache_aligned` `sharded_counter` (`take()`).
+  - `mthread.exec`: Chase-Lev work-stealing deque (`src/mthread/exec/internal/chase_lev.hpp`, Lê et al. 2013 `seq_cst` fence in `pop()`), 3-hop LIFO fast-slot (capped at 3 consecutive pops), sharded priority injection lanes with `100ms`/`250ms` aging, 3-stage spin/yield/park two-phase `eventcount` (`src/mthread/exec/internal/eventcount.hpp`, `<= 24h` Android Bionic park cap), `xoshiro128++` victim selection, opt-in `affinity_policy` (default `none`), and GMF-quarantined `os/affinity.cpp`.
+  - `mthread.diag:stacktrace` + GMF-quarantined `diag/stacktrace.cpp` (`MTHREAD_DIAG_API`, decision #8: `std::stacktrace`, `_Unwind_Backtrace` + `dladdr()` + optional `__cxa_demangle`, `CaptureStackBackTrace`, or empty stub fallback; exposes `stacktrace::is_supported()`; `-funwind-tables` under `MTHREAD_NO_EXCEPTIONS=ON` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1`).
+  - `benchmarks/bench_pool_scaling.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, and shared-header GenMC litmus tests (`tests/model_check/litmus_{chase_lev,eventcount,eventcount_multi}.cpp`).
+- **Pending Follow-Up Gate:** TLC and GenMC CI execution for `specs/*.tla` and `tests/model_check/` remains pending. Close this before `v0.3.0-beta.2`, since the manager's shutdown guarantees rest on the pool's scheduler.
+
+## Planned Milestones (`v0.3.0` – `v1.0.0`)
 
 All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`.
 
-### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization *(Current)*
-- **Depends On:** `v0.1.1`
-- **API Impact:** Wave 1A breaking change — renames `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` (decision #1). Post-`v0.2.0-beta.1` API-ergonomics review items are deferred to `v0.3.0`.
-- **Archive:** [archive/v0.2.0-release-summary.md](archive/v0.2.0-release-summary.md)
-- **Checkpoints:** `v0.2.0-alpha.1` (sync extensions + `put_in` rename), `v0.2.0-beta.1` (work-stealing scheduler + affinity + `stacktrace`), `b62a68b` (private support module refactor), `v0.2.0` (release polish & archive).
-- **Targets / Deliverables:**
-  - `mthread.sync:{rw_lock,latch,barrier,sharded_counter}` (`MTHREAD_SYNC_API`)
-  - `mthread.exec` internals: Chase-Lev work-stealing deque with 3-hop LIFO fast-slot, sharded priority injection lanes with aging, 3-stage spin/yield/park via `eventcount`, randomized `xoshiro128++` victim selection, and `os/affinity.cpp` (`sched_setaffinity(gettid())` on Android, `pthread_setaffinity_np` on Linux, `SetThreadGroupAffinity` on Windows, optional `libnuma`)
-  - `mthread.diag:stacktrace` + `diag/stacktrace.cpp` (`MTHREAD_DIAG_API`, using `std::stacktrace` when `MTHREAD_HAS_STD_STACKTRACE == 1`, platform unwind via `MTHREAD_HAS_UNWIND_BACKTRACE` otherwise, and empty stub fallback; exposes `stacktrace::is_supported()`)
-  - Shared header-only/macro-guarded atomic state-machine harnesses for Chase-Lev deque and `eventcount` compiled by both `mthread.exec` and GenMC litmus tests
-  - `benchmarks/bench_pool_scaling.cpp`, `specs/chase_lev_deque.tla`, `specs/eventcount.tla`
-- **Proposed Public API:**
-  ```cpp
-  // mthread.sync:rw_lock
-  class rw_lock {
-  public:
-      MTHREAD_SYNC_API rw_lock();
-      rw_lock(rw_lock&&) noexcept;
-      rw_lock& operator=(rw_lock&&) noexcept;
-      // Exclusive
-      [[nodiscard]] MTHREAD_SYNC_API write_guard hold();
-      [[nodiscard]] result<write_guard> hold(const stop_token& tok);
-      [[nodiscard]] MTHREAD_SYNC_API result<write_guard> hold_in(deadline d, const stop_token& tok = {});
-      [[nodiscard]] MTHREAD_SYNC_API std::optional<write_guard> try_hold();
-      // Shared
-      [[nodiscard]] MTHREAD_SYNC_API read_guard hold_shared();
-      [[nodiscard]] result<read_guard> hold_shared(const stop_token& tok);
-      [[nodiscard]] MTHREAD_SYNC_API result<read_guard> hold_shared_in(deadline d, const stop_token& tok = {});
-      [[nodiscard]] MTHREAD_SYNC_API std::optional<read_guard> try_hold_shared();
-  };
-
-  // mthread.sync:latch
-  class latch {
-  public:
-      [[nodiscard]] static MTHREAD_SYNC_API result<latch> create(std::ptrdiff_t expected);
-      MTHREAD_SYNC_API void count_down(std::ptrdiff_t n = 1) noexcept;
-      [[nodiscard]] result<void> await(const stop_token& tok = {});
-      [[nodiscard]] MTHREAD_SYNC_API result<void> await_in(deadline d, const stop_token& tok = {});
-  };
-
-  // mthread.sync:barrier
-  class barrier {
-  public:
-      [[nodiscard]] static MTHREAD_SYNC_API result<barrier> create(std::ptrdiff_t expected);
-      [[nodiscard]] result<void> arrive_and_await(const stop_token& tok = {});
-      [[nodiscard]] MTHREAD_SYNC_API result<void> arrive_and_await_in(deadline d, const stop_token& tok = {});
-  };
-
-  // mthread.sync:sharded_counter
-  class sharded_counter {
-  public:
-      MTHREAD_SYNC_API sharded_counter();
-      MTHREAD_SYNC_API void add(std::int64_t delta = 1) noexcept;
-      [[nodiscard]] MTHREAD_SYNC_API std::int64_t load() const noexcept;
-  };
-  ```
-- **Constraints:**
-  - Pimpl states for new sync primitives in `sync.cpp`; `rw_lock` is **writer-preferring** and matches `lock` strictly on self-re-entry (tracks both writer and reader owners; `MTHREAD_REQUIRE` on `hold()` / `hold_shared()` self-re-entry, `errc::misuse` on `hold(tok)` / `hold_in()` / `hold_shared(tok)` / `hold_shared_in()`, `std::nullopt` on `try_hold()` / `try_hold_shared()` when blocked).
-  - `cache_aligned` shards verified by `scripts/check_cache_lines.py` and `test_layout.cpp` (128B on Apple Silicon, 64B elsewhere).
-  - Chase-Lev `pop()` places `std::atomic_thread_fence(std::memory_order::seq_cst)` between the relaxed `bottom` decrement and `top` load (Lê et al. 2013) for ARM64 correctness.
-  - Cap consecutive 3-hop LIFO fast-slot pops at 3; keep `eventcount` timed park respecting the `<= 24h` `wait_until` slice cap for Android Bionic `pthread_cond_timedwait`.
-  - `<sched.h>`, `<pthread.h>`, `<windows.h>`, and `<numa.h>` confined to `os/affinity.cpp` GMF; on Android use `sched_setaffinity(gettid(), ...)` and treat `EPERM`/`EINVAL` (cgroups/SELinux/big.LITTLE hotplug) as best-effort degradation rather than failing `worker_pool::create()`.
-  - `<unwind.h>`, `<dlfcn.h>`, and `<windows.h>` confined to `diag/stacktrace.cpp` GMF (decision #8): probe `MTHREAD_HAS_UNWIND_BACKTRACE` in `cmake/PlatformBackends.cmake`, use `_Unwind_Backtrace` + `dladdr()` (not `<execinfo.h>`) with hex PC fallback on POSIX/Android API 24+/macOS and `CaptureStackBackTrace` on Windows, expose `stacktrace::is_supported()`, and add `-funwind-tables` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1` under `MTHREAD_NO_EXCEPTIONS=ON`.
-  - Because GenMC does not consume C++23 `import std;` modules directly, compile the same isolated Chase-Lev deque and `eventcount` atomic state-machine harnesses from both `mthread.exec` and GenMC litmus tests (no separate drifting copy).
-- **Exit Gate:** TLA+ proofs (`chase_lev_deque.tla`, `eventcount.tla`) and GenMC weak-memory checks pass against the shared harnesses; zero thread leaks under ASan/TSan across `close()`/`stop()`/RAII drop; `queue::put_in(d, value, tok)` updates pass across unit tests, `examples/04_producer_consumer_queue.cpp`, `tests/unit/test_no_except_parity.cpp`, and `tests/compile_fail/compile_fail_cases.cpp` alongside the `CHANGELOG.md` upgrade note; `test_no_except_parity.cpp` verifies `stacktrace::capture()` is exception-free and safe.
-
-### `v0.3.0` — Wave 1B: Memory Reclamation & Lock-Free Channels (`mthread.memory`, `mthread.sync`)
+### `v0.3.0` — Wave 1B: Memory Reclamation, Lock-Free Channels & Manager Core (`mthread.memory`, `mthread.sync`, `mthread.manager`)
 - **Depends On:** `v0.2.0`
-- **API Impact:** Additive (`errc::would_block`, new modules/partitions, and ergonomic helpers), plus the deferred `v0.2.0` API-ergonomics review items below (to be resolved before implementation).
-- **Deferred API Ergonomics Review (from `v0.2.0`):**
-  1. **Release targeting & alias policy:** Confirm which renames land in `v0.3.0` and hard rename vs. temporary `[[deprecated]]` forwarders.
-  2. **OS-thread naming:** Rename `mthread::run` → `mthread::spawn` and `mthread::scope` → `mthread::thread_scope` (keeping `pool.run` / `pool.scope`), or rename only `mthread::run`.
-  3. **`pool.scope()` from a worker thread:** Keep `errc::misuse` + add `pool.in_worker()` (**Option A**), or add bounded cooperative same-scope helping for lock-free recursive fork-join (**Option B**).
-  4. **Pool shutdown verbs:** Rename `close()` → `drain()` + make `stop()` return `[[nodiscard]] result<void>` (plus optional `request_stop()`) (**Option A**), or keep `close()`/`stop()` with symmetric `[[nodiscard]] result<void>` + docs (**Option B**).
-  5. **Minor API preferences:** Keep `stop_token::sleep(deadline) -> bool`; rename `latch::try_await()` → `latch::is_ready()`; templatize `deadline::remaining<Dur = duration>()` (with or without `remaining_ms()`/`remaining_ns()`); add `MTHREAD_REQUIRE(code != errc::ok)` in `fail(errc)`.
-  - Additive helpers queued alongside these decisions: `cache_aligned<T>` `operator->`/`operator*`/`get()`, `stop_source::link`, `stop_token::on_request_weak`, and `notify_on_stop`.
-- **Checkpoints:** `v0.3.0-alpha.1` (`slab`, `ebr`, `hazard_ptr`), `v0.3.0-beta.1` (`errc::would_block`, `spsc_queue`, `oneshot`, `watch`).
+- **API Impact:** Pre-1.0 breaking API-ergonomics pass (decisions #10–#14, no deprecated aliases) plus additive `errc::would_block`, ergonomic helpers, and new Wave 1B modules/partitions (`mthread.manager` is a new additive module).
+- **Resolved API Ergonomics Surface (decisions #10–#14):**
+  - **New APIs (additive):**
+    - `mthread.core:cache_line` — `cache_aligned<T>::operator->()`, `operator*()` (`&`, `const&`, `&&`, `const&&`), and `get()` (`&`, `const&`), keeping `T value{};` as sole data member (aggregate, standard-layout, `sizeof == cache_line_size`).
+    - `mthread.core:stop` — `stop_source::link(const stop_token& parent) const` (cycle-free `std::weak_ptr<stop_state>` forwarding with expired-entry pruning; no `stop_hook` required).
+    - `mthread.core:stop` — `stop_token::on_request_weak(std::weak_ptr<T> owner, Fn&& fn) const -> stop_hook` (noexcept callback invoked only if `owner` is still alive).
+    - `mthread.sync:event` — `notify_on_stop(const stop_token& tok, event& ev) -> stop_hook` (weak-pointer wake helper kept in `mthread.sync` so `mthread.core` stays acyclic).
+    - `mthread.exec:worker_pool` — `[[nodiscard]] bool worker_pool::in_worker() const noexcept`.
+  - **Changed APIs (signatures, names, contracts, docs):**
+    - `mthread::run(Fn&&, Args&&...)` → `mthread::spawn(Fn&&, Args&&...)` (`mthread.exec:task`; dedicated OS thread outside any `worker_pool`).
+    - `mthread::scope(Fn&&)` → `mthread::thread_scope(Fn&&)` (`mthread.exec:scope`; spawns OS threads per `s.run(...)`).
+    - `worker_pool::stop() noexcept` (`void`) → `[[nodiscard]] result<void> worker_pool::stop() noexcept` (cancels all work and joins on external threads; returns `ok()` non-blockingly on own worker; no trailing `close()` needed).
+    - `latch::try_await() const noexcept` → `latch::is_ready() const noexcept` (`mthread.sync:latch`; matches `event::is_set()` predicate naming).
+    - `deadline::remaining() const noexcept` → `template <typename Dur = duration> [[nodiscard]] Dur remaining() const noexcept` (`mthread.core:time`; matches `stopwatch::elapsed<Dur>()`, returning `Dur::max()` for `deadline::never()` and `Dur::zero()` when expired).
+    - `fail(errc code)` / `fail(error err)` (`mthread.core:result`) — add runtime `MTHREAD_REQUIRE` rejecting `errc::ok` (guarded with `if !consteval`).
+    - Documentation clarifications: `stop_token::sleep(deadline) -> bool` retained as the loop-friendly boolean wait helper; `rw_lock::try_hold_shared()` returning `std::nullopt` on self-re-entry vs. `errc::misuse` on fallible overloads; `worker_pool::scope()` same-pool `errc::misuse` + cross-pool blocking caution; `stop_hook` member-destruction-order RAII rule.
+  - **Removed APIs (hard renames; no `[[deprecated]]` aliases):**
+    - `mthread::run(...)` (replaced by `mthread::spawn(...)`)
+    - `mthread::scope(...)` (replaced by `mthread::thread_scope(...)`)
+    - `latch::try_await()` (replaced by `latch::is_ready()`)
+    - `void worker_pool::stop()` signature (replaced by `[[nodiscard]] result<void> worker_pool::stop()`)
+    - Non-template `deadline::remaining()` overload (replaced by `remaining<Dur = duration>()`)
+  - **Unchanged (intentionally preserved):** `worker_pool::close()` (`[[nodiscard]] result<void>` graceful drain+join), `worker_pool::run*`, `worker_pool::scope`, `task_scope::run`, `stop_token::sleep(deadline) -> bool`, `cache_aligned<T>::value`, and explicit `fail(errc::...)` (no implicit `errc -> result<T>` conversion).
+- **Checkpoints:**
+  - `v0.3.0-alpha.1` — API-ergonomics pass (decisions #10–#14).
+  - `v0.3.0-alpha.2` — `slab`, `ebr`, `hazard_ptr`.
+  - `v0.3.0-beta.1` — `errc::would_block`, `spsc_queue`, `oneshot`, `watch`.
+  - `v0.3.0-beta.2` — **Manager M1: Core Runtime** (needs only `alpha.1`; may progress in parallel with `alpha.2` and `beta.1`).
+  - `v0.3.0-beta.3` — **Manager M2: Blocking Pool, Topology & Admission** (needs `beta.1` for `errc::would_block`).
 - **Targets / Deliverables:**
   - `mthread.core:result`: add `errc::would_block` (decision #2)
   - `mthread.memory:{slab,ebr,hazard_ptr}` (`MTHREAD_MEMORY_API`, gated by `MTHREAD_ENABLE_MEMORY`): 64B–1024B thread-local slab arenas with lock-free MPSC remote-free inboxes, Epoch-Based Reclamation, and bounded-memory hazard pointers (visibility per decision #9)
   - `mthread.sync:{spsc_queue,oneshot,watch}` (`MTHREAD_SYNC_API`): split move-only `(sender, receiver)` pairs (decision #3); `mthread::queue<T>` remains the sole public MPMC queue name
+  - `mthread.manager:{options,runtime,tracking,shutdown}` (M1) and `mthread.manager:{topology,admission}` (M2) (`MTHREAD_MANAGER_API`, gated by `MTHREAD_ENABLE_MANAGER`), plus `scripts/check_manager_imports.py` and `tests/unit/test_manager_parity.cpp` (Manual Parity gate)
 - **Proposed Public API:**
   ```cpp
   // mthread.memory:hazard_ptr
@@ -272,14 +302,79 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
       [[nodiscard]] static result<std::pair<watch_sender<T>, watch_receiver<T>>> create(T initial);
   };
   ```
-- **Constraints:** `slab`, `ebr`, and `hazard_ptr` support `-fno-exceptions -fno-rtti` with zero virtual calls across module boundaries; ring indices aligned to `cache_line_size`.
-- **Exit Gate:** GenMC model checks verify lock-free channels; ABA stress tests and retired hazard-pointer node checks pass with zero leaks under ASan/LSan; `compile_fail` verifies non-copyable `(sender, receiver)` halves.
+  - **Manager M1 — Core Runtime (`v0.3.0-beta.2`):**
+    ```cpp
+    // mthread.manager:options
+    struct manager_options {
+        std::size_t compute_threads{0};   // 0 = hardware concurrency
+        pool_options compute{};           // forwarded verbatim to the compute worker_pool
+    };
+
+    // mthread.manager:runtime
+    class manager {
+    public:
+        manager();                                        // defaults: hardware-sized compute pool
+        explicit manager(manager_options opts);
+        explicit manager(worker_pool&& adopted);          // decision #18
+        [[nodiscard]] static result<manager> create(manager_options opts = {});
+        [[nodiscard]] static result<manager> create(worker_pool&& adopted);
+
+        // Escape hatches: the same public objects a user can build by hand
+        [[nodiscard]] worker_pool& compute() noexcept;
+        [[nodiscard]] stop_token token() const noexcept;  // root token; requested by stop() and by the forced phase of shutdown_in()
+
+        // Tracked submission: same verbs, argument order and return types as worker_pool
+        //   run(fn, args...), run(priority, fn, args...), run_after, run_at, run_every, post, scope(fn)
+        // run_every registrations are cancelled at shutdown and never block wait_idle.
+
+        // Tracking (built only from public sync primitives)
+        [[nodiscard]] std::size_t in_flight() const noexcept;                       // advisory snapshot
+        [[nodiscard]] result<void> wait_idle(const stop_token& tok = {});           // errc::misuse from a compute worker
+        [[nodiscard]] result<void> wait_idle_in(deadline d, const stop_token& tok = {});
+
+        // Lifecycle (verbs mirror worker_pool, decisions #13 and #19)
+        [[nodiscard]] result<void> close();                  // graceful drain + join
+        [[nodiscard]] result<void> stop() noexcept;          // request root stop, cancel + join
+        [[nodiscard]] result<void> shutdown_in(deadline d);  // drain until d, then request root stop, cancel + join
+    };
+    ```
+    - **By-hand parity:** `worker_pool` + `stop_source` + a counter wrapper around submitted callables + `close()` / `stop()`.
+    - **Teardown contract:** `~manager()` performs `stop()` semantics; a manager never leaks threads, and tasks submitted through it never outlive it.
+  - **Manager M2 — Blocking Pool, Topology & Admission (`v0.3.0-beta.3`):**
+    ```cpp
+    // additions to mthread.manager:options
+    struct manager_options {
+        // ... M1 fields ...
+        std::size_t blocking_threads{0};  // 0 = no blocking pool
+        pool_options blocking{};
+        topology_policy topology{topology_policy::none};  // derives each pool's pool_options / affinity_policy
+    };
+
+    // additions to manager
+    [[nodiscard]] bool has_blocking() const noexcept;
+    [[nodiscard]] worker_pool& blocking() noexcept;       // MTHREAD_REQUIRE(has_blocking())
+    // run_blocking(fn, args...) -> task<...>             // same forms as run
+
+    class task_class;                                     // copyable token, valid only for the issuing manager
+    [[nodiscard]] result<task_class> add_class(std::size_t max_concurrent);   // backed by mthread::limit
+
+    // Admission happens at submit time, never inside a worker.
+    // result<task<R>> run(task_class, fn, args...)                 // waits for admission
+    // result<task<R>> run_in(deadline d, task_class, fn, args...)  // bounded wait
+    // result<task<R>> try_run(task_class, fn, args...)             // errc::would_block when the cap is reached
+    ```
+    - Admission failures are `timed_out`, `cancelled`, `would_block`, or `closed`; blocking admission from a compute worker returns `errc::misuse` (via `in_worker()`).
+    - The class permit is released when the task finishes.
+    - **By-hand parity:** acquire a `limit_guard` and move it into the submitted callable; construct two `worker_pool`s.
+    - **Topology rule (Manual-Equivalence):** `topology_policy` may only set public `pool_options` / `affinity_policy`. If disjoint core sets cannot be expressed through them, `pool_options` is extended additively so users can do the same by hand.
+- **Constraints:** `slab`, `ebr`, and `hazard_ptr` support `-fno-exceptions -fno-rtti` with zero virtual calls across module boundaries; ring indices aligned to `cache_line_size`. `mthread.manager` imports public modules only, contains zero `virtual`, and supports `-fno-exceptions -fno-rtti`.
+- **Exit Gate:** GenMC model checks verify lock-free channels; ABA stress tests and retired hazard-pointer node checks pass with zero leaks under ASan/LSan; `compile_fail` verifies non-copyable `(sender, receiver)` halves. **Manager:** Manual Parity gate green (every M1/M2 capability has a passing by-hand equivalent test); TSan shutdown stress with concurrent submitters racing `close()` / `stop()` / `shutdown_in()` shows no data race, no lost task, and no use-after-destroy; `compile_fail` verifies `manager` is non-copyable and that private support modules cannot be reached through it; `-DMTHREAD_ENABLE_MANAGER=OFF` build passes the full suite.
 
 ### `v0.4.0` — Wave 2: Deterministic Simulation Core & Fault Injection (`mthread.sim`)
-- **Depends On:** `v0.2.0` *(can progress in parallel with `v0.3.0`)*
+- **Depends On:** `v0.2.0` *(can progress in parallel with `v0.3.0`; the manager slice M3 additionally needs `v0.3.0-beta.2`)*
 - **API Impact:** Additive.
-- **Checkpoints:** `v0.4.0-alpha.1` (`scheduler`, `clock`), `v0.4.0-beta.1` (`faults`, `tests/sim/` CI sweep).
-- **Targets / Deliverables:** `mthread.sim:{scheduler,clock,faults}` (`MTHREAD_SIM_API`, gated by `MTHREAD_ENABLE_SIM`), `tests/sim/` deterministic cancellation/race suites, and deterministic race examples.
+- **Checkpoints:** `v0.4.0-alpha.1` (`scheduler`, `clock`), `v0.4.0-beta.1` (`faults`, `tests/sim/` CI sweep), `v0.4.0-beta.2` (**Manager M3: `sim_manager`**).
+- **Targets / Deliverables:** `mthread.sim:{scheduler,clock,faults}` (`MTHREAD_SIM_API`, gated by `MTHREAD_ENABLE_SIM`), `tests/sim/` deterministic cancellation/race suites, deterministic race examples, and `mthread.sim:manager` (`sim_manager`, requires `MTHREAD_ENABLE_MANAGER=ON`; shape per decision #17).
 - **Proposed Public API:**
   ```cpp
   // mthread.sim:clock
@@ -302,14 +397,15 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   };
   ```
   - `fault_policy` configures deterministic delay ranges, drop probabilities, and injected `errc` codes and attaches directly to a `sim_scheduler` (or `sim_io_driver` in `v0.6.0`) with zero global state.
+  - **Manager M3 (proposed):** `sim_manager` mirrors the manager's submit / track / lifecycle surface (`run*`, `post`, `in_flight`, `wait_idle_in`, `close`, `stop`, `shutdown_in`) on a `sim_scheduler`, so the same shutdown tests run against both the real manager and `sim_manager`. **By-hand parity:** drive `sim_scheduler` directly.
 - **Constraints:** Zero hidden global RNG or wall-clock calls inside `mthread.sim`.
-- **Exit Gate:** Identical 64-bit `--seed` produces bit-identical scheduling traces; 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI.
+- **Exit Gate:** Identical 64-bit `--seed` produces bit-identical scheduling traces; 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI; the same sweep includes randomized `close` / `stop` / `shutdown_in` races on `sim_manager` (**Manager Shutdown Determinism** gate).
 
 ### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`)
 - **Depends On:** `v0.3.0`, `v0.4.0`
 - **API Impact:** Additive.
-- **Checkpoints:** `v0.5.0-alpha.1` (`co_task`, `async_scope`, `sync_wait`, `stream`), `v0.5.0-alpha.2` (`async_lock`, `async_limit`, `async_event`, `strand`, cooperative budgeting), `v0.5.0-beta.1` (`combinators`).
-- **Targets / Deliverables:** `mthread.coro:{co_task,async_scope,sync_wait,stream,async_lock,async_limit,async_event,strand,combinators}` (`MTHREAD_CORO_API`, gated by `MTHREAD_ENABLE_CORO`), `specs/async_scope_teardown.tla`, and `tests/sim/` cancellation/fairness suites.
+- **Checkpoints:** `v0.5.0-alpha.1` (`co_task`, `async_scope`, `sync_wait`, `stream`), `v0.5.0-alpha.2` (`async_lock`, `async_limit`, `async_event`, `strand`, cooperative budgeting), `v0.5.0-beta.1` (`combinators`), `v0.5.0-beta.2` (**Manager M4: Coroutine Runtime**).
+- **Targets / Deliverables:** `mthread.coro:{co_task,async_scope,sync_wait,stream,async_lock,async_limit,async_event,strand,combinators}` (`MTHREAD_CORO_API`, gated by `MTHREAD_ENABLE_CORO`), `specs/async_scope_teardown.tla`, `tests/sim/` cancellation/fairness suites, and `mthread.manager:coro` (M4, requires `MTHREAD_ENABLE_CORO=ON`).
 - **Proposed Public API:**
   - Single coroutine task type `co_task<T>` (`co_await` consumes it and yields `result<T>`). Existing `mthread::task<T>` gains an awaiter adapter without adding a second coroutine task type.
   - `async_scope` mirrors `task_scope` (`run`, `token`, `cancel_all`) with structured `co_await` join on exit.
@@ -318,8 +414,9 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - `async_lock` and `async_limit` (`async_limit(n)` / `create(n)`) offer `co_await hold(tok)`, `co_await hold_in(d, tok)`, `try_hold()` returning RAII guards; `async_event` offers `set`, `reset`, `is_set`, `co_await await(tok)`, `co_await await_in(d, tok)`.
   - `strand` *(construction per decision #6)* offers `run` and `post` matching `worker_pool`, plus `co_await` integration.
   - `when_all`, `when_any`, `then`, and `transfer` *(return shape per decision #5)* consume move-only handles, accept a trailing `stop_token = {}`, and yield `result<...>`.
+  - **Manager M4 (proposed):** `manager::run(co_task<T>)` overload scheduling onto `compute()`; `manager::strand()` forwarding to the decision-#6 construction; `manager::async_scope()` whose scope token is linked to the manager's root token; manager shutdown cancels and joins live `async_scope`s before pools stop. **By-hand parity:** build `async_scope` / `strand` on `compute()`.
 - **Constraints:** Symmetric transfer prevents stack overflow; intrusive coroutine-frame waiter nodes avoid heap allocation during contended handoffs; zero `unhandled_exception()` throws under `MTHREAD_NO_EXCEPTIONS=1`.
-- **Exit Gate:** `specs/async_scope_teardown.tla` verified; 100,000-deep immediately-ready `co_await` chain runs in constant stack space; zero heap allocations on contended async handoffs and composed pipelines (verified via overridden `operator new`); zero dangling-reference UB under ASan; deterministic `tests/sim/` fairness tests pass.
+- **Exit Gate:** `specs/async_scope_teardown.tla` verified (extended to cover manager shutdown with suspended coroutines); 100,000-deep immediately-ready `co_await` chain runs in constant stack space; zero heap allocations on contended async handoffs and composed pipelines (verified via overridden `operator new`); zero dangling-reference UB under ASan; deterministic `tests/sim/` fairness tests pass; manager shutdown with suspended coroutines leaks no frames; Manual Parity green for M4.
 
 ### `v0.6.0` — Wave 4: Timing Wheel, Async I/O, Networking, Files, IPC & Processes (`mthread.io`, `mthread.sim.io`)
 - **Depends On:** `v0.4.0`, `v0.5.0`
@@ -328,7 +425,8 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - `v0.6.0-alpha.1` — `timer_wheel`, `buffer_pool`, `io_driver`, `linux_uring.cpp`, `linux_epoll.cpp`, `mthread.sim.io`, `benchmarks/bench_timers.cpp`
   - `v0.6.0-alpha.2` — `bsd_kqueue.cpp`, `win_iocp.cpp`, `tcp`, `udp`, `dns`, `signal`
   - `v0.6.0-beta.1` — `file`, `ipc`, `process`
-- **Targets / Deliverables:** `mthread.io:{timer,buffer,driver,tcp,udp,dns,signal,file,ipc,process}` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`), both gated by `MTHREAD_ENABLE_IO=ON`.
+  - `v0.6.0-beta.2` — **Manager M5: I/O Runtime**
+- **Targets / Deliverables:** `mthread.io:{timer,buffer,driver,tcp,udp,dns,signal,file,ipc,process}` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`), both gated by `MTHREAD_ENABLE_IO=ON`; `mthread.manager:io` (M5, requires `MTHREAD_ENABLE_IO=ON`); `sim_manager` gains `sim_io_driver` support.
 - **Proposed Public API:**
   - `timer_wheel`: `schedule_after(duration, fn)` / `schedule_at(time_point, fn)` returning movable RAII `timer_handle` with `cancel()`.
   - `buffer_pool::create(count, bytes_per_buf)` leasing fixed byte spans (`std::span<std::byte>` / `std::span<const std::byte>`).
@@ -336,37 +434,41 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - `tcp_listener::create(endpoint)` -> `accept(tok)` / `accept_in(d, tok)`, `close()`; `tcp_stream::create(endpoint, tok)` / `create_in(d, endpoint, tok)` -> `read`/`read_in`, `write`/`write_in` (`deadline` first), `close()`.
   - `udp_socket::create(endpoint)` -> `send`/`send_in`, `receive`/`receive_in`, `close()`; `resolve(host, service, tok)` / `resolve_in(d, host, service, tok)`; `signal_waiter::create(signals)` -> `await(tok)` / `await_in(d, tok)`, `close()`.
   - `file::create(path, mode)` -> `read`/`read_in`, `write`/`write_in`, `close()`; `ipc_listener` / `ipc_stream` matching TCP naming (Unix domain sockets / Windows named pipes); `process::create(command, opts)` -> `await(tok)` / `await_in(d, tok)`, `terminate()`, `close()`, async stdio pipe handles.
+  - **Manager M5 (proposed):** `manager_options.io` (default off); `manager::io() -> io_driver&` and `manager::timers() -> timer_wheel&` escape hatches; `run_after` / `run_at` may route to the owned `timer_wheel` when timer counts are large; blocking file work routes to the blocking pool when the backend lacks async file I/O; shutdown order extends to: stop accepting new work, drain, cancel, join pools, close the driver last. **By-hand parity:** `io_driver::create`, `timer_wheel`, and closing them in reverse order.
 - **Constraints:** Runtime fallback from `io_uring` to `epoll` on `ENOSYS`/`EPERM`; all OS headers (`<liburing.h>`, `<sys/epoll.h>`, `<sys/event.h>`, `<winsock2.h>`, `<netdb.h>`, `<signal.h>`) quarantined strictly inside `.cpp` GMFs.
-- **Exit Gate:** `benchmarks/bench_timers.cpp` handles 1M active timers with sub-microsecond insert/cancel; zero ASan use-after-free on in-flight cancellation; identical TCP/UDP/timeout/signal/IPC/process suite passes on Linux (`io_uring` + `epoll`), macOS (`kqueue`), and Windows (`IOCP`) with zero zombie processes or leaked descriptors, plus `mthread.sim.io` fault-injection tests.
+- **Exit Gate:** `benchmarks/bench_timers.cpp` handles 1M active timers with sub-microsecond insert/cancel; zero ASan use-after-free on in-flight cancellation; identical TCP/UDP/timeout/signal/IPC/process suite passes on Linux (`io_uring` + `epoll`), macOS (`kqueue`), and Windows (`IOCP`) with zero zombie processes or leaked descriptors, plus `mthread.sim.io` fault-injection tests; manager shutdown leaks no descriptors or timers; Manual Parity green for M5.
 
 ### `v0.7.0` — Wave 5: Data Parallelism & Task Dependency Graphs (`mthread.par`)
-- **Depends On:** `v0.2.0` *(independent of `v0.4.0`–`v0.6.0`)*
+- **Depends On:** `v0.2.0` *(independent of `v0.4.0`–`v0.6.0`; the manager slice M6 additionally needs `v0.3.0-beta.3`)*
 - **API Impact:** Additive.
-- **Targets / Deliverables:** `mthread.par:{partitioner,algorithms,mdspan,task_graph}` (`MTHREAD_PAR_API`, gated by `MTHREAD_ENABLE_PAR`).
+- **Targets / Deliverables:** `mthread.par:{partitioner,algorithms,mdspan,task_graph}` (`MTHREAD_PAR_API`, gated by `MTHREAD_ENABLE_PAR`); `mthread.sync:lock_all` (standalone multi-lock over `guarded<T>` handles with deterministic acquisition order, duplicate rejection, and deadline/`stop_token` variants; prerequisite for M8); `mthread.manager:par` (M6, requires `MTHREAD_ENABLE_PAR=ON`).
 - **Proposed Public API:**
   - Free functions `for_each`, `reduce`, `transform_reduce`, `scan`, and `sort` taking `(worker_pool&, range, ..., const stop_token& tok = {})` and returning `result<...>`.
   - `mdspan` overloads gated by `MTHREAD_HAS_STD_MDSPAN`.
   - `task_graph`: `add(fn) -> node_id`, `depends_on(node_id node, node_id dep)`, `run(worker_pool&, const stop_token& tok = {})`, `run_in(deadline d, worker_pool&, const stop_token& tok = {})`.
-- **Exit Gate:** Near-linear scaling confirmed; dynamic DAGs propagate cancellation and errors cleanly; full `-fno-exceptions` parity verified.
+  - **Manager M6 (proposed):** `manager::for_each` / `reduce` / `transform_reduce` / `scan` / `sort` and `manager::run_graph(task_graph&)` are thin forwards to the `par` functions using `compute()` and `token()`. `par` never imports `mthread.manager`. **By-hand parity:** call `par::*(pool, ...)` with your own pool and token.
+- **Exit Gate:** Near-linear scaling confirmed; dynamic DAGs propagate cancellation and errors cleanly; full `-fno-exceptions` parity verified; `lock_all` stress with opposite-order callers across 2, 3, and 4 locks shows zero deadlock under TSan; Manual Parity green for M6.
 
 ### `v0.8.0` — Wave 6: Diagnostics, Fuzzing & Debugger Tooling
 - **Depends On:** `v0.6.0`, `v0.7.0`
 - **API Impact:** Additive.
-- **Targets / Deliverables:** `mthread.diag:{deadlock,metrics}` (`MTHREAD_DIAG_API`), GDB/LLDB/Natvis debugger scripts, `tests/fuzz/` LibFuzzer targets, and `.github/workflows/ci-stress-nightly.yml`.
+- **Targets / Deliverables:** `mthread.diag:{deadlock,metrics}` (`MTHREAD_DIAG_API`), GDB/LLDB/Natvis debugger scripts, `tests/fuzz/` LibFuzzer targets (including a manager shutdown/admission fuzz target), `.github/workflows/ci-stress-nightly.yml`, `mthread.manager:diag` (M7), and optionally `mthread.manager:state` (M8, decision #20).
 - **Proposed Public API:**
   - `deadlock_detector`: opt-in `snapshot() -> std::optional<deadlock_report>` exposing lock-wait cycle edges (zero cost when disabled).
   - `metrics_snapshot` / `pool_metrics(const worker_pool&)`: read-only structs with `std::formatter` specializations in `mthread.diag:formatters`.
-- **Exit Gate:** Debugger scripts dump active tasks/pools cleanly; continuous LibFuzzer targets report zero crashes or hangs.
+  - **Manager M7 (proposed):** `manager::metrics() -> manager_metrics` composing each owned pool's `pool_metrics` with in-flight count, per-class admission counters, and shutdown phase; debugger scripts can enumerate a manager's pools, classes, and in-flight tasks. **By-hand parity:** call `pool_metrics(pool)` on each pool.
+  - **Manager M8 (optional, decision #20):** typed shared-state slots with compile-time directional handles on top of `guarded<T>` and `sync::lock_all`. Not a GA blocker.
+- **Exit Gate:** Debugger scripts dump active tasks/pools cleanly; continuous LibFuzzer targets report zero crashes or hangs; Manual Parity green for M7 (and M8 if shipped).
 
 ### `v0.9.0` — Wave 7: Release Candidate — API Freeze, Docs & Packaging
 - **Depends On:** `v0.8.0`
 - **API Impact:** Freeze at `v0.9.0-rc.1` (no breaking changes afterward).
-- **Deliverables:** Public API audit across `mthread` and all dotted sub-modules against the 5 conventions above, installable `MthreadConfig.cmake`, `packaging/` (`conanfile.py`, `vcpkg/portfile.cmake`, `mthread.cps.in`), and `docs/`.
-- **Exit Gate:** Downstream `find_package(Mthread CONFIG REQUIRED)` builds succeed across Linux, macOS, and Windows (static and `BUILD_SHARED_LIBS=ON`); public API frozen for 1.0.
+- **Deliverables:** Public API audit across `mthread` and all dotted sub-modules against the 5 conventions above **and the Manager Design Charter** (**Manager M9**: freeze the shipped manager surface), installable `MthreadConfig.cmake`, `packaging/` (`conanfile.py`, `vcpkg/portfile.cmake`, `mthread.cps.in`), and `docs/` (including a manager cookbook where every recipe is shown next to its by-hand equivalent).
+- **Exit Gate:** Downstream `find_package(Mthread CONFIG REQUIRED)` builds succeed across Linux, macOS, and Windows (static and `BUILD_SHARED_LIBS=ON`); public API frozen for 1.0; every shipped manager capability has a passing by-hand parity test and a cookbook recipe.
 
 ### `v1.0.0` — Wave 8: General Availability & Stability Guarantee
 - **Depends On:** `v0.9.0`
-- **Deliverables:** Final RC bugfixes, signed release artifacts via `.github/workflows/release.yml`, updated `CHANGELOG.md`, `SECURITY.md`, and documented `1.x` SemVer and module-interface compatibility policy.
+- **Deliverables:** Final RC bugfixes, signed release artifacts via `.github/workflows/release.yml`, updated `CHANGELOG.md`, `SECURITY.md`, and documented `1.x` SemVer and module-interface compatibility policy (the manager's module interface is covered; any manager capability without by-hand parity is removed or demoted to a post-`1.0` additive `MINOR`).
 - **Exit Gate:** Zero open P0/P1 issues; 100% green matrix across CI sanitizers, GenMC model checks, ARM64/x86-64 stress suites, and deterministic sim sweeps.
 
 ---
@@ -380,4 +482,6 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 | Weak-Memory Correctness | `v0.2.0` | GenMC + ARM64 CI runners | Broken `memory_order_relaxed` / `acq_rel` assumptions that only fail on non-x86 hardware. |
 | Exception-Free Parity | `v0.1.0` | Target-scoped `-fno-exceptions -fno-rtti` | Accidental `throw` or RTTI creeping into `std::expected` / `result<T>` code paths. |
 | Cache-Line Discipline | `v0.1.0` | `test_layout.cpp` + `scripts/check_cache_lines.py` | Regressions placing two hot contended atomics on the same cache line. |
+| Manual Parity | `v0.3.0` (from M1) | `tests/unit/test_manager_parity.cpp`, `scripts/check_manager_imports.py`, `compile_fail` `manager_private_*` cases | Any manager capability that imports private support modules (`mthread.{time,fn,wait,os}`) or `exec/internal/`, returns a manager-only task/handle type, or lacks a by-hand equivalent test and documented recipe. |
 | Deterministic Replay | `v0.4.0` | `tests/sim/` `--seed` sweep | Non-determinism or flaky cancellation/shutdown ordering bugs. |
+| Manager Shutdown Determinism | `v0.4.0` (from M3) | `tests/sim/` manager `close` / `stop` / `shutdown_in` race sweep | Non-deterministic, leaking, or deadlocking manager shutdown orderings. |
