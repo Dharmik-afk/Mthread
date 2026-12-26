@@ -5,6 +5,9 @@ export module mthread.exec:task;
 
 import std;
 import mthread.core;
+import mthread.fn;
+import mthread.wait;
+import mthread.os;
 
 export namespace mthread {
 
@@ -27,42 +30,11 @@ class worker_pool;
 
 } // namespace mthread
 
-export namespace mthread::exec::detail {
+namespace mthread::exec {
 
 struct scope_state;
 
 MTHREAD_EXEC_API void record_scope_error(scope_state& scope, error err) noexcept;
-MTHREAD_EXEC_API void set_spawn_failure_countdown_for_test(int successes_before_failure) noexcept;
-
-class os_thread {
-public:
-    inline os_thread() noexcept = default;
-    MTHREAD_EXEC_API ~os_thread();
-
-    os_thread(const os_thread&) = delete;
-    os_thread& operator=(const os_thread&) = delete;
-
-    inline os_thread(os_thread&& other) noexcept : impl_(std::exchange(other.impl_, nullptr)) {}
-
-    inline os_thread& operator=(os_thread&& other) noexcept {
-        if (this != &other) {
-            reset();
-            impl_ = std::exchange(other.impl_, nullptr);
-        }
-        return *this;
-    }
-
-    [[nodiscard]] inline bool joinable() const noexcept { return impl_ != nullptr; }
-    [[nodiscard]] MTHREAD_EXEC_API bool is_current_thread() const noexcept;
-    [[nodiscard]] MTHREAD_EXEC_API bool start(core::detail::unique_fn<void() noexcept> fn) noexcept;
-    MTHREAD_EXEC_API void join() noexcept;
-    MTHREAD_EXEC_API void detach() noexcept;
-    MTHREAD_EXEC_API void reset() noexcept;
-
-private:
-    struct impl;
-    impl* impl_{nullptr};
-};
 
 template <typename T> struct is_result : std::false_type {};
 
@@ -117,7 +89,7 @@ struct task_shared_base {
     task_state state{task_state::pending};
     stop_source stop_src{};
     std::thread::id running_thread{};
-    os_thread owned_thread{};
+    os::os_thread owned_thread{};
     std::weak_ptr<scope_state> scope_ref{};
     bool is_repeating{false};
     bool value_consumed{false};
@@ -148,14 +120,13 @@ template <typename T>
 [[nodiscard]] result<T> wait_and_consume_task(const std::shared_ptr<task_shared<T>>& s, deadline d,
                                               const stop_token& st) {
     MTHREAD_REQUIRE(s != nullptr);
-    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
+    auto hook = wait::make_wakeup_hook(st, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
         if (s->running_thread == std::this_thread::get_id()) {
             return fail(errc::misuse);
         }
-        auto waited =
-            core::detail::wait_until(lk, s->cv, d, st, [&] { return is_final(s->state); });
+        auto waited = wait::wait_until(lk, s->cv, d, st, [&] { return is_final(s->state); });
         if (!waited) {
             return fail(waited.error());
         }
@@ -300,7 +271,7 @@ template <typename Fn, typename... Args>
 }
 // NOLINTEND(bugprone-exception-escape)
 
-} // namespace mthread::exec::detail
+} // namespace mthread::exec
 
 export namespace mthread {
 
@@ -345,41 +316,41 @@ public:
 
     [[nodiscard]] inline result<T> get_in(deadline d, const stop_token& st = {}) {
         MTHREAD_REQUIRE(shared_ != nullptr);
-        return exec::detail::wait_and_consume_task(shared_, d, st);
+        return exec::wait_and_consume_task(shared_, d, st);
     }
 
 private:
     friend class worker_pool;
 
     template <typename Fn, typename... Args>
-        requires exec::detail::task_invocable<Fn, Args...> &&
-                 (std::is_void_v<exec::detail::task_value_t<Fn, Args...>> ||
-                  std::move_constructible<exec::detail::task_value_t<Fn, Args...>>)
+        requires exec::task_invocable<Fn, Args...> &&
+                 (std::is_void_v<exec::task_value_t<Fn, Args...>> ||
+                  std::move_constructible<exec::task_value_t<Fn, Args...>>)
     friend auto run(Fn&& fn, Args&&... args);
 
-    explicit inline task(std::shared_ptr<exec::detail::task_shared<T>> shared) noexcept
+    explicit inline task(std::shared_ptr<exec::task_shared<T>> shared) noexcept
         : shared_(std::move(shared)) {}
 
-    std::shared_ptr<exec::detail::task_shared<T>> shared_;
+    std::shared_ptr<exec::task_shared<T>> shared_;
 };
 
 // Starts `fn(args...)` (or `fn(stop_token, args...)` if `fn` accepts a `stop_token`)
 // on its own dedicated thread.
 template <typename Fn, typename... Args>
-    requires exec::detail::task_invocable<Fn, Args...> &&
-             (std::is_void_v<exec::detail::task_value_t<Fn, Args...>> ||
-              std::move_constructible<exec::detail::task_value_t<Fn, Args...>>)
+    requires exec::task_invocable<Fn, Args...> &&
+             (std::is_void_v<exec::task_value_t<Fn, Args...>> ||
+              std::move_constructible<exec::task_value_t<Fn, Args...>>)
 [[nodiscard]] auto run(Fn&& fn, Args&&... args) {
-    static_assert(!std::is_reference_v<exec::detail::task_raw_return_t<Fn, Args...>>,
+    static_assert(!std::is_reference_v<exec::task_raw_return_t<Fn, Args...>>,
                   "mthread::run callable cannot return a reference; return by value");
-    using R = exec::detail::task_value_t<Fn, Args...>;
-    auto shared = std::make_shared<exec::detail::task_shared<R>>();
+    using R = exec::task_value_t<Fn, Args...>;
+    auto shared = std::make_shared<exec::task_shared<R>>();
     shared->state = task_state::pending;
 
     auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
     auto bound_args = std::make_tuple(std::forward<Args>(args)...);
 
-    core::detail::unique_fn<void() noexcept> entry{
+    fn::unique_fn<void() noexcept> entry{
         [shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
             {
                 std::scoped_lock lk(shared->mtx);
@@ -392,7 +363,7 @@ template <typename Fn, typename... Args>
                 shared->state = task_state::running;
                 shared->running_thread = std::this_thread::get_id();
             }
-            exec::detail::execute_task_body<R>(shared, f, a);
+            exec::execute_task_body<R>(shared, f, a);
         }};
 
     if (!shared->owned_thread.start(std::move(entry))) {

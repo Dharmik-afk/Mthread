@@ -57,7 +57,7 @@ jobs:
         run: >
           clang-tidy -p build/dev
           src/mthread/core/core.cpp
-          src/mthread/core/detail_arch.cpp
+          src/mthread/core/arch.cpp
           src/mthread/core/stop.cpp
           src/mthread/sync/sync.cpp
           src/mthread/exec/os_thread.cpp

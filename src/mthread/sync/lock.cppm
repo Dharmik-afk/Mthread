@@ -6,13 +6,13 @@ export module mthread.sync:lock;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct lock_state;
 
 MTHREAD_SYNC_API void release_lock_state(const std::shared_ptr<lock_state>& state) noexcept;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -39,7 +39,7 @@ public:
     inline void release() noexcept {
         if (state_) {
             const auto state = std::move(state_);
-            sync::detail::release_lock_state(state);
+            sync::release_lock_state(state);
         }
     }
 
@@ -48,10 +48,10 @@ public:
 private:
     friend class lock;
 
-    explicit inline lock_guard(std::shared_ptr<sync::detail::lock_state> state) noexcept
+    explicit inline lock_guard(std::shared_ptr<sync::lock_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<sync::detail::lock_state> state_;
+    std::shared_ptr<sync::lock_state> state_;
 };
 
 class lock {
@@ -74,7 +74,7 @@ public:
     [[nodiscard]] MTHREAD_SYNC_API std::optional<lock_guard> try_hold();
 
 private:
-    std::shared_ptr<sync::detail::lock_state> state_;
+    std::shared_ptr<sync::lock_state> state_;
 };
 
 } // namespace mthread

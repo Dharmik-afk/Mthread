@@ -70,6 +70,48 @@ function(mthread_configure_submodule target_name export_name macro_prefix)
     )
 endfunction()
 
+set(_mthread_install_targets)
+
+# --- mthread.time (private support module; never re-exported publicly) ---
+add_library(mthread_time)
+add_library(mthread::time ALIAS mthread_time)
+
+target_sources(mthread_time
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/time/time.cppm
+)
+target_include_directories(mthread_time
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${MTHREAD_GENERATED_INCLUDE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+mthread_configure_submodule(mthread_time time MTHREAD_TIME)
+list(APPEND _mthread_install_targets mthread_time)
+
+# --- mthread.fn (private support module; never re-exported publicly) ---
+add_library(mthread_fn)
+add_library(mthread::fn ALIAS mthread_fn)
+
+target_sources(mthread_fn
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/fn/unique_fn.cppm
+)
+target_include_directories(mthread_fn
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${MTHREAD_GENERATED_INCLUDE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+mthread_configure_submodule(mthread_fn fn MTHREAD_FN)
+list(APPEND _mthread_install_targets mthread_fn)
+
 # --- mthread.core ---
 add_library(mthread_core)
 add_library(mthread::core ALIAS mthread_core)
@@ -80,10 +122,9 @@ target_sources(mthread_core
         BASE_DIRS src
         FILES
             src/mthread/core/core.cppm
-            src/mthread/core/detail_cache_line.cppm
+            src/mthread/core/cache_line.cppm
             src/mthread/core/time.cppm
             src/mthread/core/result.cppm
-            src/mthread/core/detail_unique_fn.cppm
             src/mthread/core/stop.cppm
     PUBLIC
         FILE_SET HEADERS
@@ -93,7 +134,7 @@ target_sources(mthread_core
             "${MTHREAD_GENERATED_INCLUDE_DIR}/mthread/version.hpp"
     PRIVATE
         src/mthread/core/core.cpp
-        src/mthread/core/detail_arch.cpp
+        src/mthread/core/arch.cpp
         src/mthread/core/stop.cpp
 )
 target_include_directories(mthread_core
@@ -102,6 +143,7 @@ target_include_directories(mthread_core
         $<BUILD_INTERFACE:${MTHREAD_GENERATED_INCLUDE_DIR}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+target_link_libraries(mthread_core PUBLIC mthread::time mthread::fn)
 mthread_configure_submodule(mthread_core core MTHREAD_CORE)
 
 if(PROJECT_IS_TOP_LEVEL)
@@ -116,7 +158,50 @@ if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(mthread_core mthread_compile_commands_symlink)
 endif()
 
-set(_mthread_install_targets mthread_core)
+list(APPEND _mthread_install_targets mthread_core)
+
+# --- mthread.wait (private support module; never re-exported publicly) ---
+add_library(mthread_wait)
+add_library(mthread::wait ALIAS mthread_wait)
+
+target_sources(mthread_wait
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/wait/wait.cppm
+    PRIVATE
+        src/mthread/wait/wait.cpp
+)
+target_link_libraries(mthread_wait PUBLIC mthread::core)
+mthread_configure_submodule(mthread_wait wait MTHREAD_WAIT)
+list(APPEND _mthread_install_targets mthread_wait)
+
+# --- mthread.os (private support module; never re-exported publicly) ---
+add_library(mthread_os)
+add_library(mthread::os ALIAS mthread_os)
+
+target_sources(mthread_os
+    PUBLIC
+        FILE_SET CXX_MODULES
+        BASE_DIRS src
+        FILES
+            src/mthread/os/os.cppm
+    PRIVATE
+        src/mthread/os/thread.cpp
+        src/mthread/os/affinity.cpp
+)
+target_link_libraries(mthread_os PUBLIC mthread::fn)
+target_compile_definitions(mthread_os PRIVATE "MTHREAD_HAS_LIBNUMA=${MTHREAD_HAS_LIBNUMA}")
+if(MTHREAD_HAS_LIBNUMA)
+    target_link_libraries(mthread_os PRIVATE numa)
+endif()
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(mthread_os PRIVATE Threads::Threads)
+endif()
+mthread_configure_submodule(mthread_os os MTHREAD_OS)
+list(APPEND _mthread_install_targets mthread_os)
 
 # --- mthread.sync ---
 add_library(mthread_sync)
@@ -140,7 +225,7 @@ target_sources(mthread_sync
     PRIVATE
         src/mthread/sync/sync.cpp
 )
-target_link_libraries(mthread_sync PUBLIC mthread::core)
+target_link_libraries(mthread_sync PUBLIC mthread::core mthread::wait)
 mthread_configure_submodule(mthread_sync sync MTHREAD_SYNC)
 list(APPEND _mthread_install_targets mthread_sync)
 
@@ -158,15 +243,11 @@ target_sources(mthread_exec
             src/mthread/exec/scope.cppm
             src/mthread/exec/worker_pool.cppm
     PRIVATE
-        src/mthread/exec/os_thread.cpp
-        src/mthread/exec/detail_affinity.cpp
         src/mthread/exec/exec.cpp
 )
-target_link_libraries(mthread_exec PUBLIC mthread::core)
-target_compile_definitions(mthread_exec PRIVATE "MTHREAD_HAS_LIBNUMA=${MTHREAD_HAS_LIBNUMA}")
-if(MTHREAD_HAS_LIBNUMA)
-    target_link_libraries(mthread_exec PRIVATE numa)
-endif()
+target_link_libraries(mthread_exec
+    PUBLIC mthread::core mthread::time mthread::fn mthread::wait mthread::os
+)
 if(NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(mthread_exec PRIVATE Threads::Threads)
@@ -189,7 +270,7 @@ if(MTHREAD_ENABLE_DIAG)
                 src/mthread/diag/formatters.cppm
         PRIVATE
             src/mthread/diag/diag.cpp
-            src/mthread/diag/detail_stacktrace.cpp
+            src/mthread/diag/stacktrace.cpp
     )
     target_link_libraries(mthread_diag PUBLIC mthread::core mthread::exec)
     target_compile_definitions(mthread_diag PRIVATE
@@ -216,8 +297,6 @@ target_sources(mthread
         BASE_DIRS src "${MTHREAD_GENERATED_SRC_DIR}"
         FILES
             "${MTHREAD_GENERATED_SRC_DIR}/mthread/mthread.cppm"
-    PRIVATE
-        src/mthread/mthread.cpp
 )
 target_link_libraries(mthread PUBLIC mthread::core mthread::sync mthread::exec)
 if(MTHREAD_ENABLE_DIAG)

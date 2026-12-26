@@ -6,7 +6,7 @@
 #define MTHREAD_MODEL_CHECK 1
 #endif
 
-#include "../../src/mthread/exec/detail_eventcount.hpp"
+#include "../../src/mthread/exec/internal/eventcount.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -15,7 +15,7 @@
 namespace {
 
 bool run_once() noexcept {
-    mthread::exec::detail::eventcount ec;
+    mthread::exec::internal::eventcount ec;
     std::atomic<int> work_ready{0};
     std::atomic<int> woken_count{0};
 

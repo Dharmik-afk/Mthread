@@ -16,11 +16,11 @@ module;
 #endif
 #endif
 
-module mthread.exec;
+module mthread.os;
 
 import std;
 
-namespace mthread::exec::detail {
+namespace mthread::os {
 
 bool set_current_thread_affinity(std::size_t worker_index) noexcept {
 #if defined(_WIN32)
@@ -114,4 +114,4 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
 #endif
 }
 
-} // namespace mthread::exec::detail
+} // namespace mthread::os

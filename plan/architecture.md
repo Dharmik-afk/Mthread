@@ -52,19 +52,29 @@ Mthread/
 │
 ├── src/
 │   └── mthread/
-│       ├── mthread.cppm.in                # Umbrella module: export module mthread;
-│       ├── mthread.cpp                    # Umbrella ABI symbol (clean Windows DLL import lib)
+│       ├── mthread.cppm.in                # Single-TU umbrella module (module :private; for umbrella_abi_version)
 │       │
-│       ├── core/                          # mthread.core (zero internal Mthread dependencies)
+│       ├── time/                          # Private non-re-exported module mthread.time
+│       │   └── time.cppm                  # saturating_duration, saturating_deadline
+│       ├── fn/                            # Private non-re-exported module mthread.fn
+│       │   └── unique_fn.cppm             # RTTI-safe move-only 48B SBO unique_fn
+│       ├── wait/                          # Private non-re-exported module mthread.wait
+│       │   ├── wait.cppm                  # make_wakeup_hook, wait_until (imports mthread.core)
+│       │   └── wait.cpp
+│       ├── os/                            # Private non-re-exported module mthread.os
+│       │   ├── os.cppm                    # os_thread, set_current_thread_affinity, test seam
+│       │   ├── thread.cpp                 # GMF pthread_create / _beginthreadex wrapper
+│       │   └── affinity.cpp               # GMF sched_setaffinity / pthread_setaffinity_np / SetThreadGroupAffinity
+│       │
+│       ├── core/                          # mthread.core (public vocabulary; zero public internal deps)
 │       │   ├── core.cppm                  # export module mthread.core;
-│       │   ├── core.cpp                   # on_assert_fail() & optional error_exception helpers
-│       │   ├── detail_cache_line.cppm     # mthread.core:cache_line (cache_aligned<T>, cpu_pause/yield)
-│       │   ├── detail_arch.cpp            # GMF intrinsics (x86 _mm_pause, ARM yield)
+│       │   ├── core.cpp                   # extern "C" mthread_on_assert_fail() & optional error_exception helpers
+│       │   ├── cache_line.cppm            # mthread.core:cache_line (cache_aligned<T>, cpu_pause/yield)
+│       │   ├── arch.cpp                   # GMF intrinsics (x86 _mm_pause, ARM yield)
 │       │   ├── time.cppm                  # mthread.core:time (clock, duration, time_point, stopwatch, deadline)
 │       │   ├── result.cppm                # mthread.core:result (1-byte error/errc, result<T>, ok/fail, formatters)
-│       │   ├── detail_unique_fn.cppm      # mthread.core:unique_fn (RTTI-safe move-only 48B SBO callable)
-│       │   ├── stop.cppm                  # mthread.core:stop (stop_source, stop_token, stop_hook, wait_until)
-│       │   └── stop.cpp                   # Pimpl stop_state state machine & wakeup hooks
+│       │   ├── stop.cppm                  # mthread.core:stop (stop_source, stop_token, stop_hook)
+│       │   └── stop.cpp                   # Pimpl stop_state state machine
 │       │
 │       ├── sync/                          # mthread.sync (blocking synchronization & bounded channels)
 │       │   ├── sync.cppm                  # export module mthread.sync;
@@ -82,20 +92,19 @@ Mthread/
 │       │
 │       ├── exec/                          # mthread.exec (tasks, scopes & worker pools)
 │       │   ├── exec.cppm                  # export module mthread.exec;
-│       │   ├── os_thread.cpp              # GMF pthread_create/_beginthreadex wrapper + test seam
-│       │   ├── detail_affinity.cpp        # GMF thread affinity (sched_setaffinity/pthread_setaffinity_np/SetThreadGroupAffinity)
-│       │   ├── detail_chase_lev.hpp       # Shared Chase-Lev deque harness (mthread.exec + GenMC)
-│       │   ├── detail_eventcount.hpp      # Shared two-phase eventcount harness (mthread.exec + GenMC)
+│       │   ├── internal/
+│       │   │   ├── chase_lev.hpp          # Shared Chase-Lev deque harness (mthread.exec + GenMC)
+│       │   │   └── eventcount.hpp         # Shared two-phase eventcount harness (mthread.exec + GenMC)
 │       │   ├── exec.cpp                   # Work-stealing pool, 3-hop LIFO, sharded priority lanes, min-heap timers
 │       │   ├── task.cppm                  # mthread.exec:task (move-only task<T>, task_state, run)
 │       │   ├── scope.cppm                 # mthread.exec:scope (task_scope, scoped_task<R>, scope)
-│       │   └── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority)
+│       │   └── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority, options)
 │       │
 │       ├── diag/                          # mthread.diag (diagnostics & formatters)
 │       │   ├── diag.cppm                  # export module mthread.diag;
 │       │   ├── diag.cpp                   # diag_abi_version()
 │       │   ├── stacktrace.cppm            # mthread.diag:stacktrace (is_supported, capture_addresses, capture)
-│       │   ├── detail_stacktrace.cpp      # GMF std::stacktrace / _Unwind_Backtrace+dladdr+demangle / CaptureStackBackTrace / stub
+│       │   ├── stacktrace.cpp             # GMF std::stacktrace / _Unwind_Backtrace+dladdr+demangle / CaptureStackBackTrace / stub
 │       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
 │       │   └── [Planned]                  # v0.8.0: deadlock, metrics
 │       │
@@ -154,14 +163,15 @@ Mthread/
 |---|---|---|
 | Core Vocabulary (`mthread.core`) | `error`, `errc`, `result<T>`, `ok`/`fail`, `clock`/`duration`/`time_point`, `stopwatch`, `deadline` | 1-byte lock-free value errors (`std::expected<T, error>`), core formatters, elapsed timers, and shareable saturating deadlines. |
 | Cooperative Cancellation (`mthread.core:stop`) | `stop_source`, `stop_token`, `stop_hook` | Reference-counted copyable tokens with `.sleep(deadline)`, `.check()`, `.on_request()` RAII hooks, and mutex-ordered wakeups. |
-| RTTI-Safe Callable Erasure (`mthread.core:unique_fn`) | `core::detail::unique_fn` | Replaces `std::function` so tasks and stop hooks support move-only lambdas/arguments with 48B inline SBO and zero vtable/RTTI cross-DSO issues. |
+| RTTI-Safe Callable Erasure (`mthread.fn`) | `fn::unique_fn` (private support module) | Replaces `std::function` so tasks and stop hooks support move-only lambdas/arguments with 48B inline SBO and zero vtable/RTTI cross-DSO issues. |
 | Synchronization (`mthread.sync`) | `lock`/`lock_guard`, `guarded<T>`, `limit`/`limit_guard`, `queue<T>`, `event` | Move-only handles with plain/`_in`/`try_hold` operations, `guarded<T>` state protection, counting semaphores, non-consuming close-draining queues, and `result<void>` events. |
 | Execution (`mthread.exec`) | `run`, `task<T>`, `task_scope`, `scoped_task<R>`, `scope`, `worker_pool`, `priority` | Dedicated tasks with RAII cancel-and-join, structured concurrency scopes, GMF OS thread spawning (`resource_exhausted` even under `-fno-exceptions`), and priority-aging pools with `post()` and `scope()`. |
 
 ## 3. Architectural Micro-Details
 
 ### A. Dotted Sub-Modules & `import std;` Architecture
-- **Named Sub-Modules**: Each subsystem is an independent named module (`mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`) backed by its own CMake library target (`mthread::core`, `mthread::sync`, `mthread::exec`, `mthread::diag`). Umbrella `export module mthread;` (`mthread::mthread`) re-exports all enabled sub-modules.
+- **Named Sub-Modules & Private Support Modules**: Public subsystems (`mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`) are re-exported by the single-TU umbrella `export module mthread;` (which uses `module :private;` for `mthread::abi::umbrella_abi_version()`). Cross-module internal helpers live in flat, non-re-exported modules (`mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`) imported via plain `import` (never `export import`). Single-module helpers stay unexported with module linkage (`[module.reach]`).
+- **Contract Trap**: `MTHREAD_ASSERT` / `MTHREAD_REQUIRE` call `extern "C" mthread_on_assert_fail(...)` declared in `include/mthread/macros.hpp` and defined in `src/mthread/core/core.cpp` (zero C++ internal namespace exposed).
 - **Transitive Core Visibility**: Every sub-module above `mthread.core` does `export import mthread.core;` so consumers importing any sub-module get `result<T>`, `error`, `deadline`, `stop_token`, `MTHREAD_ASSERT`, and `MTHREAD_REQUIRE`.
 - **Acyclic Exec Partitions**: `:scope` imports `:task` and forward-declares pool internals; `:worker_pool` imports `:scope`.
 - **Strict `import std;` & GMF Quarantine**: Public `.cppm` interfaces import `std` (never `std.compat` or C/OS headers). `.cppm` GMFs (`module;`) may `#include <mthread/macros.hpp>` solely for preprocessor macros. Platform/OS headers live strictly inside `.cpp` GMFs.
@@ -178,5 +188,5 @@ Mthread/
 ### C. Planned Extension Architecture (`v0.2.0` – `v0.9.0`)
 - **API Conventions & Proposals:** Defined once in [roadmap.md](roadmap.md) (do not duplicate convention prose here).
 - **No Duplicate Public Names:** `queue<T>` remains the single public MPMC channel name (`v0.3.0`); `co_task<T>` remains the single coroutine task type (`v0.5.0`, with an awaiter adapter for `mthread::task<T>`).
-- **Backend Quarantine:** Future OS I/O backends (`linux_uring.cpp`, `linux_epoll.cpp`, `bsd_kqueue.cpp`, `win_iocp.cpp`), thread affinity (`detail_affinity.cpp`), and stacktrace unwinding (`detail_stacktrace.cpp`) isolate all platform headers inside `.cpp` GMFs; `mthread.io:driver` exposes pure-C++23 completion contracts mirrored by `mthread.sim.io`.
+- **Backend Quarantine:** Future OS I/O backends (`linux_uring.cpp`, `linux_epoll.cpp`, `bsd_kqueue.cpp`, `win_iocp.cpp`), thread affinity (`src/mthread/os/affinity.cpp`), and stacktrace unwinding (`src/mthread/diag/stacktrace.cpp`) isolate all platform headers inside `.cpp` GMFs; `mthread.io:driver` exposes pure-C++23 completion contracts mirrored by `mthread.sim.io`.
 - **Shared Weak-Memory Harnesses (`v0.2.0+`):** Because GenMC does not consume C++23 `import std;` modules directly, core lock-free atomic state machines (starting with Chase-Lev deque and `eventcount`) live in small header-only or macro-guarded harnesses compiled by both the module `.cpp` implementation and GenMC litmus tests so verification cannot drift from production code.

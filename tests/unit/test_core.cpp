@@ -3,6 +3,7 @@
 
 import std;
 import mthread;
+import mthread.fn;
 import mtest;
 
 using namespace std::chrono_literals;
@@ -183,7 +184,7 @@ TEST("MTHREAD_CO_TRY and MTHREAD_CO_TRY_VOID propagate failures") {
 
 TEST("unique_fn supports inline, heap-fallback, and move-only callables") {
     int sum = 0;
-    mthread::core::detail::unique_fn<void() noexcept> inline_fn{
+    mthread::fn::unique_fn<void() noexcept> inline_fn{
         [p = std::make_unique<int>(15), &sum]() noexcept { sum += *p; }};
     auto moved_inline = std::move(inline_fn);
     EXPECT(static_cast<bool>(moved_inline));
@@ -193,7 +194,7 @@ TEST("unique_fn supports inline, heap-fallback, and move-only callables") {
     std::array<std::uint64_t, 16> big_payload{};
     big_payload[0] = 7;
     big_payload[15] = 20;
-    mthread::core::detail::unique_fn<void() noexcept> heap_fn{
+    mthread::fn::unique_fn<void() noexcept> heap_fn{
         [big_payload, p = std::make_unique<int>(3), &sum]() noexcept {
             sum += static_cast<int>(big_payload[0] + big_payload[15]) + *p;
         }};

@@ -4,18 +4,18 @@ module;
 export module mthread.core:stop;
 
 import std;
+import mthread.fn;
 import :time;
 import :result;
-import :unique_fn;
 
-export namespace mthread::core::detail {
+namespace mthread::core {
 
 struct stop_state;
 
 [[nodiscard]] MTHREAD_CORE_API std::uint64_t
-register_stop_callback(const std::shared_ptr<stop_state>& state, unique_fn<void() noexcept> fn);
+register_stop_callback(const std::shared_ptr<stop_state>& state, fn::unique_fn<void() noexcept> fn);
 
-} // namespace mthread::core::detail
+} // namespace mthread::core
 
 export namespace mthread {
 
@@ -49,10 +49,10 @@ public:
 private:
     friend class stop_token;
 
-    inline stop_hook(std::shared_ptr<core::detail::stop_state> state, std::uint64_t id) noexcept
+    inline stop_hook(std::shared_ptr<core::stop_state> state, std::uint64_t id) noexcept
         : state_(std::move(state)), id_(id) {}
 
-    std::shared_ptr<core::detail::stop_state> state_;
+    std::shared_ptr<core::stop_state> state_;
     std::uint64_t id_{0};
 };
 
@@ -79,8 +79,8 @@ public:
         if (!state_) {
             return {};
         }
-        const auto id = core::detail::register_stop_callback(
-            state_, core::detail::unique_fn<void() noexcept>{std::forward<Fn>(fn)});
+        const auto id = core::register_stop_callback(
+            state_, fn::unique_fn<void() noexcept>{std::forward<Fn>(fn)});
         if (id == 0) {
             return {};
         }
@@ -94,10 +94,10 @@ public:
 private:
     friend class stop_source;
 
-    explicit inline stop_token(std::shared_ptr<core::detail::stop_state> state) noexcept
+    explicit inline stop_token(std::shared_ptr<core::stop_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<core::detail::stop_state> state_;
+    std::shared_ptr<core::stop_state> state_;
 };
 
 class stop_source {
@@ -109,48 +109,7 @@ public:
     [[nodiscard]] MTHREAD_CORE_API bool stop_requested() const noexcept;
 
 private:
-    std::shared_ptr<core::detail::stop_state> state_;
+    std::shared_ptr<core::stop_state> state_;
 };
 
 } // namespace mthread
-
-export namespace mthread::core::detail {
-
-// Registers a stop hook BEFORE locking `mtx` so lock ordering is always:
-// hook construction -> mtx lock -> cv wait -> mtx unlock -> hook destruction.
-[[nodiscard]] MTHREAD_CORE_API stop_hook make_wakeup_hook(const stop_token& stop, std::mutex& mtx,
-                                                          std::condition_variable& cv);
-
-template <typename Pred>
-[[nodiscard]] inline result<void> wait_until(std::unique_lock<std::mutex>& lk,
-                                             std::condition_variable& cv, deadline d,
-                                             const stop_token& stop, Pred&& pred) {
-    if (pred()) {
-        return ok();
-    }
-    if (stop.requested()) {
-        return fail(errc::cancelled);
-    }
-    const auto when = d.when();
-    if (when != time_point::max()) {
-        while (!pred() && !stop.requested()) {
-            const auto now = clock::now();
-            if (now >= when) {
-                break;
-            }
-            const auto slice = std::min(when - now, duration{std::chrono::hours{24}});
-            (void)cv.wait_until(lk, now + slice, [&] { return pred() || stop.requested(); });
-        }
-    } else {
-        cv.wait(lk, [&] { return pred() || stop.requested(); });
-    }
-    if (pred()) {
-        return ok();
-    }
-    if (stop.requested()) {
-        return fail(errc::cancelled);
-    }
-    return fail(errc::timed_out);
-}
-
-} // namespace mthread::core::detail

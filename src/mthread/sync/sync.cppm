@@ -14,8 +14,8 @@ export import :sharded_counter;
 export import :queue;
 export import :event;
 
-export namespace mthread::sync::detail {
+export namespace mthread::abi {
 
 [[nodiscard]] MTHREAD_SYNC_API int sync_abi_version() noexcept;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::abi

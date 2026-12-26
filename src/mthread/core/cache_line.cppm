@@ -24,10 +24,3 @@ inline void cpu_yield() noexcept {
 }
 
 } // namespace mthread
-
-export namespace mthread::core::detail {
-
-[[noreturn]] MTHREAD_CORE_API void on_assert_fail(const char* file, int line, const char* func,
-                                                  const char* expr) noexcept;
-
-} // namespace mthread::core::detail

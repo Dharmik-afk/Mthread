@@ -8,7 +8,6 @@ import std;
 export import :cache_line;
 export import :time;
 export import :result;
-export import :unique_fn;
 export import :stop;
 
 export namespace mthread {

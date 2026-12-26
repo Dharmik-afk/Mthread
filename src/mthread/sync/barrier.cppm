@@ -6,11 +6,11 @@ export module mthread.sync:barrier;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct barrier_state;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -38,10 +38,10 @@ public:
                                                                     const stop_token& tok = {});
 
 private:
-    explicit inline barrier(std::shared_ptr<sync::detail::barrier_state> state) noexcept
+    explicit inline barrier(std::shared_ptr<sync::barrier_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<sync::detail::barrier_state> state_;
+    std::shared_ptr<sync::barrier_state> state_;
 };
 
 } // namespace mthread

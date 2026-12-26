@@ -45,9 +45,12 @@ endfunction()
 
 mthread_configure_mtest_target(mthread_test_bootstrap unit/test_bootstrap.cpp)
 mthread_configure_mtest_target(mthread_test_layout unit/test_layout.cpp)
+target_link_libraries(mthread_test_layout PRIVATE mthread::fn)
 mthread_configure_mtest_target(mthread_test_core unit/test_core.cpp)
+target_link_libraries(mthread_test_core PRIVATE mthread::fn)
 mthread_configure_mtest_target(mthread_test_sync unit/test_sync.cpp)
 mthread_configure_mtest_target(mthread_test_exec unit/test_exec.cpp)
+target_link_libraries(mthread_test_exec PRIVATE mthread::os)
 
 add_executable(mthread_test_update_example unit/test_update_example.cpp)
 target_link_libraries(mthread_test_update_example PRIVATE mthread::mthread)
@@ -102,7 +105,7 @@ endforeach()
 
 if(MTHREAD_NO_EXCEPTIONS)
     add_executable(mthread_test_no_except_parity unit/test_no_except_parity.cpp)
-    target_link_libraries(mthread_test_no_except_parity PRIVATE mthread::mthread)
+    target_link_libraries(mthread_test_no_except_parity PRIVATE mthread::mthread mthread::os)
     target_compile_features(mthread_test_no_except_parity PRIVATE cxx_std_23)
     set_target_properties(mthread_test_no_except_parity PROPERTIES
         CXX_EXTENSIONS OFF

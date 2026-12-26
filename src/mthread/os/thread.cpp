@@ -10,11 +10,12 @@ module;
 #include <pthread.h>
 #endif
 
-module mthread.exec;
+module mthread.os;
 
 import std;
+import mthread.fn;
 
-namespace mthread::exec::detail {
+namespace mthread::os {
 
 namespace {
 
@@ -35,7 +36,7 @@ std::atomic<int> g_spawn_failure_countdown{-1};
 }
 
 struct thread_payload {
-    core::detail::unique_fn<void() noexcept> fn;
+    fn::unique_fn<void() noexcept> fn;
 };
 
 #if defined(_WIN32)
@@ -90,7 +91,7 @@ bool os_thread::is_current_thread() const noexcept {
 #endif
 }
 
-bool os_thread::start(core::detail::unique_fn<void() noexcept> fn) noexcept {
+bool os_thread::start(fn::unique_fn<void() noexcept> fn) noexcept {
     reset();
     if (should_inject_spawn_failure()) {
         return false;
@@ -169,4 +170,4 @@ void os_thread::reset() noexcept {
     }
 }
 
-} // namespace mthread::exec::detail
+} // namespace mthread::os

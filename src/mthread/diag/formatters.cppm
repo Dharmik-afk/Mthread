@@ -8,7 +8,7 @@ import mthread.core;
 import mthread.exec;
 import :stacktrace;
 
-namespace mthread::diag::detail {
+namespace mthread::diag {
 
 [[nodiscard]] constexpr inline std::string_view task_state_name(task_state s) noexcept {
     switch (s) {
@@ -50,7 +50,7 @@ namespace mthread::diag::detail {
     return "unknown";
 }
 
-} // namespace mthread::diag::detail
+} // namespace mthread::diag
 
 export namespace std {
 
@@ -87,7 +87,7 @@ template <> struct formatter<mthread::task_state, char> {
 
     template <typename FormatContext>
     auto format(mthread::task_state state, FormatContext& ctx) const {
-        return format_to(ctx.out(), "{}", mthread::diag::detail::task_state_name(state));
+        return format_to(ctx.out(), "{}", mthread::diag::task_state_name(state));
     }
 };
 
@@ -96,7 +96,7 @@ template <> struct formatter<mthread::pool_state, char> {
 
     template <typename FormatContext>
     auto format(mthread::pool_state state, FormatContext& ctx) const {
-        return format_to(ctx.out(), "{}", mthread::diag::detail::pool_state_name(state));
+        return format_to(ctx.out(), "{}", mthread::diag::pool_state_name(state));
     }
 };
 
@@ -105,7 +105,7 @@ template <> struct formatter<mthread::priority, char> {
 
     template <typename FormatContext>
     auto format(mthread::priority prio, FormatContext& ctx) const {
-        return format_to(ctx.out(), "{}", mthread::diag::detail::priority_name(prio));
+        return format_to(ctx.out(), "{}", mthread::diag::priority_name(prio));
     }
 };
 

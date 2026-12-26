@@ -6,11 +6,11 @@ export module mthread.sync:event;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct event_state;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -35,7 +35,7 @@ public:
     [[nodiscard]] MTHREAD_SYNC_API result<void> await_in(deadline d, const stop_token& st = {});
 
 private:
-    std::shared_ptr<sync::detail::event_state> state_;
+    std::shared_ptr<sync::event_state> state_;
 };
 
 } // namespace mthread

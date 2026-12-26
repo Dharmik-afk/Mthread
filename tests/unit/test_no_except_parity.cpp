@@ -2,6 +2,7 @@
 
 import std;
 import mthread;
+import mthread.os;
 
 static_assert(MTHREAD_NO_EXCEPTIONS == 1);
 static_assert(sizeof(mthread::error) == 1);
@@ -109,9 +110,8 @@ int main() {
     MTHREAD_ASSERT(ver.patch == MTHREAD_VERSION_PATCH);
     MTHREAD_ASSERT(ver.string == std::string_view{MTHREAD_VERSION_STRING});
 
-    if (mthread::detail::umbrella_abi_version() <= 0 ||
-        mthread::sync::detail::sync_abi_version() <= 0 ||
-        mthread::exec::detail::exec_abi_version() <= 0) {
+    if (mthread::abi::umbrella_abi_version() <= 0 || mthread::abi::sync_abi_version() <= 0 ||
+        mthread::abi::exec_abi_version() <= 0) {
         return 1;
     }
 
@@ -149,11 +149,11 @@ int main() {
     MTHREAD_ASSERT(t.done());
 
     // Spawn failure test seam under -fno-exceptions
-    mthread::exec::detail::set_spawn_failure_countdown_for_test(0);
+    mthread::os::set_spawn_failure_countdown_for_test(0);
     auto failed_spawn = mthread::run([] { return 1; });
     MTHREAD_ASSERT(failed_spawn.state() == mthread::task_state::failed);
     MTHREAD_ASSERT(failed_spawn.get().error() == mthread::errc::resource_exhausted);
-    mthread::exec::detail::set_spawn_failure_countdown_for_test(-1);
+    mthread::os::set_spawn_failure_countdown_for_test(-1);
 
     // Worker pool, post, and scopes
     auto pool = mthread::worker_pool::create(2, {.affinity = mthread::affinity_policy::round_robin})

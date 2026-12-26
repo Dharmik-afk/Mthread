@@ -4,6 +4,7 @@
 
 import std;
 import mthread;
+import mthread.fn;
 import mtest;
 
 namespace {
@@ -33,8 +34,7 @@ static_assert(std::is_trivially_copyable_v<mthread::stopwatch>);
 static_assert(sizeof(mthread::deadline) == sizeof(mthread::time_point));
 static_assert(sizeof(mthread::stopwatch) == sizeof(mthread::time_point));
 
-static_assert(sizeof(mthread::core::detail::unique_fn<void() noexcept>) <=
-              mthread::cache_line_size);
+static_assert(sizeof(mthread::fn::unique_fn<void() noexcept>) <= mthread::cache_line_size);
 
 static_assert(sizeof(mthread::cache_aligned<std::atomic<std::uint64_t>>) ==
               mthread::cache_line_size);

@@ -24,7 +24,7 @@
 #define MTHREAD_CHASE_LEV_STATIC_CAPACITY 8
 #endif
 
-namespace mthread::exec::detail {
+namespace mthread::exec::internal {
 
 enum class steal_result : std::uint8_t {
     empty,
@@ -227,6 +227,6 @@ private:
 #endif
 };
 
-} // namespace mthread::exec::detail
+} // namespace mthread::exec::internal
 
 #endif // MTHREAD_EXEC_DETAIL_CHASE_LEV_HPP

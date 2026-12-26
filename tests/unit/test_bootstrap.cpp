@@ -16,7 +16,7 @@ TEST("library version matches macros and VERSION file") {
 
     const int expected_abi =
         (MTHREAD_VERSION_MAJOR * 10000) + (MTHREAD_VERSION_MINOR * 100) + MTHREAD_VERSION_PATCH;
-    REQUIRE_EQ(mthread::detail::umbrella_abi_version(), expected_abi);
+    REQUIRE_EQ(mthread::abi::umbrella_abi_version(), expected_abi);
 }
 
 TEST("MTHREAD_ASSERT passes for valid expressions") {

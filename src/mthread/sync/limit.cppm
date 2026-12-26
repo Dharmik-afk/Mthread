@@ -6,13 +6,13 @@ export module mthread.sync:limit;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct limit_state;
 
 MTHREAD_SYNC_API void release_limit_state(const std::shared_ptr<limit_state>& state) noexcept;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -39,7 +39,7 @@ public:
     inline void release() noexcept {
         if (state_) {
             const auto state = std::move(state_);
-            sync::detail::release_limit_state(state);
+            sync::release_limit_state(state);
         }
     }
 
@@ -48,10 +48,10 @@ public:
 private:
     friend class limit;
 
-    explicit inline limit_guard(std::shared_ptr<sync::detail::limit_state> state) noexcept
+    explicit inline limit_guard(std::shared_ptr<sync::limit_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<sync::detail::limit_state> state_;
+    std::shared_ptr<sync::limit_state> state_;
 };
 
 class limit {
@@ -76,10 +76,10 @@ public:
     [[nodiscard]] MTHREAD_SYNC_API std::optional<limit_guard> try_hold();
 
 private:
-    explicit inline limit(std::shared_ptr<sync::detail::limit_state> state) noexcept
+    explicit inline limit(std::shared_ptr<sync::limit_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<sync::detail::limit_state> state_;
+    std::shared_ptr<sync::limit_state> state_;
 };
 
 } // namespace mthread

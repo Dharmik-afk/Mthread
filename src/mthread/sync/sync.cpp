@@ -4,12 +4,17 @@ module;
 module mthread.sync;
 
 import std;
+import mthread.wait;
 
-namespace mthread::sync::detail {
+namespace mthread::abi {
 
 int sync_abi_version() noexcept {
     return (MTHREAD_VERSION_MAJOR * 10000) + (MTHREAD_VERSION_MINOR * 100) + MTHREAD_VERSION_PATCH;
 }
+
+} // namespace mthread::abi
+
+namespace mthread::sync {
 
 struct lock_state {
     std::mutex mtx;
@@ -209,11 +214,11 @@ void release_read_lock_state(const std::shared_ptr<rw_lock_state>& state,
     }
 }
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 namespace mthread {
 
-lock::lock() : state_(std::make_shared<sync::detail::lock_state>()) {}
+lock::lock() : state_(std::make_shared<sync::lock_state>()) {}
 
 lock_guard lock::hold() {
     auto s = state_;
@@ -232,14 +237,14 @@ lock_guard lock::hold() {
 result<lock_guard> lock::hold_in(deadline d, const stop_token& st) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
+    auto hook = wait::make_wakeup_hook(st, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
         const auto me = std::this_thread::get_id();
         if (s->held && s->owner == me) {
             return fail(errc::misuse);
         }
-        auto waited = core::detail::wait_until(lk, s->cv, d, st, [&] { return !s->held; });
+        auto waited = wait::wait_until(lk, s->cv, d, st, [&] { return !s->held; });
         if (!waited) {
             return fail(waited.error());
         }
@@ -265,14 +270,14 @@ std::optional<lock_guard> lock::try_hold() {
 
 limit::limit(std::size_t slots) {
     MTHREAD_REQUIRE(slots > 0);
-    state_ = std::make_shared<sync::detail::limit_state>(slots);
+    state_ = std::make_shared<sync::limit_state>(slots);
 }
 
 result<limit> limit::create(std::size_t slots) {
     if (slots == 0) {
         return fail(errc::invalid_argument);
     }
-    return ok(limit{std::make_shared<sync::detail::limit_state>(slots)});
+    return ok(limit{std::make_shared<sync::limit_state>(slots)});
 }
 
 limit_guard limit::hold() {
@@ -289,10 +294,10 @@ limit_guard limit::hold() {
 result<limit_guard> limit::hold_in(deadline d, const stop_token& st) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
+    auto hook = wait::make_wakeup_hook(st, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
-        auto waited = core::detail::wait_until(lk, s->cv, d, st, [&] { return s->free_slots > 0; });
+        auto waited = wait::wait_until(lk, s->cv, d, st, [&] { return s->free_slots > 0; });
         if (!waited) {
             return fail(waited.error());
         }
@@ -314,7 +319,7 @@ std::optional<limit_guard> limit::try_hold() {
     return limit_guard{std::move(s)};
 }
 
-event::event() : state_(std::make_shared<sync::detail::event_state>()) {}
+event::event() : state_(std::make_shared<sync::event_state>()) {}
 
 void event::set() noexcept {
     auto s = state_;
@@ -344,16 +349,16 @@ bool event::is_set() const noexcept {
 result<void> event::await_in(deadline d, const stop_token& st) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv);
+    auto hook = wait::make_wakeup_hook(st, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
         const auto start = s->generation;
-        return core::detail::wait_until(lk, s->cv, d, st,
-                                        [&] { return s->is_set || s->generation != start; });
+        return wait::wait_until(lk, s->cv, d, st,
+                                [&] { return s->is_set || s->generation != start; });
     }
 }
 
-rw_lock::rw_lock() : state_(std::make_shared<sync::detail::rw_lock_state>()) {}
+rw_lock::rw_lock() : state_(std::make_shared<sync::rw_lock_state>()) {}
 
 write_guard rw_lock::hold() {
     auto s = state_;
@@ -361,10 +366,9 @@ write_guard rw_lock::hold() {
     {
         std::unique_lock lk(s->mtx);
         const auto me = std::this_thread::get_id();
-        MTHREAD_REQUIRE(!sync::detail::has_rw_owner_locked(*s, me));
+        MTHREAD_REQUIRE(!sync::has_rw_owner_locked(*s, me));
         ++s->waiting_writers;
-        s->cv_writers.wait(
-            lk, [&] { return !s->writer_active && !sync::detail::has_readers_locked(*s); });
+        s->cv_writers.wait(lk, [&] { return !s->writer_active && !sync::has_readers_locked(*s); });
         --s->waiting_writers;
         s->writer_active = true;
         s->writer_owner = me;
@@ -375,21 +379,21 @@ write_guard rw_lock::hold() {
 result<write_guard> rw_lock::hold_in(deadline d, const stop_token& tok) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    auto hook = core::detail::make_wakeup_hook(tok, s->mtx, s->cv_writers);
+    auto hook = wait::make_wakeup_hook(tok, s->mtx, s->cv_writers);
     {
         std::unique_lock lk(s->mtx);
         const auto me = std::this_thread::get_id();
-        if (sync::detail::has_rw_owner_locked(*s, me)) {
+        if (sync::has_rw_owner_locked(*s, me)) {
             return fail(errc::misuse);
         }
         ++s->waiting_writers;
-        auto waited = core::detail::wait_until(lk, s->cv_writers, d, tok, [&] {
-            return !s->writer_active && !sync::detail::has_readers_locked(*s);
+        auto waited = wait::wait_until(lk, s->cv_writers, d, tok, [&] {
+            return !s->writer_active && !sync::has_readers_locked(*s);
         });
         --s->waiting_writers;
         if (!waited) {
-            const bool wake_writer = !s->writer_active && !sync::detail::has_readers_locked(*s) &&
-                                     s->waiting_writers > 0;
+            const bool wake_writer =
+                !s->writer_active && !sync::has_readers_locked(*s) && s->waiting_writers > 0;
             const bool wake_readers = !s->writer_active && s->waiting_writers == 0;
             lk.unlock();
             if (wake_writer) {
@@ -410,7 +414,7 @@ std::optional<write_guard> rw_lock::try_hold() {
     MTHREAD_REQUIRE(s != nullptr);
     {
         std::scoped_lock lk(s->mtx);
-        if (s->writer_active || sync::detail::has_readers_locked(*s)) {
+        if (s->writer_active || sync::has_readers_locked(*s)) {
             return std::nullopt;
         }
         s->writer_active = true;
@@ -426,9 +430,9 @@ read_guard rw_lock::hold_shared() {
     {
         std::unique_lock lk(s->mtx);
         me = std::this_thread::get_id();
-        MTHREAD_REQUIRE(!sync::detail::has_rw_owner_locked(*s, me));
+        MTHREAD_REQUIRE(!sync::has_rw_owner_locked(*s, me));
         s->cv_readers.wait(lk, [&] { return !s->writer_active && s->waiting_writers == 0; });
-        sync::detail::add_reader_locked(*s, me);
+        sync::add_reader_locked(*s, me);
     }
     return read_guard{std::move(s), me};
 }
@@ -437,20 +441,20 @@ result<read_guard> rw_lock::hold_shared_in(deadline d, const stop_token& tok) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
     std::thread::id me{};
-    auto hook = core::detail::make_wakeup_hook(tok, s->mtx, s->cv_readers);
+    auto hook = wait::make_wakeup_hook(tok, s->mtx, s->cv_readers);
     {
         std::unique_lock lk(s->mtx);
         me = std::this_thread::get_id();
-        if (sync::detail::has_rw_owner_locked(*s, me)) {
+        if (sync::has_rw_owner_locked(*s, me)) {
             return fail(errc::misuse);
         }
-        auto waited = core::detail::wait_until(lk, s->cv_readers, d, tok, [&] {
+        auto waited = wait::wait_until(lk, s->cv_readers, d, tok, [&] {
             return !s->writer_active && s->waiting_writers == 0;
         });
         if (!waited) {
             return fail(waited.error());
         }
-        sync::detail::add_reader_locked(*s, me);
+        sync::add_reader_locked(*s, me);
     }
     return ok(read_guard{std::move(s), me});
 }
@@ -462,31 +466,30 @@ std::optional<read_guard> rw_lock::try_hold_shared() {
     {
         std::scoped_lock lk(s->mtx);
         me = std::this_thread::get_id();
-        if (s->writer_active || s->waiting_writers > 0 ||
-            sync::detail::has_rw_owner_locked(*s, me)) {
+        if (s->writer_active || s->waiting_writers > 0 || sync::has_rw_owner_locked(*s, me)) {
             return std::nullopt;
         }
-        sync::detail::add_reader_locked(*s, me);
+        sync::add_reader_locked(*s, me);
     }
     return read_guard{std::move(s), me};
 }
 
 latch::latch(std::ptrdiff_t expected) {
     MTHREAD_REQUIRE(expected >= 0);
-    state_ = std::make_shared<sync::detail::latch_state>(expected);
+    state_ = std::make_shared<sync::latch_state>(expected);
 }
 
 result<latch> latch::create(std::ptrdiff_t expected) {
     if (expected < 0) {
         return fail(errc::invalid_argument);
     }
-    return ok(latch{std::make_shared<sync::detail::latch_state>(expected)});
+    return ok(latch{std::make_shared<sync::latch_state>(expected)});
 }
 
 void latch::count_down(std::ptrdiff_t n) noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    (void)sync::detail::decrement_latch_counter(*s, n);
+    (void)sync::decrement_latch_counter(*s, n);
 }
 
 bool latch::try_await() const noexcept {
@@ -501,18 +504,18 @@ result<void> latch::await_in(deadline d, const stop_token& tok) {
     if (s->counter.load(std::memory_order_acquire) == 0) {
         return ok();
     }
-    auto hook = core::detail::make_wakeup_hook(tok, s->mtx, s->cv);
+    auto hook = wait::make_wakeup_hook(tok, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
-        return core::detail::wait_until(
-            lk, s->cv, d, tok, [&] { return s->counter.load(std::memory_order_relaxed) == 0; });
+        return wait::wait_until(lk, s->cv, d, tok,
+                                [&] { return s->counter.load(std::memory_order_relaxed) == 0; });
     }
 }
 
 result<void> latch::arrive_and_await_in(deadline d, std::ptrdiff_t n, const stop_token& tok) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    if (sync::detail::decrement_latch_counter(*s, n)) {
+    if (sync::decrement_latch_counter(*s, n)) {
         return ok();
     }
     return await_in(d, tok);
@@ -520,14 +523,14 @@ result<void> latch::arrive_and_await_in(deadline d, std::ptrdiff_t n, const stop
 
 barrier::barrier(std::ptrdiff_t expected) {
     MTHREAD_REQUIRE(expected > 0);
-    state_ = std::make_shared<sync::detail::barrier_state>(expected);
+    state_ = std::make_shared<sync::barrier_state>(expected);
 }
 
 result<barrier> barrier::create(std::ptrdiff_t expected) {
     if (expected <= 0) {
         return fail(errc::invalid_argument);
     }
-    return ok(barrier{std::make_shared<sync::detail::barrier_state>(expected)});
+    return ok(barrier{std::make_shared<sync::barrier_state>(expected)});
 }
 
 void barrier::arrive_and_drop() noexcept {
@@ -555,7 +558,7 @@ void barrier::arrive_and_drop() noexcept {
 result<void> barrier::arrive_and_await_in(deadline d, const stop_token& tok) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    auto hook = core::detail::make_wakeup_hook(tok, s->mtx, s->cv);
+    auto hook = wait::make_wakeup_hook(tok, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
         MTHREAD_REQUIRE(s->expected > 0);
@@ -568,8 +571,7 @@ result<void> barrier::arrive_and_await_in(deadline d, const stop_token& tok) {
             s->cv.notify_all();
             return ok();
         }
-        auto waited =
-            core::detail::wait_until(lk, s->cv, d, tok, [&] { return s->generation != my_gen; });
+        auto waited = wait::wait_until(lk, s->cv, d, tok, [&] { return s->generation != my_gen; });
         if (!waited) {
             MTHREAD_REQUIRE(s->generation == my_gen);
             ++s->remaining;
@@ -579,14 +581,13 @@ result<void> barrier::arrive_and_await_in(deadline d, const stop_token& tok) {
     return ok();
 }
 
-sharded_counter::sharded_counter()
-    : state_(std::make_shared<sync::detail::sharded_counter_state>()) {}
+sharded_counter::sharded_counter() : state_(std::make_shared<sync::sharded_counter_state>()) {}
 
 void sharded_counter::add(std::int64_t delta) noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    s->shards[sync::detail::current_shard_index(s->shard_mask)].value.fetch_add(
-        delta, std::memory_order_relaxed);
+    s->shards[sync::current_shard_index(s->shard_mask)].value.fetch_add(delta,
+                                                                        std::memory_order_relaxed);
 }
 
 std::int64_t sharded_counter::load() const noexcept {

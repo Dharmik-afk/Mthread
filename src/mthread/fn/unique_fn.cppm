@@ -1,12 +1,11 @@
 module;
 #include <mthread/macros.hpp>
 
-export module mthread.core:unique_fn;
+export module mthread.fn;
 
 import std;
-import :cache_line;
 
-export namespace mthread::core::detail {
+export namespace mthread::fn {
 
 // Non-virtual, move-only, RTTI-safe type-erased callable with 48-byte inline SBO.
 template <typename Sig> class unique_fn;
@@ -150,4 +149,4 @@ private:
     const ops* ops_{nullptr};
 };
 
-} // namespace mthread::core::detail
+} // namespace mthread::fn

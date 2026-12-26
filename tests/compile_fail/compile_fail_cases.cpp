@@ -217,6 +217,40 @@ void cf_run() {
 void cf_run() {
     [[maybe_unused]] int x = mthread::value_or_throw(mthread::ok(1));
 }
+
+#elif defined(MTHREAD_CF_HIDDEN_FN)
+void cf_run() {
+    [[maybe_unused]] mthread::fn::unique_fn<void() noexcept> f{};
+}
+
+#elif defined(MTHREAD_CF_HIDDEN_TIME)
+void cf_run() {
+    [[maybe_unused]] auto d = mthread::time::saturating_duration(10ms);
+}
+
+#elif defined(MTHREAD_CF_HIDDEN_WAIT)
+void cf_run() {
+    mthread::stop_source src;
+    std::mutex m;
+    std::condition_variable cv;
+    [[maybe_unused]] auto h = mthread::wait::make_wakeup_hook(src.token(), m, cv);
+}
+
+#elif defined(MTHREAD_CF_HIDDEN_OS)
+void cf_run() {
+    [[maybe_unused]] mthread::os::os_thread t{};
+}
+
+#elif defined(MTHREAD_CF_HIDDEN_SYNC_RELEASE)
+void cf_run() {
+    mthread::sync::release_lock_state({});
+}
+
+#elif defined(MTHREAD_CF_HIDDEN_EXEC_ENQUEUE)
+void cf_run() {
+    [[maybe_unused]] auto r =
+        mthread::exec::enqueue_ready({}, mthread::priority::normal, {}, {}, {});
+}
 #endif
 
 int main() {

@@ -4,12 +4,13 @@ module;
 module mthread.core;
 
 import std;
+import mthread.fn;
 
-namespace mthread::core::detail {
+namespace mthread::core {
 
 struct stop_callback_node {
     std::uint64_t id{0};
-    unique_fn<void() noexcept> fn{};
+    fn::unique_fn<void() noexcept> fn{};
 };
 
 struct stop_state {
@@ -55,7 +56,7 @@ struct stop_state {
         return true;
     }
 
-    std::uint64_t register_callback(unique_fn<void() noexcept> fn) {
+    std::uint64_t register_callback(fn::unique_fn<void() noexcept> fn) {
         {
             std::scoped_lock lk(mtx);
             if (!requested) {
@@ -105,26 +106,14 @@ struct stop_state {
 };
 
 std::uint64_t register_stop_callback(const std::shared_ptr<stop_state>& state,
-                                     unique_fn<void() noexcept> fn) {
+                                     fn::unique_fn<void() noexcept> fn) {
     if (!state) {
         return 0;
     }
     return state->register_callback(std::move(fn));
 }
 
-stop_hook make_wakeup_hook(const stop_token& stop, std::mutex& mtx, std::condition_variable& cv) {
-    if (!stop.valid()) {
-        return {};
-    }
-    return stop.on_request([&mtx, &cv]() noexcept {
-        {
-            std::scoped_lock lk(mtx);
-        }
-        cv.notify_all();
-    });
-}
-
-} // namespace mthread::core::detail
+} // namespace mthread::core
 
 namespace mthread {
 
@@ -157,7 +146,7 @@ bool stop_token::sleep(deadline d) const noexcept {
     return state_->sleep_until(d.when());
 }
 
-stop_source::stop_source() : state_(std::make_shared<core::detail::stop_state>()) {}
+stop_source::stop_source() : state_(std::make_shared<core::stop_state>()) {}
 
 bool stop_source::request_stop() noexcept {
     return state_ ? state_->request_stop() : false;

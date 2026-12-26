@@ -6,11 +6,11 @@ export module mthread.sync:sharded_counter;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct sharded_counter_state;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -32,7 +32,7 @@ public:
     [[nodiscard]] MTHREAD_SYNC_API std::int64_t take() noexcept;
 
 private:
-    std::shared_ptr<sync::detail::sharded_counter_state> state_;
+    std::shared_ptr<sync::sharded_counter_state> state_;
 };
 
 } // namespace mthread

@@ -6,11 +6,11 @@ export module mthread.sync:latch;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct latch_state;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -44,10 +44,10 @@ public:
     arrive_and_await_in(deadline d, std::ptrdiff_t n = 1, const stop_token& tok = {});
 
 private:
-    explicit inline latch(std::shared_ptr<sync::detail::latch_state> state) noexcept
+    explicit inline latch(std::shared_ptr<sync::latch_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<sync::detail::latch_state> state_;
+    std::shared_ptr<sync::latch_state> state_;
 };
 
 } // namespace mthread

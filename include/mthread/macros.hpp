@@ -35,6 +35,26 @@
 #define MTHREAD_CORE_API
 #endif
 
+#if defined(MTHREAD_WAIT_SHARED)
+#if defined(MTHREAD_WAIT_EXPORTS)
+#define MTHREAD_WAIT_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_WAIT_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_WAIT_API
+#endif
+
+#if defined(MTHREAD_OS_SHARED)
+#if defined(MTHREAD_OS_EXPORTS)
+#define MTHREAD_OS_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_OS_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_OS_API
+#endif
+
 #if defined(MTHREAD_DIAG_SHARED)
 #if defined(MTHREAD_DIAG_EXPORTS)
 #define MTHREAD_DIAG_API MTHREAD_SYMBOL_EXPORT
@@ -125,19 +145,22 @@
 #define MTHREAD_PAR_API
 #endif
 
+extern "C" {
+[[noreturn]] MTHREAD_CORE_API void
+mthread_on_assert_fail(const char* file, int line, const char* func, const char* expr) noexcept;
+}
+
 #if defined(NDEBUG)
 #define MTHREAD_ASSERT(expr) ((void)0)
 #else
 #define MTHREAD_ASSERT(expr)                                                                       \
-    (static_cast<bool>(expr)                                                                       \
-         ? void(0)                                                                                 \
-         : ::mthread::core::detail::on_assert_fail(__FILE__, __LINE__, __func__, #expr))
+    (static_cast<bool>(expr) ? void(0)                                                             \
+                             : ::mthread_on_assert_fail(__FILE__, __LINE__, __func__, #expr))
 #endif
 
 #define MTHREAD_REQUIRE(expr)                                                                      \
-    (static_cast<bool>(expr)                                                                       \
-         ? void(0)                                                                                 \
-         : ::mthread::core::detail::on_assert_fail(__FILE__, __LINE__, __func__, #expr))
+    (static_cast<bool>(expr) ? void(0)                                                             \
+                             : ::mthread_on_assert_fail(__FILE__, __LINE__, __func__, #expr))
 
 #define MTHREAD_CO_TRY(var, expr)                                                                  \
     auto _mthread_try_res_##var = (expr);                                                          \

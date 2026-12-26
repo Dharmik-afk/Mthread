@@ -18,8 +18,8 @@
 
 Observed with `Clang 21.1.8`, `libc++ 21`, `CMake 4.5.2`, `Ninja 1.13.2`:
 - `MTHREAD_HAS_STD_MDSPAN = 1` (`std::mdspan` supported)
-- `MTHREAD_HAS_STD_MOVE_ONLY_FUNCTION = 0` (`mthread::core::detail::unique_fn` provides portable move-only 48B SBO callables without `std::move_only_function`)
-- `MTHREAD_HAS_STD_STACKTRACE = 0` (`mthread.diag:stacktrace` uses GMF-quarantined `detail_stacktrace.cpp` with `_Unwind_Backtrace` + `dladdr()` on API 24+, probed via `MTHREAD_HAS_UNWIND_BACKTRACE`, with empty stub fallback; `<execinfo.h>` is unavailable on API 24)
+- `MTHREAD_HAS_STD_MOVE_ONLY_FUNCTION = 0` (`mthread::fn::unique_fn` in private module `mthread.fn` provides portable move-only 48B SBO callables without `std::move_only_function`)
+- `MTHREAD_HAS_STD_STACKTRACE = 0` (`mthread.diag:stacktrace` uses GMF-quarantined `src/mthread/diag/stacktrace.cpp` with `_Unwind_Backtrace` + `dladdr()` on API 24+, probed via `MTHREAD_HAS_UNWIND_BACKTRACE`, with empty stub fallback; `<execinfo.h>` is unavailable on API 24)
 - `std::format` and `std::expected` compile and run cleanly under `-fno-exceptions -fno-rtti` when `formatter::parse` avoids `throw` expressions (`return ctx.begin()` delegates format-spec validation to `std::format` `consteval` checks).
 - `sys/epoll.h` found; `liburing.h` and `numa.h` absent.
 - Android Bionic requires `ASAN_OPTIONS=detect_leaks=0` in `CTest` for `asan` preset and saturating/capped `wait_until` slices (`<= 24h`) to prevent `pthread_cond_timedwait` `EINVAL` on far-future deadlines.

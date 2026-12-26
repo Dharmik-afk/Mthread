@@ -23,7 +23,7 @@ CPPM_HEADER_ALLOWLIST = {"<mthread/macros.hpp>"}
 
 def audit_cache_line_definitions() -> list[str]:
     errors: list[str] = []
-    cache_line_file = SRC_DIR / "mthread" / "core" / "detail_cache_line.cppm"
+    cache_line_file = SRC_DIR / "mthread" / "core" / "cache_line.cppm"
     if not cache_line_file.is_file():
         return [f"Missing cache-line module interface: {cache_line_file.relative_to(ROOT)}"]
 

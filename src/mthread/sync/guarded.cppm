@@ -7,13 +7,13 @@ import std;
 import mthread.core;
 import :lock;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 template <typename T> struct is_result : std::false_type {};
 
 template <typename T> struct is_result<result<T>> : std::true_type {};
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -31,7 +31,7 @@ template <typename T> class guarded {
         using raw_ret = std::invoke_result_t<Fn, T&>;
         static_assert(!std::is_reference_v<raw_ret>,
                       "guarded::with cannot return a reference into guarded state");
-        if constexpr (sync::detail::is_result<raw_ret>::value) {
+        if constexpr (sync::is_result<raw_ret>::value) {
             if (!guard_res) {
                 return raw_ret{std::unexpected{guard_res.error()}};
             }

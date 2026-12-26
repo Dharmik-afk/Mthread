@@ -117,7 +117,7 @@ std::string resolve_symbol_name(const char* mangled) {
     }
 #if defined(MTHREAD_HAS_CXXABI) && MTHREAD_HAS_CXXABI
     int status = -1;
-    char* demangled = abi::__cxa_demangle(mangled, nullptr, nullptr, &status);
+    char* demangled = ::abi::__cxa_demangle(mangled, nullptr, nullptr, &status);
     if (demangled != nullptr) {
         std::string result = (status == 0) ? std::string{demangled} : std::string{mangled};
         std::free(

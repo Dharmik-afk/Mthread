@@ -5,6 +5,7 @@ export module mthread.sync:queue;
 
 import std;
 import mthread.core;
+import mthread.wait;
 
 export namespace mthread {
 
@@ -26,10 +27,10 @@ class queue {
     result<void> put_impl(deadline d, const stop_token& st, PushFn&& push_fn) {
         auto s = shared_;
         MTHREAD_REQUIRE(s != nullptr);
-        auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv_not_full);
+        auto hook = wait::make_wakeup_hook(st, s->mtx, s->cv_not_full);
         {
             std::unique_lock lk(s->mtx);
-            auto waited = core::detail::wait_until(lk, s->cv_not_full, d, st, [&] {
+            auto waited = wait::wait_until(lk, s->cv_not_full, d, st, [&] {
                 return s->is_closed || s->items.size() < s->cap;
             });
             if (!waited) {
@@ -95,12 +96,12 @@ public:
     [[nodiscard]] inline result<T> get_in(deadline d, const stop_token& st = {}) {
         auto s = shared_;
         MTHREAD_REQUIRE(s != nullptr);
-        auto hook = core::detail::make_wakeup_hook(st, s->mtx, s->cv_not_empty);
+        auto hook = wait::make_wakeup_hook(st, s->mtx, s->cv_not_empty);
         std::optional<T> out;
         {
             std::unique_lock lk(s->mtx);
-            auto waited = core::detail::wait_until(
-                lk, s->cv_not_empty, d, st, [&] { return !s->items.empty() || s->is_closed; });
+            auto waited = wait::wait_until(lk, s->cv_not_empty, d, st,
+                                           [&] { return !s->items.empty() || s->is_closed; });
             if (!waited) {
                 return fail(waited.error());
             }

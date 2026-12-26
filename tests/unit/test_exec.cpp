@@ -3,6 +3,7 @@
 
 import std;
 import mthread;
+import mthread.os;
 import mtest;
 
 using namespace std::chrono_literals;
@@ -18,11 +19,9 @@ enum class parse_err : std::uint8_t { bad_input };
 
 struct scoped_spawn_countdown {
     explicit scoped_spawn_countdown(int n) noexcept {
-        mthread::exec::detail::set_spawn_failure_countdown_for_test(n);
+        mthread::os::set_spawn_failure_countdown_for_test(n);
     }
-    ~scoped_spawn_countdown() noexcept {
-        mthread::exec::detail::set_spawn_failure_countdown_for_test(-1);
-    }
+    ~scoped_spawn_countdown() noexcept { mthread::os::set_spawn_failure_countdown_for_test(-1); }
     scoped_spawn_countdown(const scoped_spawn_countdown&) = delete;
     scoped_spawn_countdown& operator=(const scoped_spawn_countdown&) = delete;
 };

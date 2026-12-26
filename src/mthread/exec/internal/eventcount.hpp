@@ -23,7 +23,7 @@
 #endif
 #endif
 
-namespace mthread::exec::detail {
+namespace mthread::exec::internal {
 
 class eventcount {
     static constexpr std::uint64_t waiter_inc = 1ULL;
@@ -118,6 +118,6 @@ private:
 #endif
 };
 
-} // namespace mthread::exec::detail
+} // namespace mthread::exec::internal
 
 #endif // MTHREAD_EXEC_DETAIL_EVENTCOUNT_HPP

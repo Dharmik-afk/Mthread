@@ -6,7 +6,7 @@ export module mthread.sync:rw_lock;
 import std;
 import mthread.core;
 
-export namespace mthread::sync::detail {
+namespace mthread::sync {
 
 struct rw_lock_state;
 
@@ -15,7 +15,7 @@ release_write_lock_state(const std::shared_ptr<rw_lock_state>& state) noexcept;
 MTHREAD_SYNC_API void release_read_lock_state(const std::shared_ptr<rw_lock_state>& state,
                                               std::thread::id owner) noexcept;
 
-} // namespace mthread::sync::detail
+} // namespace mthread::sync
 
 export namespace mthread {
 
@@ -42,7 +42,7 @@ public:
     inline void release() noexcept {
         if (state_) {
             const auto state = std::move(state_);
-            sync::detail::release_write_lock_state(state);
+            sync::release_write_lock_state(state);
         }
     }
 
@@ -51,10 +51,10 @@ public:
 private:
     friend class rw_lock;
 
-    explicit inline write_guard(std::shared_ptr<sync::detail::rw_lock_state> state) noexcept
+    explicit inline write_guard(std::shared_ptr<sync::rw_lock_state> state) noexcept
         : state_(std::move(state)) {}
 
-    std::shared_ptr<sync::detail::rw_lock_state> state_;
+    std::shared_ptr<sync::rw_lock_state> state_;
 };
 
 // Move-only shared ownership guard. Moving a read_guard to another thread keeps the acquiring
@@ -87,7 +87,7 @@ public:
             const auto state = std::move(state_);
             const auto owner = owner_;
             owner_ = {};
-            sync::detail::release_read_lock_state(state, owner);
+            sync::release_read_lock_state(state, owner);
         }
     }
 
@@ -96,11 +96,10 @@ public:
 private:
     friend class rw_lock;
 
-    inline read_guard(std::shared_ptr<sync::detail::rw_lock_state> state,
-                      std::thread::id owner) noexcept
+    inline read_guard(std::shared_ptr<sync::rw_lock_state> state, std::thread::id owner) noexcept
         : state_(std::move(state)), owner_(owner) {}
 
-    std::shared_ptr<sync::detail::rw_lock_state> state_;
+    std::shared_ptr<sync::rw_lock_state> state_;
     std::thread::id owner_{};
 };
 
@@ -132,7 +131,7 @@ public:
     [[nodiscard]] MTHREAD_SYNC_API std::optional<read_guard> try_hold_shared();
 
 private:
-    std::shared_ptr<sync::detail::rw_lock_state> state_;
+    std::shared_ptr<sync::rw_lock_state> state_;
 };
 
 } // namespace mthread

@@ -1,16 +1,25 @@
 module;
 #include <mthread/macros.hpp>
 
-#include "detail_chase_lev.hpp"
-#include "detail_eventcount.hpp"
+#include "internal/chase_lev.hpp"
+#include "internal/eventcount.hpp"
 
 module mthread.exec;
 
 import std;
+import mthread.time;
+import mthread.fn;
+import mthread.os;
 
-namespace mthread::exec::detail {
+namespace mthread::abi {
 
-bool set_current_thread_affinity(std::size_t worker_index) noexcept;
+int exec_abi_version() noexcept {
+    return (MTHREAD_VERSION_MAJOR * 10000) + (MTHREAD_VERSION_MINOR * 100) + MTHREAD_VERSION_PATCH;
+}
+
+} // namespace mthread::abi
+
+namespace mthread::exec {
 
 namespace {
 
@@ -23,7 +32,7 @@ struct work_item {
     std::uint64_t seq{0};
     time_point enqueued_at{};
     std::shared_ptr<task_shared_base> shared;
-    core::detail::unique_fn<bool() noexcept> run_once;
+    fn::unique_fn<bool() noexcept> run_once;
     std::optional<duration> repeat_interval{};
 };
 
@@ -83,7 +92,7 @@ struct alignas(cache_line_size) injection_shard {
 };
 
 struct alignas(cache_line_size) worker_slot {
-    chase_lev_deque<work_item*> deque{64};
+    internal::chase_lev_deque<work_item*> deque{64};
     work_item* lifo_slot{nullptr};
     std::uint32_t lifo_streak{0};
     std::mutex task_mtx;
@@ -155,12 +164,12 @@ struct alignas(cache_line_size) pool_shared {
     bool joiner_active{false};
 
     std::vector<scheduled_item> scheduled;
-    std::vector<os_thread> threads;
+    std::vector<os::os_thread> threads;
     std::vector<std::thread::id> worker_ids;
 
     std::unique_ptr<worker_slot[]> workers;
     std::unique_ptr<injection_shard[]> shards;
-    eventcount park_ec;
+    internal::eventcount park_ec;
 
     cache_aligned<std::atomic<pool_state>> atomic_state{pool_state::open};
     cache_aligned<std::atomic<bool>> atomic_stop_mode{false};
@@ -402,11 +411,11 @@ struct alignas(cache_line_size) pool_shared {
             }
             for (int attempt = 0; attempt < 3; ++attempt) {
                 work_item* stolen = nullptr;
-                const steal_result res = workers[victim].deque.steal(stolen);
-                if (res == steal_result::value) {
+                const internal::steal_result res = workers[victim].deque.steal(stolen);
+                if (res == internal::steal_result::value) {
                     return stolen;
                 }
-                if (res == steal_result::empty) {
+                if (res == internal::steal_result::empty) {
                     break;
                 }
                 cpu_pause();
@@ -466,7 +475,7 @@ struct alignas(cache_line_size) pool_shared {
 #endif
             active_worker_guard ctx_guard(this, worker_index);
             if (opts.affinity == affinity_policy::round_robin && requested_count > 1) {
-                (void)set_current_thread_affinity(worker_index);
+                (void)os::set_current_thread_affinity(worker_index);
             }
             {
                 std::scoped_lock lk(mtx);
@@ -619,8 +628,8 @@ struct alignas(cache_line_size) pool_shared {
                             }
                         }
                         if (reschedule) {
-                            const auto next_time = core::detail::saturating_deadline(
-                                clock::now(), *current->repeat_interval);
+                            const auto next_time =
+                                time::saturating_deadline(clock::now(), *current->repeat_interval);
                             const auto seq = next_seq.value.fetch_add(1, std::memory_order_relaxed);
                             current->seq = seq;
                             scheduled.push_back(
@@ -648,7 +657,7 @@ struct alignas(cache_line_size) pool_shared {
 #if !MTHREAD_NO_EXCEPTIONS
         try {
 #endif
-            std::vector<os_thread> to_join;
+            std::vector<os::os_thread> to_join;
             std::vector<work_item*> cancelled_items;
             std::vector<std::shared_ptr<task_shared_base>> to_cancel;
             bool should_join = false;
@@ -786,10 +795,6 @@ struct alignas(cache_line_size) pool_shared {
 #endif
     }
 };
-
-int exec_abi_version() noexcept {
-    return (MTHREAD_VERSION_MAJOR * 10000) + (MTHREAD_VERSION_MINOR * 100) + MTHREAD_VERSION_PATCH;
-}
 
 void record_scope_error(scope_state& scope, error err) noexcept {
     if (!err.is_error() || err == errc::cancelled) {
@@ -953,7 +958,7 @@ std::shared_ptr<pool_shared> create_pool_shared(std::size_t requested_threads, b
         shared->threads.reserve(target);
         shared->worker_ids.reserve(target);
         for (std::size_t i = 0; i < target; ++i) {
-            os_thread th;
+            os::os_thread th;
             if (!th.start([shared, i]() noexcept { shared->worker_loop(i); })) {
                 break;
             }
@@ -1013,7 +1018,7 @@ result<void> shutdown_pool(pool_shared& pool, shutdown_mode mode) noexcept {
 
 result<void> enqueue_ready(const std::shared_ptr<pool_shared>& pool, priority prio,
                            time_point enqueued_at, std::shared_ptr<task_shared_base> task_shared,
-                           core::detail::unique_fn<bool() noexcept> run_once) {
+                           fn::unique_fn<bool() noexcept> run_once) {
     if (!pool) {
         return fail(errc::closed);
     }
@@ -1090,7 +1095,7 @@ result<void> enqueue_ready(const std::shared_ptr<pool_shared>& pool, priority pr
 result<void> enqueue_scheduled(const std::shared_ptr<pool_shared>& pool, time_point run_at,
                                time_point enqueued_at,
                                std::shared_ptr<task_shared_base> task_shared,
-                               core::detail::unique_fn<bool() noexcept> run_once) {
+                               fn::unique_fn<bool() noexcept> run_once) {
     if (!pool) {
         return fail(errc::closed);
     }
@@ -1130,7 +1135,7 @@ result<void> enqueue_scheduled(const std::shared_ptr<pool_shared>& pool, time_po
 result<void> enqueue_repeating(const std::shared_ptr<pool_shared>& pool, duration interval,
                                time_point enqueued_at,
                                std::shared_ptr<task_shared_base> task_shared,
-                               core::detail::unique_fn<bool() noexcept> run_once) {
+                               fn::unique_fn<bool() noexcept> run_once) {
     if (!pool) {
         return fail(errc::closed);
     }
@@ -1179,7 +1184,7 @@ result<void> enqueue_repeating(const std::shared_ptr<pool_shared>& pool, duratio
         } else {
             const auto seq = pool->next_seq.value.fetch_add(1, std::memory_order_relaxed);
             item->seq = seq;
-            const auto run_at = core::detail::saturating_deadline(enqueued_at, interval);
+            const auto run_at = time::saturating_deadline(enqueued_at, interval);
             pool->scheduled.push_back(scheduled_item{.run_at = run_at, .seq = seq, .item = item});
             std::ranges::push_heap(pool->scheduled, scheduled_min_heap_cmp{});
             pool->has_scheduled.value.store(true, std::memory_order_release);
@@ -1193,4 +1198,4 @@ result<void> enqueue_repeating(const std::shared_ptr<pool_shared>& pool, duratio
     return ok();
 }
 
-} // namespace mthread::exec::detail
+} // namespace mthread::exec
