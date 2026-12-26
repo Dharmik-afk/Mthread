@@ -48,7 +48,8 @@ Mthread/
 │   ├── architecture.md                    # Repo tree, rationale & runtime invariants
 │   ├── implementation-guide.md            # CMake 4.5+, toolchain, testing & verification rules
 │   └── archive/
-│       └── v0.1.1-api-update.md           # Historical API spec implemented in v0.1.1
+│       ├── v0.1.1-api-update.md           # Historical API spec implemented in v0.1.1
+│       └── v0.2.0-release-summary.md      # Historical release summary & deferred v0.3.0 items
 │
 ├── src/
 │   └── mthread/

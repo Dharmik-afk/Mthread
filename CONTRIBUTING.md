@@ -8,7 +8,7 @@
    - Public `.cppm` interfaces may `#include <mthread/macros.hpp>` inside their Global Module Fragment (`module;`) solely for preprocessor macros (`MTHREAD_*_API`, `MTHREAD_ASSERT`, `MTHREAD_CO_TRY`, `MTHREAD_CO_TRY_VOID`). `macros.hpp` must never include any standard or OS headers.
 3. **Transitive `mthread.core`**: Every public sub-module above `mthread.core` must `export import mthread.core;` so core vocabulary types and `MTHREAD_ASSERT` hooks are always visible to consumers.
 4. **Explicit `inline` Discipline**: In C++20/23 module interfaces, member functions defined inside a class body are **not** implicitly `inline`. Every non-template, non-`constexpr` function defined in-class inside `.cppm` must carry explicit `inline` to avoid hidden-visibility linker errors under `BUILD_SHARED_LIBS=ON` and cross-TU call overhead.
-5. **RTTI-Safe Core Interfaces**: Library targets build with `-fno-rtti` under `MTHREAD_NO_EXCEPTIONS=ON`, while `mtest` unit tests compile with RTTI enabled. Cross-boundary abstractions (`core::detail::unique_fn`, `task_shared_base`, opaque pimpl states) must remain free of `virtual` vtables and `typeinfo`.
+5. **RTTI-Safe Core Interfaces**: Library targets build with `-fno-rtti` under `MTHREAD_NO_EXCEPTIONS=ON`, while `mtest` unit tests compile with RTTI enabled. Cross-boundary abstractions (`mthread::fn::unique_fn`, `task_shared_base`, opaque pimpl states) must remain free of `virtual` vtables and `typeinfo`.
 
 ## Formatting, Layout Audit, Version Sync & Linting
 

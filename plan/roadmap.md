@@ -61,7 +61,7 @@ Visibility macros for every planned sub-module already exist in [macros.hpp](../
 | 1 | `v0.2.0` | `deadline` argument placement on payload verbs (`put_in`, `read_in`, `write_in`, `send_in`) | **Decided:** Standardize `deadline`-first everywhere; rename `v0.1.1` `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` in `v0.2.0` so `v0.3.0`–`v0.9.0` stay strictly additive. |
 | 2 | `v0.3.0` | Error code returned by non-blocking `try_put` / `try_get` when full or empty | **Decided:** Add `errc::would_block` in `v0.3.0` alongside its first consumers (distinguishing full/empty from `errc::closed` and `errc::timed_out`). |
 | 3 | `v0.3.0` | Channel handle topology for `spsc_queue<T>`, `oneshot<T>`, `watch<T>` | **Decided:** Split into move-only `(sender, receiver)` pairs returned by `T::create(...)`; dropping either half closes the channel. |
-| 8 | `v0.2.0` | `mthread.diag:stacktrace` backend when `std::stacktrace` is unavailable | **Decided:** **(b)** Optional platform unwind inside GMF-quarantined `detail_stacktrace.cpp`, with **(a)** empty stub fallback when unavailable/disabled. Use `_Unwind_Backtrace` (`<unwind.h>`) + `dladdr()` (`<dlfcn.h>`) on Android API 24+/Linux/macOS (avoiding `<execinfo.h>`, which Bionic added in API 33) with raw hex PC fallback, and `CaptureStackBackTrace` on Windows. Probe `MTHREAD_HAS_UNWIND_BACKTRACE` in `cmake/PlatformBackends.cmake` and expose `stacktrace::is_supported()`. Under `MTHREAD_NO_EXCEPTIONS=ON`, pass `-funwind-tables` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1` so `capture()` still yields frames. |
+| 8 | `v0.2.0` | `mthread.diag:stacktrace` backend when `std::stacktrace` is unavailable | **Decided:** **(b)** Optional platform unwind inside GMF-quarantined `diag/stacktrace.cpp`, with **(a)** empty stub fallback when unavailable/disabled. Use `_Unwind_Backtrace` (`<unwind.h>`) + `dladdr()` (`<dlfcn.h>`) on Android API 24+/Linux/macOS (avoiding `<execinfo.h>`, which Bionic added in API 33) with raw hex PC fallback, and `CaptureStackBackTrace` on Windows. Probe `MTHREAD_HAS_UNWIND_BACKTRACE` in `cmake/PlatformBackends.cmake` and expose `stacktrace::is_supported()`. Under `MTHREAD_NO_EXCEPTIONS=ON`, pass `-funwind-tables` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1` so `capture()` still yields frames. |
 
 ### Open Decisions
 
@@ -98,12 +98,13 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 
 ### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization *(Current)*
 - **Depends On:** `v0.1.1`
-- **API Impact:** Last planned pre-1.0 breaking change — renames `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` (decision #1) so `v0.3.0`–`v0.9.0` remain strictly additive.
-- **Checkpoints:** `v0.2.0-alpha.1` (sync extensions + `put_in` rename), `v0.2.0-beta.1` (work-stealing scheduler + affinity + `stacktrace`).
+- **API Impact:** Wave 1A breaking change — renames `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` (decision #1). Post-`v0.2.0-beta.1` API-ergonomics review items are deferred to `v0.3.0`.
+- **Archive:** [archive/v0.2.0-release-summary.md](archive/v0.2.0-release-summary.md)
+- **Checkpoints:** `v0.2.0-alpha.1` (sync extensions + `put_in` rename), `v0.2.0-beta.1` (work-stealing scheduler + affinity + `stacktrace`), `b62a68b` (private support module refactor), `v0.2.0` (release polish & archive).
 - **Targets / Deliverables:**
   - `mthread.sync:{rw_lock,latch,barrier,sharded_counter}` (`MTHREAD_SYNC_API`)
-  - `mthread.exec` internals: Chase-Lev work-stealing deque with 3-hop LIFO fast-slot, sharded priority injection lanes with aging, 3-stage spin/yield/park via `eventcount`, randomized `xoshiro128++` victim selection, and `detail_affinity.cpp` (`sched_setaffinity(gettid())` on Android, `pthread_setaffinity_np` on Linux, `SetThreadGroupAffinity` on Windows, optional `libnuma`)
-  - `mthread.diag:stacktrace` + `detail_stacktrace.cpp` (`MTHREAD_DIAG_API`, using `std::stacktrace` when `MTHREAD_HAS_STD_STACKTRACE == 1`, platform unwind via `MTHREAD_HAS_UNWIND_BACKTRACE` otherwise, and empty stub fallback; exposes `stacktrace::is_supported()`)
+  - `mthread.exec` internals: Chase-Lev work-stealing deque with 3-hop LIFO fast-slot, sharded priority injection lanes with aging, 3-stage spin/yield/park via `eventcount`, randomized `xoshiro128++` victim selection, and `os/affinity.cpp` (`sched_setaffinity(gettid())` on Android, `pthread_setaffinity_np` on Linux, `SetThreadGroupAffinity` on Windows, optional `libnuma`)
+  - `mthread.diag:stacktrace` + `diag/stacktrace.cpp` (`MTHREAD_DIAG_API`, using `std::stacktrace` when `MTHREAD_HAS_STD_STACKTRACE == 1`, platform unwind via `MTHREAD_HAS_UNWIND_BACKTRACE` otherwise, and empty stub fallback; exposes `stacktrace::is_supported()`)
   - Shared header-only/macro-guarded atomic state-machine harnesses for Chase-Lev deque and `eventcount` compiled by both `mthread.exec` and GenMC litmus tests
   - `benchmarks/bench_pool_scaling.cpp`, `specs/chase_lev_deque.tla`, `specs/eventcount.tla`
 - **Proposed Public API:**
@@ -156,14 +157,21 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - `cache_aligned` shards verified by `scripts/check_cache_lines.py` and `test_layout.cpp` (128B on Apple Silicon, 64B elsewhere).
   - Chase-Lev `pop()` places `std::atomic_thread_fence(std::memory_order::seq_cst)` between the relaxed `bottom` decrement and `top` load (Lê et al. 2013) for ARM64 correctness.
   - Cap consecutive 3-hop LIFO fast-slot pops at 3; keep `eventcount` timed park respecting the `<= 24h` `wait_until` slice cap for Android Bionic `pthread_cond_timedwait`.
-  - `<sched.h>`, `<pthread.h>`, `<windows.h>`, and `<numa.h>` confined to `detail_affinity.cpp` GMF; on Android use `sched_setaffinity(gettid(), ...)` and treat `EPERM`/`EINVAL` (cgroups/SELinux/big.LITTLE hotplug) as best-effort degradation rather than failing `worker_pool::create()`.
-  - `<unwind.h>`, `<dlfcn.h>`, and `<windows.h>` confined to `detail_stacktrace.cpp` GMF (decision #8): probe `MTHREAD_HAS_UNWIND_BACKTRACE` in `cmake/PlatformBackends.cmake`, use `_Unwind_Backtrace` + `dladdr()` (not `<execinfo.h>`) with hex PC fallback on POSIX/Android API 24+/macOS and `CaptureStackBackTrace` on Windows, expose `stacktrace::is_supported()`, and add `-funwind-tables` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1` under `MTHREAD_NO_EXCEPTIONS=ON`.
+  - `<sched.h>`, `<pthread.h>`, `<windows.h>`, and `<numa.h>` confined to `os/affinity.cpp` GMF; on Android use `sched_setaffinity(gettid(), ...)` and treat `EPERM`/`EINVAL` (cgroups/SELinux/big.LITTLE hotplug) as best-effort degradation rather than failing `worker_pool::create()`.
+  - `<unwind.h>`, `<dlfcn.h>`, and `<windows.h>` confined to `diag/stacktrace.cpp` GMF (decision #8): probe `MTHREAD_HAS_UNWIND_BACKTRACE` in `cmake/PlatformBackends.cmake`, use `_Unwind_Backtrace` + `dladdr()` (not `<execinfo.h>`) with hex PC fallback on POSIX/Android API 24+/macOS and `CaptureStackBackTrace` on Windows, expose `stacktrace::is_supported()`, and add `-funwind-tables` only when `MTHREAD_HAS_UNWIND_BACKTRACE == 1` under `MTHREAD_NO_EXCEPTIONS=ON`.
   - Because GenMC does not consume C++23 `import std;` modules directly, compile the same isolated Chase-Lev deque and `eventcount` atomic state-machine harnesses from both `mthread.exec` and GenMC litmus tests (no separate drifting copy).
 - **Exit Gate:** TLA+ proofs (`chase_lev_deque.tla`, `eventcount.tla`) and GenMC weak-memory checks pass against the shared harnesses; zero thread leaks under ASan/TSan across `close()`/`stop()`/RAII drop; `queue::put_in(d, value, tok)` updates pass across unit tests, `examples/04_producer_consumer_queue.cpp`, `tests/unit/test_no_except_parity.cpp`, and `tests/compile_fail/compile_fail_cases.cpp` alongside the `CHANGELOG.md` upgrade note; `test_no_except_parity.cpp` verifies `stacktrace::capture()` is exception-free and safe.
 
 ### `v0.3.0` — Wave 1B: Memory Reclamation & Lock-Free Channels (`mthread.memory`, `mthread.sync`)
 - **Depends On:** `v0.2.0`
-- **API Impact:** Additive (`errc::would_block` plus new modules/partitions).
+- **API Impact:** Additive (`errc::would_block`, new modules/partitions, and ergonomic helpers), plus the deferred `v0.2.0` API-ergonomics review items below (to be resolved before implementation).
+- **Deferred API Ergonomics Review (from `v0.2.0`):**
+  1. **Release targeting & alias policy:** Confirm which renames land in `v0.3.0` and hard rename vs. temporary `[[deprecated]]` forwarders.
+  2. **OS-thread naming:** Rename `mthread::run` → `mthread::spawn` and `mthread::scope` → `mthread::thread_scope` (keeping `pool.run` / `pool.scope`), or rename only `mthread::run`.
+  3. **`pool.scope()` from a worker thread:** Keep `errc::misuse` + add `pool.in_worker()` (**Option A**), or add bounded cooperative same-scope helping for lock-free recursive fork-join (**Option B**).
+  4. **Pool shutdown verbs:** Rename `close()` → `drain()` + make `stop()` return `[[nodiscard]] result<void>` (plus optional `request_stop()`) (**Option A**), or keep `close()`/`stop()` with symmetric `[[nodiscard]] result<void>` + docs (**Option B**).
+  5. **Minor API preferences:** Keep `stop_token::sleep(deadline) -> bool`; rename `latch::try_await()` → `latch::is_ready()`; templatize `deadline::remaining<Dur = duration>()` (with or without `remaining_ms()`/`remaining_ns()`); add `MTHREAD_REQUIRE(code != errc::ok)` in `fail(errc)`.
+  - Additive helpers queued alongside these decisions: `cache_aligned<T>` `operator->`/`operator*`/`get()`, `stop_source::link`, `stop_token::on_request_weak`, and `notify_on_stop`.
 - **Checkpoints:** `v0.3.0-alpha.1` (`slab`, `ebr`, `hazard_ptr`), `v0.3.0-beta.1` (`errc::would_block`, `spsc_queue`, `oneshot`, `watch`).
 - **Targets / Deliverables:**
   - `mthread.core:result`: add `errc::would_block` (decision #2)
@@ -285,7 +293,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   class sim_scheduler {
   public:
       [[nodiscard]] static MTHREAD_SIM_API result<sim_scheduler> create(std::uint64_t seed);
-      [[nodiscard]] result<void> run(core::detail::unique_fn<void() noexcept> fn);
+      [[nodiscard]] result<void> run(fn::unique_fn<void() noexcept> fn);
       [[nodiscard]] bool step();
       [[nodiscard]] result<void> run_until_idle();
       [[nodiscard]] std::uint64_t seed() const noexcept;

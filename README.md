@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.2.0** (`VERSION` `0.2.0`, `v0.2.0-beta.1` checkpoint) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.2.0** (`VERSION` `0.2.0`, Wave 1A; TLC/GenMC CI gate pending) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 
@@ -12,7 +12,7 @@ Currently at **v0.2.0** (`VERSION` `0.2.0`, `v0.2.0-beta.1` checkpoint) across *
   - **Time (`:time`)**: `clock` (`std::chrono::steady_clock`), `duration` (`std::chrono::nanoseconds`), `time_point`, count-up `stopwatch`, and saturating absolute `deadline` (implicitly constructible from any `std::chrono::duration`).
   - **Errors & Results (`:result`)**: 1-byte lock-free `mthread::error` (`code()`, `message()`, `operator==(error, errc)`), `errc` (`ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`, `resource_exhausted`), `result<T>` (`std::expected<T, error>`), `ok` / `fail`, `std::formatter<errc>` / `std::formatter<error>`, `MTHREAD_CO_TRY` / `MTHREAD_CO_TRY_VOID`, and optional exception bridge (`error_exception`, `value_or_throw`, `error_from_current_exception` when `MTHREAD_NO_EXCEPTIONS=0`).
   - **Cooperative Cancellation (`:stop`)**: Copyable `stop_source` (`request_stop() -> bool`, `stop_requested()`) and `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`), plus movable RAII `stop_hook`.
-  - **Hardware Layout & Internals (`:cache_line`, `:unique_fn`)**: `cache_line_size` (64B / 128B Apple Silicon), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, `MTHREAD_ASSERT` / `MTHREAD_REQUIRE`, and RTTI-safe move-only 48B SBO callable wrapper `mthread::core::detail::unique_fn`.
+  - **Hardware Layout (`:cache_line`)**: `cache_line_size` (64B / 128B Apple Silicon), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, and `MTHREAD_ASSERT` / `MTHREAD_REQUIRE` (move-only 48B SBO `mthread::fn::unique_fn` lives in private support module `mthread.fn` and is not publicly re-exported).
 - **`mthread.sync`** (`mthread::sync`):
   - **Lock (`:lock`)**: Move-only non-reentrant `lock` (`hold()`, `hold(stop_token)`, `hold_in(deadline, stop_token)`, `try_hold()`) + movable RAII `lock_guard`.
   - **Read-Write Lock (`:rw_lock`)**: Move-only writer-preferring `rw_lock` with full writer+reader re-entry tracking (`hold*`, `hold_shared*`, `try_hold*`) + movable RAII `write_guard` / `read_guard`.

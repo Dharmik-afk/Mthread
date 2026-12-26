@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.2.0` (`VERSION` `0.2.0`, `v0.2.0-beta.1` checkpoint — deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, `specs/*.tla`, `tests/model_check/`, and `benchmarks/bench_pool_scaling.cpp`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.2.0` (`VERSION` `0.2.0` — Wave 1A: deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, private support modules `mthread.{time,fn,wait,os}`, `specs/*.tla`, `tests/model_check/`, and `benchmarks/bench_pool_scaling.cpp`; TLC/GenMC CI gate pending), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,7 +13,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.2.0` / `v0.2.0-beta.1`) vs. Planned Roadmap (`v0.3.0`–`v1.0.0`):**
+> **Current State (`v0.2.0`) vs. Planned Roadmap (`v0.3.0`–`v1.0.0`):**
 > `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, `benchmarks/bench_pool_scaling.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, `tests/model_check/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
@@ -139,7 +139,7 @@ Core user-facing synchronization modules, hardware alignment primitives, and opt
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `src/mthread/sync/sync.cppm` | High | Public module `export module mthread.sync;` transitively exporting `mthread.core`, `:lock`, `:guarded`, `:limit`, `:queue`, `:event`, and `sync::detail::sync_abi_version()`. |
+| `src/mthread/sync/sync.cppm` | High | Public module `export module mthread.sync;` transitively exporting `mthread.core`, `:lock`, `:rw_lock`, `:guarded`, `:limit`, `:latch`, `:barrier`, `:sharded_counter`, `:queue`, `:event`, and `mthread::abi::sync_abi_version()`. |
 | `src/mthread/sync/sync.cpp` | High | `mthread.sync` implementation defining `sync_abi_version()` and opaque pimpl states (`lock_state`, `limit_state`, `event_state`) with `wait_until` / `stop_hook` coordination and lock/limit RAII release helpers. |
 | `src/mthread/sync/lock.cppm` | High | Module partition `mthread.sync:lock`: move-only non-reentrant `lock` (`hold()`, `hold(tok)`, `hold_in()`, `try_hold()`) and movable RAII `lock_guard`. |
 | `src/mthread/sync/guarded.cppm` | High | Module partition `mthread.sync:guarded`: move-only `guarded<T>` (`with`, `with(tok, fn)`, `with_in`, `load`, `store`) with `result<U>` flattening and reference-return rejection. |
@@ -148,7 +148,7 @@ Core user-facing synchronization modules, hardware alignment primitives, and opt
 | `src/mthread/sync/event.cppm` | High | Module partition `mthread.sync:event`: move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`). |
 | `src/mthread/core/cache_line.cppm` | High | Module partition `mthread.core:cache_line`: defines `cache_line_size` (128B on Apple Silicon, 64B elsewhere), `cache_aligned<T>`, `cpu_pause()`, and `cpu_yield()`. |
 | `src/mthread/core/arch.cpp` | High | Private GMF unit implementing `mthread::cpu_pause()` using architecture intrinsics (`_mm_pause`, `__builtin_ia32_pause`, ARM `yield`). |
-| `src/mthread/diag/diag.cppm` | High | Optional module `export module mthread.diag;` (`MTHREAD_ENABLE_DIAG=ON`) exporting `mthread.core`, `mthread.exec`, `:formatters`, and `diag::detail::diag_abi_version()`. |
+| `src/mthread/diag/diag.cppm` | High | Optional module `export module mthread.diag;` (`MTHREAD_ENABLE_DIAG=ON`) exporting `mthread.core`, `mthread.exec`, `:stacktrace`, `:formatters`, and `mthread::abi::diag_abi_version()`. |
 | `src/mthread/diag/formatters.cppm` | High | Module partition `mthread.diag:formatters`: exception-free `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, and `priority`. |
 | `src/mthread/diag/diag.cpp` | High | `mthread.diag` implementation defining `MTHREAD_DIAG_API diag_abi_version()` for clean shared-library exports. |
 | `include/mthread/version.hpp.in` | High | Macro-only header template configured into `generated/include/mthread/version.hpp` providing `MTHREAD_VERSION_MAJOR`, `MINOR`, `PATCH`, and `STRING`. |
@@ -220,6 +220,7 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
 | `plan/architecture.md` | Medium | Full implemented-and-planned repository tree, design rationale table, and module/pimpl/lock-ordering invariants. |
 | `plan/implementation-guide.md` | Medium | CMake 4.5+ module rules, `Mtest` / `-fno-exceptions` / cross-RTTI rules, local Android Clang probe findings, wiring rules, and verification commands. |
 | `plan/archive/v0.1.1-api-update.md` | Low | Archived historical API update design spec implemented in `v0.1.1`. |
+| `plan/archive/v0.2.0-release-summary.md` | Low | Archived `v0.2.0` release summary, module refactor record, and deferred `v0.3.0` API-ergonomics items. |
 | `README.md` | Medium | User-facing project overview, implemented module catalog, requirements, quick example, and build/run instructions. |
 | `CONTRIBUTING.md` | Medium | Contributor guidelines covering `import std;`, GMF quarantine, explicit `inline`, RTTI safety, formatting, and `clang-tidy`. |
 | `CHANGELOG.md` | Medium | Keep-a-Changelog release history; authoritative record of released changes. Read the file itself for the versions it covers. |
@@ -282,7 +283,7 @@ Do **not** break these rules when adding or modifying code:
    - Keep runtime library failures exception-free (`mthread::error` / `result<T>`) and extend `tests/unit/test_no_except_parity.cpp` alongside new public APIs.
    - Call `mthread_apply_sanitizers(...)` on new test targets and propagate `MTHREAD_TEST_ENV` to CTest properties so Android Bionic runs with `ASAN_OPTIONS=detect_leaks=0`.
 5. **Naming & Formatting Conventions:**
-   - C++ identifiers: `small_snake_case` for namespaces (`mthread::core::detail`), types (`version_info`), functions (`library_version()`, `on_assert_fail()`), and variables; `UPPER_SNAKE_CASE` for `MTHREAD_*` macros and CMake options/definitions.
+   - C++ identifiers: `small_snake_case` for namespaces (`mthread::fn`, `mthread::abi`), types (`version_info`), functions (`library_version()`, `mthread_on_assert_fail()`), and variables; `UPPER_SNAKE_CASE` for `MTHREAD_*` macros and CMake options/definitions.
    - Formatting: follow [.clang-format](.clang-format) (LLVM base, 4-space indent, 100-column limit, `Attach` braces, left pointer/reference alignment), [.editorconfig](.editorconfig) (4-space indent for C++/Python/`CMakeLists.txt`; 2-space indent for `.cmake`, `.yml`, `.yaml`, `.json`, `.md`; UTF-8; LF; final newline; no trailing whitespace), and [.gitattributes](.gitattributes) (LF line endings).
 
 ---

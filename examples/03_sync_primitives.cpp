@@ -14,7 +14,7 @@ int main() {
             second || second.error() != mthread::errc::misuse) {
             return 1;
         }
-        if (lk.try_hold().has_value()) {
+        if (lk.try_hold()) {
             return 1;
         }
         guard.release();

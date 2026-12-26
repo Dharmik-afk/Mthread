@@ -288,7 +288,7 @@ public:
         return exec::scope_join_and_finish(*s.state_, false);
     }
 
-    inline result<void> close() noexcept {
+    [[nodiscard]] inline result<void> close() noexcept {
         MTHREAD_REQUIRE(shared_ != nullptr);
         return exec::shutdown_pool(*shared_, exec::shutdown_mode::graceful_close);
     }

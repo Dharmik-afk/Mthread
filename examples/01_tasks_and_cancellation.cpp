@@ -63,7 +63,6 @@ int main() {
         !hook_ran.load(std::memory_order_acquire)) {
         return 1;
     }
-    hook.remove();
     std::println("[01] Cancellation observed: {}", cancel_res.error());
-    return 0;
+    return 0; // `hook` unregisters and waits for any in-flight callback automatically on exit.
 }

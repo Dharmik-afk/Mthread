@@ -59,7 +59,7 @@ int main() {
     }
 
     // 5. Graceful shutdown drains ready work; subsequent submissions yield closed tasks.
-    if (!pool.close() || pool.state() != mthread::pool_state::closed) {
+    if (auto close_res = pool.close(); !close_res || pool.state() != mthread::pool_state::closed) {
         return 1;
     }
     auto rejected = pool.run([] { return 1; });

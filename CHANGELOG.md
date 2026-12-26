@@ -5,9 +5,11 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
-## [0.2.0] - Unreleased (v0.2.0-beta.1)
+## [0.2.0] - 2026-12-26
 
-Wave 1A `v0.2.0` (`VERSION` `0.2.0`): includes `v0.2.0-alpha.1` (deadline-first `queue<T>::put_in` + `rw_lock`, `latch`, `barrier`, `sharded_counter`) and `v0.2.0-beta.1` (work-stealing scheduler, thread affinity, `mthread.diag:stacktrace`, shared GenMC harnesses, TLA+ specs, and scaling benchmark).
+Wave 1A `v0.2.0` (`VERSION` `0.2.0`): includes `v0.2.0-alpha.1` (deadline-first `queue<T>::put_in` + `rw_lock`, `latch`, `barrier`, `sharded_counter`), `v0.2.0-beta.1` (work-stealing scheduler, thread affinity, `mthread.diag:stacktrace`, shared GenMC harnesses, TLA+ specs, and scaling benchmark), the private support module refactor (`b62a68b`), and release polish. Archived summary: [plan/archive/v0.2.0-release-summary.md](plan/archive/v0.2.0-release-summary.md).
+
+> **Note:** TLC and GenMC CI execution for `specs/*.tla` and `tests/model_check/` remains pending. Consumer API-ergonomics review items (5 open decisions) are deferred to `v0.3.0` (see [plan/roadmap.md](plan/roadmap.md)).
 
 ### Added
 - Modular internal refactor: extracted cross-module internals into flat, non-re-exported support modules `mthread.time`, `mthread.fn`, `mthread.wait`, and `mthread.os`; removed `export` from single-module internals via C++23 module linkage (`[module.reach]`); switched umbrella `mthread` to a single-TU `module :private;` fragment (dropping `src/mthread/mthread.cpp`); replaced `core::detail::on_assert_fail` with `extern "C" mthread_on_assert_fail`; moved ABI anchors to `mthread::abi`; removed `detail_*` filenames and moved GenMC headers to `src/mthread/exec/internal/{chase_lev,eventcount}.hpp`; added 6 negative compile-fail encapsulation tests.
@@ -26,9 +28,10 @@ Wave 1A `v0.2.0` (`VERSION` `0.2.0`): includes `v0.2.0-alpha.1` (deadline-first 
 
 ### Changed
 - Renamed `queue<T>::put_in(value, d, tok)` to `queue<T>::put_in(d, value, tok)` (decision #1) so all bounded `_in` verbs take `deadline` first. Updated `examples/04_producer_consumer_queue.cpp`, `tests/unit/test_sync.cpp`, `tests/unit/test_update_example.cpp`, and `tests/unit/test_no_except_parity.cpp`.
+- Marked `worker_pool::close()` `[[nodiscard]]`, removed redundant `hook.remove()` in `examples/01_tasks_and_cancellation.cpp`, normalized `examples/02_worker_pool.cpp` and `examples/03_sync_primitives.cpp` checks, archived `plan/archive/v0.2.0-release-summary.md`, and synced stale `b62a68b` module references across `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, and `plan/roadmap.md`.
 
 ### Upgrading from 0.1.1
-Last planned pre-1.0 breaking change (subsequent `v0.3.0`–`v0.9.0` waves are strictly additive):
+Breaking change in `v0.2.0` (additional API-ergonomics renames under review are deferred to `v0.3.0`):
 - **`queue<T>::put_in` parameter order:** Replace `q.put_in(value, deadline, tok)` with `q.put_in(deadline, value, tok)` (both `T&&` and `const T&` overloads).
 
 ## [0.1.1] - 2026-12-24
