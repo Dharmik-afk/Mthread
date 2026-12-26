@@ -378,6 +378,18 @@ TEST("mthread.diag formatters format reworked public types") {
     EXPECT_EQ(std::format("{}", mthread::task_state::running), std::string{"running"});
     EXPECT_EQ(std::format("{}", mthread::pool_state::closing), std::string{"closing"});
     EXPECT_EQ(std::format("{}", mthread::priority::high), std::string{"high"});
+
+    const auto empty_trace = mthread::stacktrace::capture(0, 0);
+    EXPECT(empty_trace.empty());
+
+    const auto trace = mthread::stacktrace::capture(0, 16);
+    if (mthread::stacktrace::is_supported()) {
+        EXPECT_FALSE(trace.empty());
+        const auto text = std::format("{}", trace);
+        EXPECT_FALSE(text.empty());
+    } else {
+        EXPECT(trace.empty());
+    }
 }
 #endif
 

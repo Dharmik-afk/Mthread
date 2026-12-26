@@ -5,6 +5,7 @@ export module mthread.diag;
 
 export import mthread.core;
 export import mthread.exec;
+export import :stacktrace;
 export import :formatters;
 
 export namespace mthread::diag::detail {

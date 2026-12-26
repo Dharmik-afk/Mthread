@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.2.0** (`VERSION` `0.2.0`, `v0.2.0-alpha.1` checkpoint) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, and **`examples/`**.
+Currently at **v0.2.0** (`VERSION` `0.2.0`, `v0.2.0-beta.1` checkpoint) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 
@@ -26,9 +26,10 @@ Currently at **v0.2.0** (`VERSION` `0.2.0`, `v0.2.0-alpha.1` checkpoint) across 
 - **`mthread.exec`** (`mthread::exec`):
   - **Tasks (`:task`)**: `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only `task<T>` (`state()`, `done()`, `cancel()`, single-consume `get()`, `get_in()`), and `mthread::run(fn, args...)` with `stop_token` injection, `result<U>` unwrapping, `errc::resource_exhausted` on thread-start failure (even under `-fno-exceptions`), and RAII cancel-and-join on drop.
   - **Structured Scopes (`:scope`)**: `task_scope` (`run()`, `token()`, `cancel_all()`), non-cancelling shared handle `scoped_task<R>`, and `mthread::scope(fn)` returning the first execution error.
-  - **Worker Pool (`:worker_pool`)**: Move-only `worker_pool` (`worker_pool()`, `worker_pool(threads)`, `worker_pool::create(threads)`, `threads()`, `state()`, `run()`, `run_after()`, `run_at()`, `run_every()`, fire-and-forget `post()`, `scope()`, `close()`, `stop()`) with `priority` aging (`100ms` / `250ms`).
+  - **Worker Pool (`:worker_pool`)**: Move-only `worker_pool` (`worker_pool()`, `worker_pool(threads)`, `worker_pool::create(threads)`, `threads()`, `state()`, `run()`, `run_after()`, `run_at()`, `run_every()`, fire-and-forget `post()`, `scope()`, `close()`, `stop()`) backed by Chase-Lev work-stealing deques, 3-hop LIFO fast-slot, sharded priority injection lanes with `100ms` / `250ms` aging, `eventcount` parking, `xoshiro128++` victim selection, and best-effort thread affinity.
 - **`mthread.diag`** (`mthread::diag`, enabled when `MTHREAD_ENABLE_DIAG=ON`):
-  - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, and `priority`.
+  - **Stacktrace (`:stacktrace`)**: `stack_frame`, `stacktrace::is_supported()`, `stacktrace::capture(skip, max_depth)` with `std::stacktrace`, `_Unwind_Backtrace` + `dladdr()`, `CaptureStackBackTrace`, or empty stub fallback.
+  - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`, `stack_frame`, and `stacktrace`.
 - **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.diag`.
 
 ## Requirements

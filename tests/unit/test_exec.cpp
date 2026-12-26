@@ -536,4 +536,67 @@ TEST("scope and worker_pool::scope manage structured lifetime, errors, and cance
 #endif
 }
 
+TEST("work-stealing pool handles nested fan-out, deque growth, and LIFO non-starvation") {
+    // Nested submissions from workers fill the LIFO fast-slot and spill into Chase-Lev deques
+    // (exceeding initial capacity 64 to exercise dynamic ring growth + peer stealing).
+    mthread::worker_pool pool{4};
+    constexpr int parents = 8;
+    constexpr int children_per_parent = 32;
+    constexpr int expected = parents * children_per_parent;
+    mthread::latch done{expected};
+    mthread::sharded_counter completed;
+
+    auto spawn_children = [&] {
+        for (int c = 0; c < children_per_parent; ++c) {
+            EXPECT(pool.post([&] {
+                           completed.add(1);
+                           done.count_down();
+                       })
+                       .has_value());
+        }
+    };
+    for (int p = 0; p < parents; ++p) {
+        EXPECT(pool.post(spawn_children).has_value());
+    }
+    EXPECT(done.await_in(5s).has_value());
+    EXPECT_EQ(completed.load(), std::int64_t{expected});
+
+    // Verify 3-hop LIFO fast-slot cap prevents a self-submitting chain from starving an external
+    // task on a single-worker pool.
+    mthread::worker_pool single{1};
+    mthread::latch external_ran{1};
+    mthread::latch chain_done{1};
+    mthread::event chain_started;
+    mthread::event external_posted;
+    std::atomic<int> hop{0};
+    std::atomic<int> external_seen_at_hop{-1};
+    std::function<void()> submit_next;
+    submit_next = [&] {
+        const int cur = hop.fetch_add(1, std::memory_order_relaxed);
+        if (cur == 0) {
+            chain_started.set();
+            (void)external_posted.await();
+        }
+        if (cur < 10) {
+            EXPECT(single.post(submit_next).has_value());
+        } else {
+            chain_done.count_down();
+        }
+    };
+    EXPECT(single.post(submit_next).has_value());
+    REQUIRE(chain_started.await().has_value());
+    EXPECT(single
+               .post([&] {
+                   external_seen_at_hop.store(hop.load(std::memory_order_relaxed),
+                                              std::memory_order_relaxed);
+                   external_ran.count_down();
+               })
+               .has_value());
+    external_posted.set();
+    EXPECT(external_ran.await_in(2s).has_value());
+    EXPECT(chain_done.await_in(2s).has_value());
+    EXPECT_EQ(external_seen_at_hop.load(std::memory_order_relaxed), 4);
+    EXPECT(single.close().has_value());
+}
+
 SUITE_END()

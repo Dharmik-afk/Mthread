@@ -159,9 +159,14 @@ target_sources(mthread_exec
             src/mthread/exec/worker_pool.cppm
     PRIVATE
         src/mthread/exec/os_thread.cpp
+        src/mthread/exec/detail_affinity.cpp
         src/mthread/exec/exec.cpp
 )
 target_link_libraries(mthread_exec PUBLIC mthread::core)
+target_compile_definitions(mthread_exec PRIVATE "MTHREAD_HAS_LIBNUMA=${MTHREAD_HAS_LIBNUMA}")
+if(MTHREAD_HAS_LIBNUMA)
+    target_link_libraries(mthread_exec PRIVATE numa)
+endif()
 if(NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(mthread_exec PRIVATE Threads::Threads)
@@ -180,11 +185,22 @@ if(MTHREAD_ENABLE_DIAG)
             BASE_DIRS src
             FILES
                 src/mthread/diag/diag.cppm
+                src/mthread/diag/stacktrace.cppm
                 src/mthread/diag/formatters.cppm
         PRIVATE
             src/mthread/diag/diag.cpp
+            src/mthread/diag/detail_stacktrace.cpp
     )
     target_link_libraries(mthread_diag PUBLIC mthread::core mthread::exec)
+    target_compile_definitions(mthread_diag PRIVATE
+        "MTHREAD_HAS_STD_STACKTRACE=${MTHREAD_HAS_STD_STACKTRACE}"
+        "MTHREAD_HAS_UNWIND_BACKTRACE=${MTHREAD_HAS_UNWIND_BACKTRACE}"
+        "MTHREAD_HAS_DLADDR=${MTHREAD_HAS_DLADDR}"
+        "MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE=${MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE}"
+    )
+    if(MTHREAD_HAS_DLADDR AND CMAKE_DL_LIBS)
+        target_link_libraries(mthread_diag PRIVATE ${CMAKE_DL_LIBS})
+    endif()
     mthread_configure_submodule(mthread_diag diag MTHREAD_DIAG)
     list(APPEND _mthread_install_targets mthread_diag)
 endif()
@@ -215,6 +231,10 @@ endif()
 
 if(MTHREAD_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+if(MTHREAD_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
 
 if(MTHREAD_INSTALL)

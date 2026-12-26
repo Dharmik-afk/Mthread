@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.2.0` (`VERSION` `0.2.0`, `v0.2.0-alpha.1` checkpoint — deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, and `sharded_counter` across `mthread.sync`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.2.0` (`VERSION` `0.2.0`, `v0.2.0-beta.1` checkpoint — deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, `specs/*.tla`, `tests/model_check/`, and `benchmarks/bench_pool_scaling.cpp`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,8 +13,8 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.2.0` / `v0.2.0-alpha.1`) vs. Planned Roadmap (`v0.2.0-beta.1`–`v1.0.0`):**
-> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:formatters` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:stacktrace` / `deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, `specs/`, `tools/`, and `benchmarks/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
+> **Current State (`v0.2.0` / `v0.2.0-beta.1`) vs. Planned Roadmap (`v0.3.0`–`v1.0.0`):**
+> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, `benchmarks/bench_pool_scaling.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, `tests/model_check/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
 

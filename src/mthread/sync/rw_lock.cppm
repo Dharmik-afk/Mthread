@@ -10,7 +10,8 @@ export namespace mthread::sync::detail {
 
 struct rw_lock_state;
 
-MTHREAD_SYNC_API void release_write_lock_state(const std::shared_ptr<rw_lock_state>& state) noexcept;
+MTHREAD_SYNC_API void
+release_write_lock_state(const std::shared_ptr<rw_lock_state>& state) noexcept;
 MTHREAD_SYNC_API void release_read_lock_state(const std::shared_ptr<rw_lock_state>& state,
                                               std::thread::id owner) noexcept;
 

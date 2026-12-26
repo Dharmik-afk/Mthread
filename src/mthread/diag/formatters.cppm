@@ -6,6 +6,7 @@ export module mthread.diag:formatters;
 import std;
 import mthread.core;
 import mthread.exec;
+import :stacktrace;
 
 namespace mthread::diag::detail {
 
@@ -105,6 +106,31 @@ template <> struct formatter<mthread::priority, char> {
     template <typename FormatContext>
     auto format(mthread::priority prio, FormatContext& ctx) const {
         return format_to(ctx.out(), "{}", mthread::diag::detail::priority_name(prio));
+    }
+};
+
+template <> struct formatter<mthread::stack_frame, char> {
+    constexpr auto parse(format_parse_context& ctx) { return ctx.begin(); }
+
+    template <typename FormatContext>
+    auto format(const mthread::stack_frame& frame, FormatContext& ctx) const {
+        if (!frame.symbol.empty()) {
+            return format_to(ctx.out(), "{}+0x{:x}", frame.symbol, frame.offset);
+        }
+        return format_to(ctx.out(), "0x{:x}", frame.address);
+    }
+};
+
+template <> struct formatter<mthread::stacktrace, char> {
+    constexpr auto parse(format_parse_context& ctx) { return ctx.begin(); }
+
+    template <typename FormatContext>
+    auto format(const mthread::stacktrace& trace, FormatContext& ctx) const {
+        auto out = ctx.out();
+        for (std::size_t i = 0; i < trace.size(); ++i) {
+            out = format_to(out, "#{}: {}\n", i, trace[i]);
+        }
+        return out;
     }
 };
 

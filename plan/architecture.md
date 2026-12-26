@@ -83,17 +83,21 @@ Mthread/
 │       ├── exec/                          # mthread.exec (tasks, scopes & worker pools)
 │       │   ├── exec.cppm                  # export module mthread.exec;
 │       │   ├── os_thread.cpp              # GMF pthread_create/_beginthreadex wrapper + test seam
-│       │   ├── exec.cpp                   # exec_abi_version(), task_shared_base, scope_state, min-heap + priority aging pool
+│       │   ├── detail_affinity.cpp        # GMF thread affinity (sched_setaffinity/pthread_setaffinity_np/SetThreadGroupAffinity)
+│       │   ├── detail_chase_lev.hpp       # Shared Chase-Lev deque harness (mthread.exec + GenMC)
+│       │   ├── detail_eventcount.hpp      # Shared two-phase eventcount harness (mthread.exec + GenMC)
+│       │   ├── exec.cpp                   # Work-stealing pool, 3-hop LIFO, sharded priority lanes, min-heap timers
 │       │   ├── task.cppm                  # mthread.exec:task (move-only task<T>, task_state, run)
 │       │   ├── scope.cppm                 # mthread.exec:scope (task_scope, scoped_task<R>, scope)
-│       │   ├── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority)
-│       │   └── [Planned]                  # v0.2.0: eventcount, Chase-Lev deque, detail_affinity.cpp
+│       │   └── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority)
 │       │
 │       ├── diag/                          # mthread.diag (diagnostics & formatters)
 │       │   ├── diag.cppm                  # export module mthread.diag;
 │       │   ├── diag.cpp                   # diag_abi_version()
+│       │   ├── stacktrace.cppm            # mthread.diag:stacktrace (is_supported, capture)
+│       │   ├── detail_stacktrace.cpp      # GMF std::stacktrace / _Unwind_Backtrace+dladdr / CaptureStackBackTrace / stub
 │       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
-│       │   └── [Planned]                  # v0.2.0: stacktrace + detail_stacktrace.cpp; v0.8.0: deadlock, metrics
+│       │   └── [Planned]                  # v0.8.0: deadlock, metrics
 │       │
 │       └── [Planned Sub-Modules]
 │           ├── memory/                    # mthread.memory (v0.3.0: slab, ebr, hazard_ptr)
@@ -114,14 +118,17 @@ Mthread/
 │   │   ├── run_death_test.cmake
 │   │   ├── test_update_example.cpp
 │   │   └── test_no_except_parity.cpp
+│   ├── model_check/
+│   │   ├── litmus_chase_lev.cpp           # Shared-header Chase-Lev litmus (CTest + GenMC)
+│   │   └── litmus_eventcount.cpp          # Shared-header eventcount litmus (CTest + GenMC)
 │   ├── compile_fail/
 │   │   ├── CMakeLists.txt
 │   │   ├── compile_fail_cases.cpp
 │   │   └── run_compile_fail.cmake
 │   └── [Planned]                          # tests/sim/ (v0.4.0+), tests/fuzz/ (v0.8.0+)
 │
-├── [Planned] specs/                       # TLA+ proofs (chase_lev_deque, eventcount, async_scope_teardown)
-├── [Planned] benchmarks/                  # bench_pool_scaling, bench_timers
+├── specs/                                 # TLA+ proofs (chase_lev_deque, eventcount; async_scope_teardown planned v0.5.0)
+├── benchmarks/                            # bench_pool_scaling (bench_timers planned v0.6.0)
 ├── [Planned] packaging/                   # conanfile.py, vcpkg/portfile.cmake, mthread.cps.in
 ├── [Planned] docs/                        # API docs finalized at v0.9.0
 │

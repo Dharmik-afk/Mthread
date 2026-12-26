@@ -5,11 +5,15 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
-## [0.2.0] - Unreleased (v0.2.0-alpha.1)
+## [0.2.0] - Unreleased (v0.2.0-beta.1)
 
-Wave 1A checkpoint `v0.2.0-alpha.1` (`VERSION` `0.2.0`): deadline-first `queue<T>::put_in` normalization and new `mthread.sync` primitives (`rw_lock`, `latch`, `barrier`, `sharded_counter`).
+Wave 1A `v0.2.0` (`VERSION` `0.2.0`): includes `v0.2.0-alpha.1` (deadline-first `queue<T>::put_in` + `rw_lock`, `latch`, `barrier`, `sharded_counter`) and `v0.2.0-beta.1` (work-stealing scheduler, thread affinity, `mthread.diag:stacktrace`, shared GenMC harnesses, TLA+ specs, and scaling benchmark).
 
 ### Added
+- `mthread.exec`: Chase-Lev work-stealing deque (`detail_chase_lev.hpp`, Lê et al. 2013 `seq_cst` fence in `pop()`), 3-hop LIFO fast-slot (capped at 3 consecutive pops), sharded priority injection lanes with `100ms` / `250ms` aging, 3-stage spin/yield/park two-phase `eventcount` (`detail_eventcount.hpp`, `<= 24h` Android Bionic park cap), `xoshiro128++` victim selection, and GMF-quarantined `detail_affinity.cpp` (best-effort `sched_setaffinity(gettid(), ...)` on Android, `pthread_setaffinity_np` on Linux + optional `libnuma`, `SetThreadGroupAffinity` on Windows).
+- `mthread.diag:stacktrace` + GMF-quarantined `detail_stacktrace.cpp`: `stack_frame`, `stacktrace::is_supported()`, `stacktrace::capture(skip, max_depth)`, and `std::formatter<stack_frame>` / `std::formatter<stacktrace>`, using `std::stacktrace` when available, `_Unwind_Backtrace` (`<unwind.h>`) + `dladdr()` (`<dlfcn.h>`) on Android API 24+/Linux/macOS, `CaptureStackBackTrace` on Windows, or empty stub fallback.
+- `cmake/PlatformBackends.cmake` probes `MTHREAD_HAS_UNWIND_BACKTRACE`, `MTHREAD_HAS_DLADDR`, and `MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE`; `cmake/FeatureOptions.cmake` passes `-funwind-tables` under `MTHREAD_NO_EXCEPTIONS=ON` only when `MTHREAD_ENABLE_DIAG` and `MTHREAD_HAS_UNWIND_BACKTRACE` are active without `std::stacktrace`.
+- `specs/{chase_lev_deque,eventcount}.tla`, shared-header weak-memory litmus tests (`tests/model_check/litmus_{chase_lev,eventcount}.cpp`), and `benchmarks/bench_pool_scaling.cpp` (`MTHREAD_BUILD_BENCHMARKS=ON`).
 - `mthread.sync:rw_lock`: move-only writer-preferring `rw_lock` with `read_guard` and `write_guard`, full writer+reader owner tracking (`MTHREAD_REQUIRE` on `hold()` / `hold_shared()` self-re-entry, `errc::misuse` on fallible overloads, `std::nullopt` on `try_hold()` / `try_hold_shared()`), and cross-thread `read_guard` release support.
 - `mthread.sync:latch`: move-only single-use `latch` (`latch(expected)`, `latch::create(expected)`, `count_down(n)`, `await()`, `await_in()`).
 - `mthread.sync:barrier`: move-only reusable multi-phase `barrier` (`barrier(expected)`, `barrier::create(expected)`, `arrive_and_await()`, `arrive_and_await_in()`) with arrival-count restoration on timeout or cancellation.

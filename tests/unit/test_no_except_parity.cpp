@@ -242,6 +242,14 @@ int main() {
 #if MTHREAD_ENABLE_DIAG
     const auto formatted = std::format("{}", mthread::error{mthread::errc::timed_out});
     MTHREAD_ASSERT(formatted == "timed out");
+    const bool st_supported = mthread::stacktrace::is_supported();
+    const auto trace = mthread::stacktrace::capture(0, 8);
+    MTHREAD_ASSERT(trace.empty() == (trace.size() == 0));
+    if (st_supported) {
+        const auto trace_text = std::format("{}", trace);
+        MTHREAD_ASSERT(trace.empty() || !trace_text.empty());
+    }
+    MTHREAD_ASSERT(mthread::stacktrace::capture(0, 0).empty());
 #endif
 
 #if !defined(MTHREAD_PARITY_HAS_SANITIZER)

@@ -36,6 +36,7 @@ if sys.version_info < (3, 10):
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BUILD_DIR = REPO_ROOT / "build" / "dev"
 DEFAULT_NO_EXCEPT_BUILD_DIR = REPO_ROOT / "build" / "no-except"
+DEFAULT_BENCH_BUILD_DIR = REPO_ROOT / "build" / "bench"
 CPP_EXTENSIONS = {".cpp", ".cc", ".cxx"}
 SKIP_DIRS = {"build", "_deps", ".git", ".cache", ".venv", "compile_fail"}
 
@@ -313,6 +314,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="Build directory for no-except sources (default: build/no-except).",
     )
     parser.add_argument(
+        "--bench-build-dir",
+        type=Path,
+        default=DEFAULT_BENCH_BUILD_DIR,
+        help="Build directory for benchmark sources (default: build/bench).",
+    )
+    parser.add_argument(
         "files",
         nargs="*",
         type=Path,
@@ -351,6 +358,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.no_except_build_dir.is_absolute()
         else REPO_ROOT / args.no_except_build_dir
     ).resolve()
+    bench_dir = (
+        args.bench_build_dir
+        if args.bench_build_dir.is_absolute()
+        else REPO_ROOT / args.bench_build_dir
+    ).resolve()
 
     if args.files:
         targets = [(f if f.is_absolute() else Path.cwd() / f).resolve() for f in args.files]
@@ -367,6 +379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     primary_db = load_compile_db_files(primary_dir)
     no_except_db = load_compile_db_files(no_except_dir)
+    bench_db = load_compile_db_files(bench_dir)
 
     routed: list[tuple[Path, Path]] = []
     used_build_dirs: set[Path] = set()
@@ -377,6 +390,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif f in no_except_db or "no_except" in f.name:
             routed.append((f, no_except_dir))
             used_build_dirs.add(no_except_dir)
+        elif f in bench_db or "benchmarks" in f.parts:
+            routed.append((f, bench_dir))
+            used_build_dirs.add(bench_dir)
         else:
             routed.append((f, primary_dir))
             used_build_dirs.add(primary_dir)
