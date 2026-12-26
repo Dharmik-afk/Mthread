@@ -597,6 +597,40 @@ TEST("work-stealing pool handles nested fan-out, deque growth, and LIFO non-star
     EXPECT(chain_done.await_in(2s).has_value());
     EXPECT_EQ(external_seen_at_hop.load(std::memory_order_relaxed), 4);
     EXPECT(single.close().has_value());
+
+    // Priority-aware LIFO spill: keeping high-priority item in fast-slot when normal arrives.
+    mthread::worker_pool prio_pool{1, {.affinity = mthread::affinity_policy::none}};
+    std::vector<int> spill_order;
+    mthread::latch spill_done{2};
+    std::optional<mthread::task<void>> held_hi;
+    auto spill_parent = prio_pool.run([&] {
+        held_hi.emplace(prio_pool.run(mthread::priority::high, [&] {
+            spill_order.push_back(1);
+            spill_done.count_down();
+        }));
+        EXPECT(prio_pool
+                   .post([&] {
+                       spill_order.push_back(2);
+                       spill_done.count_down();
+                   })
+                   .has_value());
+    });
+    EXPECT(spill_done.await_in(2s).has_value());
+    EXPECT(spill_parent.get().has_value());
+    REQUIRE(held_hi.has_value());
+    if (held_hi.has_value()) {
+        EXPECT(held_hi->get().has_value());
+    }
+    REQUIRE_EQ(spill_order.size(), std::size_t{2});
+    EXPECT_EQ(spill_order[0], 1);
+    EXPECT_EQ(spill_order[1], 2);
+
+    // Opt-in round-robin affinity pool works cleanly.
+    auto pinned_res =
+        mthread::worker_pool::create(2, {.affinity = mthread::affinity_policy::round_robin});
+    REQUIRE(pinned_res.has_value());
+    auto pinned_task = pinned_res->run([] { return 99; });
+    EXPECT_EQ(pinned_task.get().value_or(0), 99);
 }
 
 SUITE_END()

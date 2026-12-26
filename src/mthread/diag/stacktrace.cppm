@@ -11,6 +11,7 @@ struct stack_frame {
     std::uintptr_t address{0};
     std::size_t offset{0};
     std::string symbol{};
+    std::string module{};
 };
 
 class stacktrace {
@@ -20,6 +21,8 @@ public:
         : frames_(std::move(frames)) {}
 
     [[nodiscard]] static MTHREAD_DIAG_API bool is_supported() noexcept;
+    [[nodiscard]] static MTHREAD_DIAG_API std::size_t
+    capture_addresses(std::span<std::uintptr_t> out, std::size_t skip = 0) noexcept;
     [[nodiscard]] static MTHREAD_DIAG_API stacktrace capture(std::size_t skip = 0,
                                                              std::size_t max_depth = 64) noexcept;
 

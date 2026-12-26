@@ -75,7 +75,7 @@ Mthread/
 │       │   ├── limit.cppm                 # mthread.sync:limit (move-only limit, limit_guard)
 │       │   ├── latch.cppm                 # mthread.sync:latch (move-only single-use latch)
 │       │   ├── barrier.cppm               # mthread.sync:barrier (move-only reusable barrier)
-│       │   ├── sharded_counter.cppm       # mthread.sync:sharded_counter (64-shard cache-aligned counter)
+│       │   ├── sharded_counter.cppm       # mthread.sync:sharded_counter (hardware-sized cache-aligned counter + take())
 │       │   ├── queue.cppm                 # mthread.sync:queue (move-only bounded queue<T>, sole MPMC name)
 │       │   ├── event.cppm                 # mthread.sync:event (move-only manual-reset event)
 │       │   └── [Planned]                  # v0.3.0: spsc_queue, oneshot, watch
@@ -94,8 +94,8 @@ Mthread/
 │       ├── diag/                          # mthread.diag (diagnostics & formatters)
 │       │   ├── diag.cppm                  # export module mthread.diag;
 │       │   ├── diag.cpp                   # diag_abi_version()
-│       │   ├── stacktrace.cppm            # mthread.diag:stacktrace (is_supported, capture)
-│       │   ├── detail_stacktrace.cpp      # GMF std::stacktrace / _Unwind_Backtrace+dladdr / CaptureStackBackTrace / stub
+│       │   ├── stacktrace.cppm            # mthread.diag:stacktrace (is_supported, capture_addresses, capture)
+│       │   ├── detail_stacktrace.cpp      # GMF std::stacktrace / _Unwind_Backtrace+dladdr+demangle / CaptureStackBackTrace / stub
 │       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
 │       │   └── [Planned]                  # v0.8.0: deadlock, metrics
 │       │
@@ -120,7 +120,8 @@ Mthread/
 │   │   └── test_no_except_parity.cpp
 │   ├── model_check/
 │   │   ├── litmus_chase_lev.cpp           # Shared-header Chase-Lev litmus (CTest + GenMC)
-│   │   └── litmus_eventcount.cpp          # Shared-header eventcount litmus (CTest + GenMC)
+│   │   ├── litmus_eventcount.cpp          # Shared-header eventcount litmus (CTest + GenMC)
+│   │   └── litmus_eventcount_multi.cpp    # Shared-header 2-consumer eventcount litmus (CTest + GenMC)
 │   ├── compile_fail/
 │   │   ├── CMakeLists.txt
 │   │   ├── compile_fail_cases.cpp

@@ -57,6 +57,8 @@ private:
     std::shared_ptr<sync::detail::rw_lock_state> state_;
 };
 
+// Move-only shared ownership guard. Moving a read_guard to another thread keeps the acquiring
+// thread recorded as owner until the moved guard releases.
 class [[nodiscard]] read_guard {
 public:
     inline read_guard() noexcept = default;

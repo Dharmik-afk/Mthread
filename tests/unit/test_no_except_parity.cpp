@@ -156,7 +156,8 @@ int main() {
     mthread::exec::detail::set_spawn_failure_countdown_for_test(-1);
 
     // Worker pool, post, and scopes
-    auto pool = mthread::worker_pool::create(2).value();
+    auto pool = mthread::worker_pool::create(2, {.affinity = mthread::affinity_policy::round_robin})
+                    .value();
     MTHREAD_ASSERT(pool.threads() == 2);
     auto p_task = pool.run(mthread::priority::high, [] { return 10; });
     MTHREAD_ASSERT(p_task.get().value_or(0) == 10);
@@ -221,17 +222,21 @@ int main() {
     }
 
     auto lat = mthread::latch::create(1).value();
+    MTHREAD_ASSERT(!lat.try_await());
     MTHREAD_ASSERT(lat.await_in(1ms).error() == mthread::errc::timed_out);
-    lat.count_down();
-    MTHREAD_ASSERT(lat.await().has_value());
+    MTHREAD_ASSERT(lat.arrive_and_await_in(0ms).has_value());
+    MTHREAD_ASSERT(lat.try_await());
 
-    auto bar = mthread::barrier::create(1).value();
+    auto bar = mthread::barrier::create(2).value();
+    bar.arrive_and_drop();
     MTHREAD_ASSERT(bar.arrive_and_await_in(1ms).has_value());
 
     mthread::sharded_counter sc;
     sc.add(3);
     sc.add(-1);
     MTHREAD_ASSERT(sc.load() == 2);
+    MTHREAD_ASSERT(sc.take() == 2);
+    MTHREAD_ASSERT(sc.load() == 0);
 
     mthread::event ev;
     MTHREAD_ASSERT(ev.await_in(1ms).error() == mthread::errc::timed_out);
@@ -244,10 +249,18 @@ int main() {
     MTHREAD_ASSERT(formatted == "timed out");
     const bool st_supported = mthread::stacktrace::is_supported();
     const auto trace = mthread::stacktrace::capture(0, 8);
+    std::array<std::uintptr_t, 8> raw_pcs{};
+    const std::size_t raw_count = mthread::stacktrace::capture_addresses(raw_pcs);
     MTHREAD_ASSERT(trace.empty() == (trace.size() == 0));
     if (st_supported) {
+        MTHREAD_ASSERT(!trace.empty());
+        MTHREAD_ASSERT(raw_count > 0);
         const auto trace_text = std::format("{}", trace);
-        MTHREAD_ASSERT(trace.empty() || !trace_text.empty());
+        MTHREAD_ASSERT(!trace_text.empty());
+        MTHREAD_ASSERT(!trace_text.ends_with('\n'));
+    } else {
+        MTHREAD_ASSERT(trace.empty());
+        MTHREAD_ASSERT(raw_count == 0);
     }
     MTHREAD_ASSERT(mthread::stacktrace::capture(0, 0).empty());
 #endif

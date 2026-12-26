@@ -22,6 +22,15 @@ enum class priority : std::uint8_t {
     high = 2,
 };
 
+enum class affinity_policy : std::uint8_t {
+    none,
+    round_robin,
+};
+
+struct pool_options {
+    affinity_policy affinity{affinity_policy::none};
+};
+
 } // namespace mthread
 
 export namespace mthread::exec::detail {
@@ -33,7 +42,7 @@ enum class shutdown_mode : std::uint8_t {
 };
 
 [[nodiscard]] MTHREAD_EXEC_API std::shared_ptr<pool_shared>
-create_pool_shared(std::size_t requested_threads, bool allow_partial);
+create_pool_shared(std::size_t requested_threads, bool allow_partial, pool_options opts = {});
 
 [[nodiscard]] MTHREAD_EXEC_API bool is_pool_open(const pool_shared& pool) noexcept;
 [[nodiscard]] MTHREAD_EXEC_API error pool_closed_error(pool_shared& pool) noexcept;
@@ -70,8 +79,9 @@ public:
     inline worker_pool()
         : worker_pool(std::max<std::size_t>(1, std::thread::hardware_concurrency())) {}
 
-    explicit inline worker_pool(std::size_t threads)
-        : shared_(exec::detail::create_pool_shared(std::max<std::size_t>(1, threads), true)) {}
+    explicit inline worker_pool(std::size_t threads, pool_options opts = {})
+        : shared_(exec::detail::create_pool_shared(std::max<std::size_t>(1, threads), true, opts)) {
+    }
 
     inline ~worker_pool() noexcept {
         if (shared_) {
@@ -95,11 +105,12 @@ public:
         return *this;
     }
 
-    [[nodiscard]] static inline result<worker_pool> create(std::size_t threads) {
+    [[nodiscard]] static inline result<worker_pool> create(std::size_t threads,
+                                                           pool_options opts = {}) {
         if (threads == 0) {
             return fail(errc::invalid_argument);
         }
-        auto shared = exec::detail::create_pool_shared(threads, false);
+        auto shared = exec::detail::create_pool_shared(threads, false, opts);
         if (!shared) {
             return fail(errc::resource_exhausted);
         }

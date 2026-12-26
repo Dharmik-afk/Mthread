@@ -90,6 +90,12 @@ int main(int argc, char** argv) {
         [[maybe_unused]] mthread::barrier bar{0};
         return 0;
     }
+    if (test_case == "barrier_drop_past_zero") {
+        mthread::barrier bar{1};
+        bar.arrive_and_drop();
+        bar.arrive_and_drop();
+        return 0;
+    }
     if (test_case == "moved_from_rw_lock") {
         mthread::rw_lock a;
         auto b = std::move(a);

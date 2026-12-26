@@ -29,10 +29,19 @@ public:
 
     MTHREAD_SYNC_API void count_down(std::ptrdiff_t n = 1) noexcept;
 
+    [[nodiscard]] MTHREAD_SYNC_API bool try_await() const noexcept;
+
     [[nodiscard]] inline result<void> await(const stop_token& tok = {}) {
         return await_in(deadline::never(), tok);
     }
     [[nodiscard]] MTHREAD_SYNC_API result<void> await_in(deadline d, const stop_token& tok = {});
+
+    [[nodiscard]] inline result<void> arrive_and_await(std::ptrdiff_t n = 1,
+                                                       const stop_token& tok = {}) {
+        return arrive_and_await_in(deadline::never(), n, tok);
+    }
+    [[nodiscard]] MTHREAD_SYNC_API result<void>
+    arrive_and_await_in(deadline d, std::ptrdiff_t n = 1, const stop_token& tok = {});
 
 private:
     explicit inline latch(std::shared_ptr<sync::detail::latch_state> state) noexcept

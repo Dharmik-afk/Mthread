@@ -431,6 +431,36 @@ TEST("rw_lock is writer-preferring, enforces re-entry misuse, and supports cross
     }
     EXPECT(rw.hold_in(0ms, stopped.token()).has_value());
     EXPECT(rw.hold_shared_in(0ms, stopped.token()).has_value());
+
+    // More than 8 concurrent readers exercise inline -> overflow promotion and backfill.
+    constexpr int reader_count = 12;
+    mthread::latch all_holding{reader_count};
+    mthread::event release_first;
+    mthread::event release_rest;
+    std::vector<std::thread> readers;
+    readers.reserve(reader_count);
+    for (int i = 0; i < reader_count; ++i) {
+        readers.emplace_back([&, i] {
+            auto rg = rw.hold_shared();
+            all_holding.count_down();
+            if (i < 4) {
+                EXPECT(release_first.await().has_value());
+            } else {
+                EXPECT(release_rest.await().has_value());
+            }
+            rg.release();
+        });
+    }
+    EXPECT(all_holding.await_in(2s).has_value());
+    EXPECT_FALSE(rw.try_hold().has_value());
+    release_first.set();
+    std::this_thread::sleep_for(5ms);
+    EXPECT_FALSE(rw.try_hold().has_value());
+    release_rest.set();
+    for (auto& t : readers) {
+        t.join();
+    }
+    EXPECT(rw.try_hold().has_value());
 }
 
 TEST("latch validates input, fans in count_down, and honors timeout/stop/completion rules") {
@@ -469,6 +499,15 @@ TEST("latch validates input, fans in count_down, and honors timeout/stop/complet
     w1.join();
     w2.join();
     EXPECT_EQ(arrived.load(std::memory_order_relaxed), 2);
+    EXPECT(lat.try_await());
+
+    // arrive_and_await / arrive_and_await_in: completion wins when final decrement hits zero.
+    auto arr_lat = mthread::latch::create(2).value();
+    EXPECT_FALSE(arr_lat.try_await());
+    EXPECT((arr_lat.arrive_and_await_in(5ms, 1).error() == mthread::errc::timed_out));
+    EXPECT(arr_lat.arrive_and_await_in(0ms, 1, stopped.token()).has_value());
+    EXPECT(arr_lat.try_await());
+    EXPECT(arr_lat.arrive_and_await(0).has_value());
 }
 
 TEST("barrier supports multi-phase reuse and restores phase count on timeout or cancel") {
@@ -507,6 +546,18 @@ TEST("barrier supports multi-phase reuse and restores phase count on timeout or 
         t.join();
     }
     EXPECT_EQ(phase_total.load(std::memory_order_relaxed), 15);
+
+    // arrive_and_drop reduces participant count for current and future phases.
+    auto drop_bar = mthread::barrier::create(3).value();
+    std::thread p1([&] { EXPECT(drop_bar.arrive_and_await_in(500ms).has_value()); });
+    std::thread p2([&] { EXPECT(drop_bar.arrive_and_await_in(500ms).has_value()); });
+    std::this_thread::sleep_for(5ms);
+    drop_bar.arrive_and_drop();
+    p1.join();
+    p2.join();
+    // Now expected == 2; dropping to 1 allows a single caller to pass immediately.
+    drop_bar.arrive_and_drop();
+    EXPECT(drop_bar.arrive_and_await_in(0ms, stopped.token()).has_value());
 }
 
 TEST("sharded_counter aggregates concurrent deltas and supports move transfer") {
@@ -529,6 +580,8 @@ TEST("sharded_counter aggregates concurrent deltas and supports move transfer") 
     auto moved = std::move(counter);
     moved.add(10);
     EXPECT_EQ(moved.load(), std::int64_t{2010});
+    EXPECT_EQ(moved.take(), std::int64_t{2010});
+    EXPECT_EQ(moved.load(), std::int64_t{0});
 }
 
 SUITE_END()

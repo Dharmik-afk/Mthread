@@ -11,6 +11,7 @@ set(MTHREAD_HAS_IOCP 0)
 set(MTHREAD_HAS_LIBNUMA 0)
 set(MTHREAD_HAS_UNWIND_BACKTRACE 0)
 set(MTHREAD_HAS_DLADDR 0)
+set(MTHREAD_HAS_CXXABI 0)
 set(MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE 0)
 
 if(WIN32)
@@ -62,6 +63,21 @@ else()
     set(CMAKE_REQUIRED_LIBRARIES "${_mthread_saved_libs}")
     if(_mthread_has_dladdr)
         set(MTHREAD_HAS_DLADDR 1)
+    endif()
+
+    check_cxx_source_compiles(
+        "#include <cstdlib>
+        #include <cxxabi.h>
+        int main() {
+            int status = 0;
+            char* demangled = abi::__cxa_demangle(\"_Z3foov\", nullptr, nullptr, &status);
+            std::free(demangled);
+            return status == 9999 ? 1 : 0;
+        }"
+        _mthread_has_cxxabi
+    )
+    if(_mthread_has_cxxabi)
+        set(MTHREAD_HAS_CXXABI 1)
     endif()
 
     if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "FreeBSD|OpenBSD|NetBSD|DragonFly")

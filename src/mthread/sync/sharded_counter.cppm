@@ -26,7 +26,10 @@ public:
     inline sharded_counter& operator=(sharded_counter&&) noexcept = default;
 
     MTHREAD_SYNC_API void add(std::int64_t delta = 1) noexcept;
+    // Eventually consistent relaxed sum across shards.
     [[nodiscard]] MTHREAD_SYNC_API std::int64_t load() const noexcept;
+    // Eventually consistent relaxed sum-and-reset across shards (useful for metrics flushing).
+    [[nodiscard]] MTHREAD_SYNC_API std::int64_t take() noexcept;
 
 private:
     std::shared_ptr<sync::detail::sharded_counter_state> state_;

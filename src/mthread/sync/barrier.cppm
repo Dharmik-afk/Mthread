@@ -14,6 +14,8 @@ struct barrier_state;
 
 export namespace mthread {
 
+// Reusable multi-phase barrier. Expects at most `expected` concurrent callers per phase.
+// Calling arrive_and_drop() after `expected` reaches 0 terminates via MTHREAD_REQUIRE.
 class barrier {
 public:
     explicit MTHREAD_SYNC_API barrier(std::ptrdiff_t expected);
@@ -26,6 +28,8 @@ public:
     inline barrier& operator=(barrier&&) noexcept = default;
 
     [[nodiscard]] static MTHREAD_SYNC_API result<barrier> create(std::ptrdiff_t expected);
+
+    MTHREAD_SYNC_API void arrive_and_drop() noexcept;
 
     [[nodiscard]] inline result<void> arrive_and_await(const stop_token& tok = {}) {
         return arrive_and_await_in(deadline::never(), tok);

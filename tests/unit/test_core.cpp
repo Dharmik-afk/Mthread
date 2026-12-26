@@ -382,12 +382,17 @@ TEST("mthread.diag formatters format reworked public types") {
     const auto empty_trace = mthread::stacktrace::capture(0, 0);
     EXPECT(empty_trace.empty());
 
+    std::array<std::uintptr_t, 8> raw_pcs{};
+    const std::size_t raw_count = mthread::stacktrace::capture_addresses(raw_pcs);
     const auto trace = mthread::stacktrace::capture(0, 16);
     if (mthread::stacktrace::is_supported()) {
+        EXPECT_GT(raw_count, std::size_t{0});
         EXPECT_FALSE(trace.empty());
         const auto text = std::format("{}", trace);
         EXPECT_FALSE(text.empty());
+        EXPECT_FALSE(text.ends_with('\n'));
     } else {
+        EXPECT_EQ(raw_count, std::size_t{0});
         EXPECT(trace.empty());
     }
 }

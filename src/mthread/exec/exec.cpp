@@ -77,6 +77,7 @@ struct xoshiro128pp {
 };
 
 struct alignas(cache_line_size) injection_shard {
+    std::atomic<std::size_t> count{0};
     std::mutex mtx;
     std::array<std::deque<work_item*>, 3> lanes;
 };
@@ -145,6 +146,7 @@ struct alignas(cache_line_size) pool_shared {
     std::mutex mtx;
     pool_state state{pool_state::open};
     error init_error{};
+    pool_options opts{};
     std::size_t requested_count{0};
     std::size_t spawned_count{0};
     std::size_t shard_count{1};
@@ -168,8 +170,8 @@ struct alignas(cache_line_size) pool_shared {
     cache_aligned<std::atomic<std::uint64_t>> next_seq{1};
     cache_aligned<std::atomic<std::size_t>> next_shard{0};
 
-    explicit pool_shared(std::size_t requested)
-        : requested_count(requested),
+    explicit pool_shared(std::size_t requested, pool_options options)
+        : opts(options), requested_count(requested),
           shard_count(std::bit_ceil(std::clamp<std::size_t>(requested, 1, 8))),
           shard_mask(shard_count - 1),
           workers(std::make_unique<worker_slot[]>(std::max<std::size_t>(1, requested))),
@@ -229,6 +231,7 @@ struct alignas(cache_line_size) pool_shared {
         auto& shard = shards[shard_idx & shard_mask];
         std::scoped_lock slk(shard.mtx);
         shard.lanes[static_cast<std::size_t>(item->prio)].push_back(item);
+        shard.count.fetch_add(1, std::memory_order_release);
     }
 
     void drain_worker_local(std::size_t worker_index) noexcept {
@@ -284,9 +287,14 @@ struct alignas(cache_line_size) pool_shared {
         }
 
         if (!ready_batch.empty()) {
-            for (work_item* w : ready_batch) {
-                const std::size_t idx = next_shard.value.fetch_add(1, std::memory_order_relaxed);
-                push_injection(w, idx);
+            const std::size_t idx = next_shard.value.fetch_add(1, std::memory_order_relaxed);
+            auto& shard = shards[idx & shard_mask];
+            {
+                std::scoped_lock slk(shard.mtx);
+                for (work_item* w : ready_batch) {
+                    shard.lanes[static_cast<std::size_t>(w->prio)].push_back(w);
+                }
+                shard.count.fetch_add(ready_batch.size(), std::memory_order_release);
             }
             park_ec.notify(ready_batch.size() > 1);
         }
@@ -307,16 +315,23 @@ struct alignas(cache_line_size) pool_shared {
     }
 
     [[nodiscard]] work_item* pop_best_injection(time_point now, std::size_t start_shard) {
+        if (queued_count.value.load(std::memory_order_acquire) == 0) {
+            return nullptr;
+        }
         std::size_t best_shard = shard_count;
         std::size_t best_lane = 0;
         int best_prio = -1;
         std::uint64_t best_seq = std::numeric_limits<std::uint64_t>::max();
 
-        // Two-pass scan across shards: first find the highest aged priority + earliest seq without
-        // holding multiple shard locks simultaneously; then re-lock only the winning shard.
+        // Two-pass scan across non-empty shards: skip empty shards lock-free, find the highest
+        // aged priority + earliest seq without holding multiple shard locks simultaneously, then
+        // re-lock only the winning shard.
         for (std::size_t off = 0; off < shard_count; ++off) {
             const std::size_t s = (start_shard + off) & shard_mask;
             auto& shard = shards[s];
+            if (shard.count.load(std::memory_order_acquire) == 0) {
+                continue;
+            }
             std::scoped_lock slk(shard.mtx);
             for (std::size_t lane = 0; lane < 3; ++lane) {
                 if (shard.lanes[lane].empty()) {
@@ -340,6 +355,7 @@ struct alignas(cache_line_size) pool_shared {
                 shard.lanes[best_lane].front()->seq == best_seq) {
                 work_item* out = shard.lanes[best_lane].front();
                 shard.lanes[best_lane].pop_front();
+                shard.count.fetch_sub(1, std::memory_order_relaxed);
                 return out;
             }
             // Fallback: grab highest-priority available item from the shard if the winning item was
@@ -348,6 +364,7 @@ struct alignas(cache_line_size) pool_shared {
                 if (!shard.lanes[lane].empty()) {
                     work_item* out = shard.lanes[lane].front();
                     shard.lanes[lane].pop_front();
+                    shard.count.fetch_sub(1, std::memory_order_relaxed);
                     return out;
                 }
             }
@@ -357,11 +374,15 @@ struct alignas(cache_line_size) pool_shared {
         for (std::size_t off = 0; off < shard_count; ++off) {
             const std::size_t s = (start_shard + off) & shard_mask;
             auto& shard = shards[s];
+            if (shard.count.load(std::memory_order_acquire) == 0) {
+                continue;
+            }
             std::scoped_lock slk(shard.mtx);
             for (std::size_t lane = 3; lane-- > 0;) {
                 if (!shard.lanes[lane].empty()) {
                     work_item* out = shard.lanes[lane].front();
                     shard.lanes[lane].pop_front();
+                    shard.count.fetch_sub(1, std::memory_order_relaxed);
                     return out;
                 }
             }
@@ -444,7 +465,7 @@ struct alignas(cache_line_size) pool_shared {
         try {
 #endif
             active_worker_guard ctx_guard(this, worker_index);
-            if (requested_count > 1) {
+            if (opts.affinity == affinity_policy::round_robin && requested_count > 1) {
                 (void)set_current_thread_affinity(worker_index);
             }
             {
@@ -697,12 +718,13 @@ struct alignas(cache_line_size) pool_shared {
             for (std::size_t s = 0; s < shard_count; ++s) {
                 auto& shard = shards[s];
                 std::scoped_lock slk(shard.mtx);
+                std::size_t shard_drained = 0;
                 for (auto& lane : shard.lanes) {
                     if (immediate_stop) {
                         while (!lane.empty()) {
                             cancelled_items.push_back(lane.front());
                             lane.pop_front();
-                            ++drained_queued;
+                            ++shard_drained;
                         }
                     } else {
                         for (work_item* w : lane) {
@@ -711,6 +733,10 @@ struct alignas(cache_line_size) pool_shared {
                             }
                         }
                     }
+                }
+                if (shard_drained > 0) {
+                    shard.count.fetch_sub(shard_drained, std::memory_order_relaxed);
+                    drained_queued += shard_drained;
                 }
             }
             if (drained_queued > 0) {
@@ -917,9 +943,10 @@ result<void> scope_join_and_finish(scope_state& state, bool cancel_first) noexce
     return ok();
 }
 
-std::shared_ptr<pool_shared> create_pool_shared(std::size_t requested_threads, bool allow_partial) {
+std::shared_ptr<pool_shared> create_pool_shared(std::size_t requested_threads, bool allow_partial,
+                                                pool_options opts) {
     const std::size_t target = std::max<std::size_t>(1, requested_threads);
-    auto shared = std::make_shared<pool_shared>(target);
+    auto shared = std::make_shared<pool_shared>(target, opts);
     std::size_t spawned = 0;
     {
         std::scoped_lock lk(shared->mtx);
@@ -1018,7 +1045,15 @@ result<void> enqueue_ready(const std::shared_ptr<pool_shared>& pool, priority pr
             slot.lifo_slot = item;
             return ok();
         }
-        work_item* spilled = std::exchange(slot.lifo_slot, item);
+        // Keep the higher-priority item in the LIFO fast-slot; spill the lower-priority one.
+        work_item* existing = slot.lifo_slot;
+        work_item* keep_in_lifo = item;
+        work_item* spilled = existing;
+        if (static_cast<int>(existing->prio) > static_cast<int>(item->prio)) {
+            keep_in_lifo = existing;
+            spilled = item;
+        }
+        slot.lifo_slot = keep_in_lifo;
         if (slot.deque.push(spilled)) {
             pool->park_ec.notify(false);
             return ok();
@@ -1041,6 +1076,7 @@ result<void> enqueue_ready(const std::shared_ptr<pool_shared>& pool, priority pr
             rejected = true;
         } else {
             shard.lanes[static_cast<std::size_t>(item->prio)].push_back(item);
+            shard.count.fetch_add(1, std::memory_order_release);
         }
     }
     if (rejected) {
@@ -1124,6 +1160,7 @@ result<void> enqueue_repeating(const std::shared_ptr<pool_shared>& pool, duratio
                 rejected = true;
             } else {
                 shard.lanes[static_cast<std::size_t>(item->prio)].push_back(item);
+                shard.count.fetch_add(1, std::memory_order_release);
             }
         }
         if (rejected) {

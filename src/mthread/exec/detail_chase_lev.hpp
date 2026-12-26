@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <new>
 #include <type_traits>
 
@@ -90,6 +91,9 @@ template <typename T> class chase_lev_deque {
 
 #if !defined(MTHREAD_MODEL_CHECK)
     ring_buffer* grow(ring_buffer* old_buf, std::int64_t b, std::int64_t t) noexcept {
+        if (old_buf->capacity > (std::numeric_limits<std::int64_t>::max() / 2)) {
+            return nullptr;
+        }
         ring_buffer* next = ring_buffer::create(old_buf->capacity * 2);
         if (next == nullptr) {
             return nullptr;

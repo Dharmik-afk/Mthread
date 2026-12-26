@@ -104,9 +104,6 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     if (chosen_cpu < 0) {
         return false;
     }
-#if defined(MTHREAD_HAS_LIBNUMA) && MTHREAD_HAS_LIBNUMA
-    (void)numa_available();
-#endif
     cpu_set_t target{};
     CPU_ZERO(&target);
     CPU_SET(chosen_cpu, &target);

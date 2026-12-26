@@ -117,6 +117,13 @@ template <> struct formatter<mthread::stack_frame, char> {
         if (!frame.symbol.empty()) {
             return format_to(ctx.out(), "{}+0x{:x}", frame.symbol, frame.offset);
         }
+        if (!frame.module.empty()) {
+            const std::string_view mod{frame.module};
+            const std::size_t slash = mod.find_last_of("/\\");
+            const std::string_view base =
+                (slash == std::string_view::npos) ? mod : mod.substr(slash + 1);
+            return format_to(ctx.out(), "{}+0x{:x}", base, frame.address);
+        }
         return format_to(ctx.out(), "0x{:x}", frame.address);
     }
 };
@@ -128,7 +135,10 @@ template <> struct formatter<mthread::stacktrace, char> {
     auto format(const mthread::stacktrace& trace, FormatContext& ctx) const {
         auto out = ctx.out();
         for (std::size_t i = 0; i < trace.size(); ++i) {
-            out = format_to(out, "#{}: {}\n", i, trace[i]);
+            if (i > 0) {
+                out = format_to(out, "\n");
+            }
+            out = format_to(out, "#{}: {}", i, trace[i]);
         }
         return out;
     }

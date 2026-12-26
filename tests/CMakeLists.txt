@@ -80,6 +80,7 @@ foreach(_death_case IN ITEMS
     latch_negative
     latch_over_countdown
     barrier_zero
+    barrier_drop_past_zero
     moved_from_rw_lock
     moved_from_sharded_counter
 )
@@ -148,6 +149,21 @@ endif()
 add_test(NAME mthread.model_check.eventcount COMMAND mthread_litmus_eventcount)
 if(MTHREAD_TEST_ENV)
     set_tests_properties(mthread.model_check.eventcount PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
+endif()
+
+add_executable(mthread_litmus_eventcount_multi model_check/litmus_eventcount_multi.cpp)
+target_compile_features(mthread_litmus_eventcount_multi PRIVATE cxx_std_23)
+mthread_apply_warnings(mthread_litmus_eventcount_multi)
+mthread_apply_sanitizers(mthread_litmus_eventcount_multi)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)
+    target_link_libraries(mthread_litmus_eventcount_multi PRIVATE Threads::Threads)
+endif()
+add_test(NAME mthread.model_check.eventcount_multi COMMAND mthread_litmus_eventcount_multi)
+if(MTHREAD_TEST_ENV)
+    set_tests_properties(mthread.model_check.eventcount_multi PROPERTIES
+        ENVIRONMENT "${MTHREAD_TEST_ENV}"
+    )
 endif()
 
 add_subdirectory(compile_fail)

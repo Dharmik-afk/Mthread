@@ -34,19 +34,23 @@ struct event_state {
 };
 
 struct rw_lock_state {
+    static constexpr std::size_t inline_reader_cap = 8;
+
     std::mutex mtx;
     std::condition_variable cv_readers;
     std::condition_variable cv_writers;
     bool writer_active{false};
     std::thread::id writer_owner{};
     std::size_t waiting_writers{0};
-    std::vector<std::thread::id> active_readers;
+    std::array<std::thread::id, inline_reader_cap> inline_readers{};
+    std::size_t inline_count{0};
+    std::vector<std::thread::id> overflow_readers;
 };
 
 struct latch_state {
     std::mutex mtx;
     std::condition_variable cv;
-    std::ptrdiff_t counter{0};
+    std::atomic<std::ptrdiff_t> counter{0};
 
     explicit latch_state(std::ptrdiff_t expected) noexcept : counter(expected) {}
 };
@@ -61,24 +65,91 @@ struct barrier_state {
     explicit barrier_state(std::ptrdiff_t count) noexcept : expected(count), remaining(count) {}
 };
 
-inline constexpr std::size_t sharded_counter_shards = 64;
+std::size_t compute_shard_count() noexcept {
+    const std::size_t hw = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    return std::bit_ceil(std::clamp<std::size_t>(hw, 4, 64));
+}
 
 struct sharded_counter_state {
-    std::array<cache_aligned<std::atomic<std::int64_t>>, sharded_counter_shards> shards{};
+    std::size_t shard_count;
+    std::size_t shard_mask;
+    std::unique_ptr<cache_aligned<std::atomic<std::int64_t>>[]> shards;
+
+    sharded_counter_state()
+        : shard_count(compute_shard_count()), shard_mask(shard_count - 1),
+          shards(std::make_unique<cache_aligned<std::atomic<std::int64_t>>[]>(shard_count)) {}
 };
+
+[[nodiscard]] bool has_readers_locked(const rw_lock_state& state) noexcept {
+    return state.inline_count > 0 || !state.overflow_readers.empty();
+}
+
+void add_reader_locked(rw_lock_state& state, std::thread::id owner) {
+    if (state.inline_count < rw_lock_state::inline_reader_cap) {
+        state.inline_readers[state.inline_count++] = owner;
+    } else {
+        state.overflow_readers.push_back(owner);
+    }
+}
+
+void remove_reader_locked(rw_lock_state& state, std::thread::id owner) noexcept {
+    for (std::size_t i = 0; i < state.inline_count; ++i) {
+        if (state.inline_readers[i] == owner) {
+            if (!state.overflow_readers.empty()) {
+                state.inline_readers[i] = state.overflow_readers.back();
+                state.overflow_readers.pop_back();
+            } else {
+                state.inline_readers[i] = state.inline_readers[--state.inline_count];
+                state.inline_readers[state.inline_count] = {};
+            }
+            return;
+        }
+    }
+    auto it = std::ranges::find(state.overflow_readers, owner);
+    MTHREAD_REQUIRE(it != state.overflow_readers.end());
+    *it = state.overflow_readers.back();
+    state.overflow_readers.pop_back();
+}
 
 bool has_rw_owner_locked(const rw_lock_state& state, std::thread::id me) noexcept {
     if (state.writer_active && state.writer_owner == me) {
         return true;
     }
-    return std::ranges::find(state.active_readers, me) != state.active_readers.end();
+    for (std::size_t i = 0; i < state.inline_count; ++i) {
+        if (state.inline_readers[i] == me) {
+            return true;
+        }
+    }
+    return std::ranges::find(state.overflow_readers, me) != state.overflow_readers.end();
 }
 
-std::size_t current_shard_index() noexcept {
+std::size_t current_shard_index(std::size_t shard_mask) noexcept {
     static std::atomic<std::size_t> next_idx{0};
-    thread_local const std::size_t idx =
-        next_idx.fetch_add(1, std::memory_order_relaxed) & (sharded_counter_shards - 1);
-    return idx;
+    thread_local const std::size_t raw_idx = next_idx.fetch_add(1, std::memory_order_relaxed);
+    return raw_idx & shard_mask;
+}
+
+bool decrement_latch_counter(latch_state& state, std::ptrdiff_t n) noexcept {
+    MTHREAD_REQUIRE(n >= 0);
+    std::ptrdiff_t cur = state.counter.load(std::memory_order_acquire);
+    for (;;) {
+        MTHREAD_REQUIRE(n <= cur);
+        if (n == 0) {
+            return false;
+        }
+        if (state.counter.compare_exchange_weak(cur, cur - n, std::memory_order_acq_rel,
+                                                std::memory_order_acquire)) {
+            if (cur == n) {
+                // Synchronize with await_in predicate check before notify_all().
+                {
+                    std::scoped_lock lk(state.mtx);
+                }
+                state.cv.notify_all();
+                return true;
+            }
+            return false;
+        }
+    }
 }
 
 void release_lock_state(const std::shared_ptr<lock_state>& state) noexcept {
@@ -130,11 +201,8 @@ void release_read_lock_state(const std::shared_ptr<rw_lock_state>& state,
     bool wake_writer = false;
     {
         std::scoped_lock lk(state->mtx);
-        auto it = std::ranges::find(state->active_readers, owner);
-        MTHREAD_REQUIRE(it != state->active_readers.end());
-        *it = state->active_readers.back();
-        state->active_readers.pop_back();
-        wake_writer = state->active_readers.empty() && state->waiting_writers > 0;
+        remove_reader_locked(*state, owner);
+        wake_writer = !has_readers_locked(*state) && state->waiting_writers > 0;
     }
     if (wake_writer) {
         state->cv_writers.notify_one();
@@ -295,7 +363,8 @@ write_guard rw_lock::hold() {
         const auto me = std::this_thread::get_id();
         MTHREAD_REQUIRE(!sync::detail::has_rw_owner_locked(*s, me));
         ++s->waiting_writers;
-        s->cv_writers.wait(lk, [&] { return !s->writer_active && s->active_readers.empty(); });
+        s->cv_writers.wait(
+            lk, [&] { return !s->writer_active && !sync::detail::has_readers_locked(*s); });
         --s->waiting_writers;
         s->writer_active = true;
         s->writer_owner = me;
@@ -315,12 +384,12 @@ result<write_guard> rw_lock::hold_in(deadline d, const stop_token& tok) {
         }
         ++s->waiting_writers;
         auto waited = core::detail::wait_until(lk, s->cv_writers, d, tok, [&] {
-            return !s->writer_active && s->active_readers.empty();
+            return !s->writer_active && !sync::detail::has_readers_locked(*s);
         });
         --s->waiting_writers;
         if (!waited) {
-            const bool wake_writer =
-                !s->writer_active && s->active_readers.empty() && s->waiting_writers > 0;
+            const bool wake_writer = !s->writer_active && !sync::detail::has_readers_locked(*s) &&
+                                     s->waiting_writers > 0;
             const bool wake_readers = !s->writer_active && s->waiting_writers == 0;
             lk.unlock();
             if (wake_writer) {
@@ -341,7 +410,7 @@ std::optional<write_guard> rw_lock::try_hold() {
     MTHREAD_REQUIRE(s != nullptr);
     {
         std::scoped_lock lk(s->mtx);
-        if (s->writer_active || !s->active_readers.empty()) {
+        if (s->writer_active || sync::detail::has_readers_locked(*s)) {
             return std::nullopt;
         }
         s->writer_active = true;
@@ -359,7 +428,7 @@ read_guard rw_lock::hold_shared() {
         me = std::this_thread::get_id();
         MTHREAD_REQUIRE(!sync::detail::has_rw_owner_locked(*s, me));
         s->cv_readers.wait(lk, [&] { return !s->writer_active && s->waiting_writers == 0; });
-        s->active_readers.push_back(me);
+        sync::detail::add_reader_locked(*s, me);
     }
     return read_guard{std::move(s), me};
 }
@@ -381,7 +450,7 @@ result<read_guard> rw_lock::hold_shared_in(deadline d, const stop_token& tok) {
         if (!waited) {
             return fail(waited.error());
         }
-        s->active_readers.push_back(me);
+        sync::detail::add_reader_locked(*s, me);
     }
     return ok(read_guard{std::move(s), me});
 }
@@ -397,7 +466,7 @@ std::optional<read_guard> rw_lock::try_hold_shared() {
             sync::detail::has_rw_owner_locked(*s, me)) {
             return std::nullopt;
         }
-        s->active_readers.push_back(me);
+        sync::detail::add_reader_locked(*s, me);
     }
     return read_guard{std::move(s), me};
 }
@@ -417,26 +486,36 @@ result<latch> latch::create(std::ptrdiff_t expected) {
 void latch::count_down(std::ptrdiff_t n) noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    bool notify = false;
-    {
-        std::scoped_lock lk(s->mtx);
-        MTHREAD_REQUIRE(n >= 0 && n <= s->counter);
-        s->counter -= n;
-        notify = (n > 0 && s->counter == 0);
-    }
-    if (notify) {
-        s->cv.notify_all();
-    }
+    (void)sync::detail::decrement_latch_counter(*s, n);
+}
+
+bool latch::try_await() const noexcept {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    return s->counter.load(std::memory_order_acquire) == 0;
 }
 
 result<void> latch::await_in(deadline d, const stop_token& tok) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
+    if (s->counter.load(std::memory_order_acquire) == 0) {
+        return ok();
+    }
     auto hook = core::detail::make_wakeup_hook(tok, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
-        return core::detail::wait_until(lk, s->cv, d, tok, [&] { return s->counter == 0; });
+        return core::detail::wait_until(
+            lk, s->cv, d, tok, [&] { return s->counter.load(std::memory_order_relaxed) == 0; });
     }
+}
+
+result<void> latch::arrive_and_await_in(deadline d, std::ptrdiff_t n, const stop_token& tok) {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    if (sync::detail::decrement_latch_counter(*s, n)) {
+        return ok();
+    }
+    return await_in(d, tok);
 }
 
 barrier::barrier(std::ptrdiff_t expected) {
@@ -451,12 +530,35 @@ result<barrier> barrier::create(std::ptrdiff_t expected) {
     return ok(barrier{std::make_shared<sync::detail::barrier_state>(expected)});
 }
 
+void barrier::arrive_and_drop() noexcept {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    bool notify = false;
+    {
+        std::scoped_lock lk(s->mtx);
+        MTHREAD_REQUIRE(s->expected > 0 && s->remaining > 0);
+        --s->expected;
+        --s->remaining;
+        if (s->remaining == 0) {
+            if (s->expected > 0) {
+                s->remaining = s->expected;
+            }
+            ++s->generation;
+            notify = true;
+        }
+    }
+    if (notify) {
+        s->cv.notify_all();
+    }
+}
+
 result<void> barrier::arrive_and_await_in(deadline d, const stop_token& tok) {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
     auto hook = core::detail::make_wakeup_hook(tok, s->mtx, s->cv);
     {
         std::unique_lock lk(s->mtx);
+        MTHREAD_REQUIRE(s->expected > 0);
         const auto my_gen = s->generation;
         --s->remaining;
         if (s->remaining == 0) {
@@ -483,16 +585,27 @@ sharded_counter::sharded_counter()
 void sharded_counter::add(std::int64_t delta) noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    s->shards[sync::detail::current_shard_index()].value.fetch_add(delta,
-                                                                   std::memory_order_relaxed);
+    s->shards[sync::detail::current_shard_index(s->shard_mask)].value.fetch_add(
+        delta, std::memory_order_relaxed);
 }
 
 std::int64_t sharded_counter::load() const noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
     std::uint64_t total = 0;
-    for (const auto& shard : s->shards) {
-        total += static_cast<std::uint64_t>(shard.value.load(std::memory_order_relaxed));
+    for (std::size_t i = 0; i < s->shard_count; ++i) {
+        total += static_cast<std::uint64_t>(s->shards[i].value.load(std::memory_order_relaxed));
+    }
+    return static_cast<std::int64_t>(total);
+}
+
+std::int64_t sharded_counter::take() noexcept {
+    auto s = state_;
+    MTHREAD_REQUIRE(s != nullptr);
+    std::uint64_t total = 0;
+    for (std::size_t i = 0; i < s->shard_count; ++i) {
+        total +=
+            static_cast<std::uint64_t>(s->shards[i].value.exchange(0, std::memory_order_relaxed));
     }
     return static_cast<std::int64_t>(total);
 }

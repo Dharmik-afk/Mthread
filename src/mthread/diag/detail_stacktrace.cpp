@@ -14,16 +14,26 @@ module;
 #include <windows.h>
 #endif
 
+#if defined(MTHREAD_HAS_CXXABI) && MTHREAD_HAS_CXXABI
+#include <cxxabi.h>
+#endif
+
+#if defined(_MSC_VER)
+#define MTHREAD_STACKTRACE_NOINLINE __declspec(noinline)
+#else
+#define MTHREAD_STACKTRACE_NOINLINE [[gnu::noinline]]
+#endif
+
 module mthread.diag;
 
 import std;
 
 namespace mthread {
 
-#if !(defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE) &&                        \
-    defined(MTHREAD_HAS_UNWIND_BACKTRACE) && MTHREAD_HAS_UNWIND_BACKTRACE
 namespace {
 
+#if !(defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE) &&                        \
+    defined(MTHREAD_HAS_UNWIND_BACKTRACE) && MTHREAD_HAS_UNWIND_BACKTRACE
 struct unwind_cursor {
     std::uintptr_t* out{nullptr};
     std::size_t count{0};
@@ -47,9 +57,79 @@ _Unwind_Reason_Code unwind_callback(_Unwind_Context* ctx, void* arg) noexcept {
     state->out[state->count++] = pc;
     return state->count >= state->capacity ? _URC_END_OF_STACK : _URC_NO_REASON;
 }
+#endif
+
+MTHREAD_STACKTRACE_NOINLINE std::size_t
+capture_addresses_impl(std::uintptr_t* out, std::size_t capacity, std::size_t skip) noexcept {
+    if (out == nullptr || capacity == 0) {
+        return 0;
+    }
+#if defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE
+#if !MTHREAD_NO_EXCEPTIONS
+    try {
+#endif
+        const auto native = std::stacktrace::current(skip + 1, capacity);
+        std::size_t count = 0;
+        for (const auto& entry : native) {
+            if (count >= capacity) {
+                break;
+            }
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            out[count++] = reinterpret_cast<std::uintptr_t>(entry.native_handle());
+        }
+        return count;
+#if !MTHREAD_NO_EXCEPTIONS
+    } catch (...) {
+        return 0;
+    }
+#endif
+#elif defined(MTHREAD_HAS_UNWIND_BACKTRACE) && MTHREAD_HAS_UNWIND_BACKTRACE
+    unwind_cursor cursor{
+        .out = out,
+        .count = 0,
+        .capacity = capacity,
+        .to_skip = skip + 1,
+    };
+    (void)_Unwind_Backtrace(&unwind_callback, &cursor);
+    return cursor.count;
+#elif defined(MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE) && MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE
+    constexpr std::size_t hard_cap = 256;
+    const std::size_t capped = std::min(capacity, hard_cap);
+    std::array<void*, hard_cap> pcs{};
+    const DWORD captured = CaptureStackBackTrace(static_cast<DWORD>(skip + 1),
+                                                 static_cast<DWORD>(capped), pcs.data(), nullptr);
+    for (DWORD i = 0; i < captured; ++i) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        out[i] = reinterpret_cast<std::uintptr_t>(pcs[i]);
+    }
+    return static_cast<std::size_t>(captured);
+#else
+    (void)skip;
+    return 0;
+#endif
+}
+
+#if !(defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE) &&                        \
+    defined(MTHREAD_HAS_DLADDR) && MTHREAD_HAS_DLADDR
+std::string resolve_symbol_name(const char* mangled) {
+    if (mangled == nullptr) {
+        return {};
+    }
+#if defined(MTHREAD_HAS_CXXABI) && MTHREAD_HAS_CXXABI
+    int status = -1;
+    char* demangled = abi::__cxa_demangle(mangled, nullptr, nullptr, &status);
+    if (demangled != nullptr) {
+        std::string result = (status == 0) ? std::string{demangled} : std::string{mangled};
+        std::free(
+            demangled); // NOLINT(cppcoreguidelines-no-malloc) -- POSIX __cxa_demangle contract
+        return result;
+    }
+#endif
+    return std::string{mangled};
+}
+#endif
 
 } // namespace
-#endif
 
 bool stacktrace::is_supported() noexcept {
 #if (defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE) ||                         \
@@ -61,7 +141,13 @@ bool stacktrace::is_supported() noexcept {
 #endif
 }
 
-stacktrace stacktrace::capture(std::size_t skip, std::size_t max_depth) noexcept {
+MTHREAD_STACKTRACE_NOINLINE std::size_t stacktrace::capture_addresses(std::span<std::uintptr_t> out,
+                                                                      std::size_t skip) noexcept {
+    return capture_addresses_impl(out.data(), out.size(), skip + 1);
+}
+
+MTHREAD_STACKTRACE_NOINLINE stacktrace stacktrace::capture(std::size_t skip,
+                                                           std::size_t max_depth) noexcept {
     if (max_depth == 0) {
         return {};
     }
@@ -77,53 +163,39 @@ stacktrace stacktrace::capture(std::size_t skip, std::size_t max_depth) noexcept
         frames.reserve(native.size());
         for (const auto& entry : native) {
             frames.push_back(stack_frame{
-                .address = reinterpret_cast<std::uintptr_t>(entry.native_handle()), // NOLINT
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                .address = reinterpret_cast<std::uintptr_t>(entry.native_handle()),
                 .offset = 0,
                 .symbol = entry.description(),
+                .module = {},
             });
         }
-#elif defined(MTHREAD_HAS_UNWIND_BACKTRACE) && MTHREAD_HAS_UNWIND_BACKTRACE
-        std::array<std::uintptr_t, hard_cap> pcs{};
-        unwind_cursor cursor{
-            .out = pcs.data(),
-            .count = 0,
-            .capacity = depth,
-            .to_skip = skip + 1,
-        };
-        (void)_Unwind_Backtrace(&unwind_callback, &cursor);
-        frames.reserve(cursor.count);
-        for (std::size_t i = 0; i < cursor.count; ++i) {
-            const std::uintptr_t pc = pcs[i];
-            stack_frame frame{.address = pc, .offset = 0, .symbol = {}};
+#else
+    std::array<std::uintptr_t, hard_cap> pcs{};
+    const std::size_t count = capture_addresses_impl(pcs.data(), depth, skip + 1);
+    frames.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uintptr_t pc = pcs[i];
+        stack_frame frame{.address = pc, .offset = 0, .symbol = {}, .module = {}};
 #if defined(MTHREAD_HAS_DLADDR) && MTHREAD_HAS_DLADDR
-            Dl_info info{};
-            // NOLINTNEXTLINE(performance-no-int-to-ptr) -- POSIX dladdr expects const void* PC
-            if (dladdr(reinterpret_cast<const void*>(pc), &info) != 0 &&
-                info.dli_sname != nullptr) {
-                frame.symbol = info.dli_sname;
+        Dl_info info{};
+        // NOLINTNEXTLINE(performance-no-int-to-ptr) -- POSIX dladdr expects const void* PC
+        if (dladdr(reinterpret_cast<const void*>(pc), &info) != 0) {
+            if (info.dli_fname != nullptr) {
+                frame.module = info.dli_fname;
+            }
+            if (info.dli_sname != nullptr) {
+                frame.symbol = resolve_symbol_name(info.dli_sname);
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
                 const auto base = reinterpret_cast<std::uintptr_t>(info.dli_saddr);
                 if (pc >= base) {
                     frame.offset = static_cast<std::size_t>(pc - base);
                 }
             }
+        }
 #endif
-            frames.push_back(std::move(frame));
-        }
-#elif defined(MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE) && MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE
-        std::array<void*, hard_cap> pcs{};
-        const DWORD captured = CaptureStackBackTrace(
-            static_cast<DWORD>(skip + 1), static_cast<DWORD>(depth), pcs.data(), nullptr);
-        frames.reserve(captured);
-        for (DWORD i = 0; i < captured; ++i) {
-            frames.push_back(stack_frame{
-                .address = reinterpret_cast<std::uintptr_t>(pcs[i]),
-                .offset = 0,
-                .symbol = {},
-            });
-        }
-#else
-        (void)skip;
-        (void)depth;
+        frames.push_back(std::move(frame));
+    }
 #endif
         return stacktrace{std::move(frames)};
 #if !MTHREAD_NO_EXCEPTIONS
