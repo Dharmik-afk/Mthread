@@ -34,8 +34,27 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {"build", "_deps", ".git", ".cache", ".venv"}
 
 CPP_EXTS = {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h", ".ixx", ".cppm"}
-TEXT_EXTS = CPP_EXTS | {".md", ".cmake", ".yml", ".yaml", ".json", ".py"}
-TEXT_NAMES = {"CMakeLists.txt", "VERSION", ".editorconfig", ".clang-format", ".clang-tidy"}
+TEXT_EXTS = CPP_EXTS | {
+    ".md",
+    ".cmake",
+    ".yml",
+    ".yaml",
+    ".json",
+    ".py",
+    ".tla",
+    ".supp",
+    ".in",
+    ".sh",
+}
+TEXT_NAMES = {
+    "CMakeLists.txt",
+    "VERSION",
+    ".editorconfig",
+    ".clang-format",
+    ".clang-tidy",
+    ".gitattributes",
+    ".gitignore",
+}
 
 
 @dataclasses.dataclass

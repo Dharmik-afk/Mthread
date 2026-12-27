@@ -1,0 +1,147 @@
+name: Setup Pinned CMake and Ninja
+description: Installs pinned, SHA-256-verified CMake and Ninja releases from official GitHub Releases.
+
+inputs:
+  cmake-version:
+    description: Exact CMake release version (without leading v)
+    required: false
+    default: "4.5.2"
+  ninja-version:
+    description: Exact Ninja release version (without leading v)
+    required: false
+    default: "1.13.2"
+
+runs:
+  using: composite
+  steps:
+    - name: Cache pinned toolchain
+      id: cache-toolchain
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/mthread-toolchain
+        key: mthread-toolchain-${{ runner.os }}-${{ runner.arch }}-cmake-${{ inputs.cmake-version }}-ninja-${{ inputs.ninja-version }}
+
+    - name: Download and verify CMake & Ninja
+      if: steps.cache-toolchain.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CMAKE_VER: ${{ inputs.cmake-version }}
+        NINJA_VER: ${{ inputs.ninja-version }}
+        TOOLCHAIN_ROOT: ${{ runner.temp }}/mthread-toolchain
+      run: |
+        set -euo pipefail
+        if [[ "${CMAKE_VER}" != "4.5.2" || "${NINJA_VER}" != "1.13.2" ]]; then
+          echo "::error::Update pinned SHA-256 checksums in setup-toolchain before changing versions."
+          exit 1
+        fi
+
+        mkdir -p "${TOOLCHAIN_ROOT}/cmake" "${TOOLCHAIN_ROOT}/ninja" "${TOOLCHAIN_ROOT}/dl"
+
+        verify_sha256() {
+          local file="$1"
+          local expected="$2"
+          local actual
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "${file}" | awk '{print $1}')"
+          else
+            actual="$(shasum -a 256 "${file}" | awk '{print $1}')"
+          fi
+          if [[ "${actual}" != "${expected}" ]]; then
+            echo "::error::SHA-256 mismatch for ${file}: expected ${expected}, got ${actual}"
+            exit 1
+          fi
+        }
+
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64)
+            cmake_asset="cmake-${CMAKE_VER}-linux-x86_64.tar.gz"
+            cmake_sha="0a00a79ae6bf9f829d9b88a9b1a770db7a5d6fc188cc18cdec698916ec9c257a"
+            ninja_asset="ninja-linux.zip"
+            ninja_sha="5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6"
+            ;;
+          Linux-ARM64)
+            cmake_asset="cmake-${CMAKE_VER}-linux-aarch64.tar.gz"
+            cmake_sha="293b43e1be5c99147cdbe5eac3b217991df9da70657f45f04bf017d809faf553"
+            ninja_asset="ninja-linux-aarch64.zip"
+            ninja_sha="fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc"
+            ;;
+          macOS-ARM64|macOS-X64)
+            cmake_asset="cmake-${CMAKE_VER}-macos-universal.tar.gz"
+            cmake_sha="55d0cc30ab949dfa074a84cce5b90b45554ed035e032cd6470bc8dae09e86778"
+            ninja_asset="ninja-mac.zip"
+            ninja_sha="c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b"
+            ;;
+          Windows-X64)
+            cmake_asset="cmake-${CMAKE_VER}-windows-x86_64.zip"
+            cmake_sha="146cb18047db605762c0ac1297fc52236d6d03ac0b866a40bbd680534d96d01d"
+            ninja_asset="ninja-win.zip"
+            ninja_sha="07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform: ${RUNNER_OS}-${RUNNER_ARCH}"
+            exit 1
+            ;;
+        esac
+
+        curl -fsSL -o "${TOOLCHAIN_ROOT}/dl/${cmake_asset}" \
+          "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/${cmake_asset}"
+        verify_sha256 "${TOOLCHAIN_ROOT}/dl/${cmake_asset}" "${cmake_sha}"
+
+        curl -fsSL -o "${TOOLCHAIN_ROOT}/dl/${ninja_asset}" \
+          "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VER}/${ninja_asset}"
+        verify_sha256 "${TOOLCHAIN_ROOT}/dl/${ninja_asset}" "${ninja_sha}"
+
+        if [[ "${cmake_asset}" == *.tar.gz ]]; then
+          tar -xzf "${TOOLCHAIN_ROOT}/dl/${cmake_asset}" -C "${TOOLCHAIN_ROOT}/cmake" --strip-components=1
+        else
+          7z x -y "-o${TOOLCHAIN_ROOT}/cmake" "${TOOLCHAIN_ROOT}/dl/${cmake_asset}" >/dev/null
+          cmake_inner="$(find "${TOOLCHAIN_ROOT}/cmake" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          if [[ -n "${cmake_inner}" ]]; then
+            mv "${cmake_inner}"/* "${TOOLCHAIN_ROOT}/cmake/"
+            rmdir "${cmake_inner}"
+          fi
+        fi
+
+        if command -v unzip >/dev/null 2>&1; then
+          unzip -oq "${TOOLCHAIN_ROOT}/dl/${ninja_asset}" -d "${TOOLCHAIN_ROOT}/ninja"
+        else
+          7z x -y "-o${TOOLCHAIN_ROOT}/ninja" "${TOOLCHAIN_ROOT}/dl/${ninja_asset}" >/dev/null
+        fi
+        chmod +x "${TOOLCHAIN_ROOT}/ninja/ninja"* 2>/dev/null || true
+        rm -rf "${TOOLCHAIN_ROOT}/dl"
+
+    - name: Export toolchain PATH and assert versions
+      shell: bash
+      env:
+        CMAKE_VER: ${{ inputs.cmake-version }}
+        NINJA_VER: ${{ inputs.ninja-version }}
+        TOOLCHAIN_ROOT: ${{ runner.temp }}/mthread-toolchain
+      run: |
+        set -euo pipefail
+        if [[ "${RUNNER_OS}" == "macOS" ]]; then
+          cmake_bin="${TOOLCHAIN_ROOT}/cmake/CMake.app/Contents/bin"
+        else
+          cmake_bin="${TOOLCHAIN_ROOT}/cmake/bin"
+        fi
+        ninja_bin="${TOOLCHAIN_ROOT}/ninja"
+
+        if [[ "${RUNNER_OS}" == "Windows" ]]; then
+          echo "$(cygpath -w "${cmake_bin}")" >> "${GITHUB_PATH}"
+          echo "$(cygpath -w "${ninja_bin}")" >> "${GITHUB_PATH}"
+        else
+          echo "${cmake_bin}" >> "${GITHUB_PATH}"
+          echo "${ninja_bin}" >> "${GITHUB_PATH}"
+        fi
+
+        actual_cmake="$("${cmake_bin}/cmake" --version | head -n 1)"
+        actual_ninja="$("${ninja_bin}/ninja" --version)"
+        echo "Pinned CMake: ${actual_cmake}"
+        echo "Pinned Ninja: ${actual_ninja}"
+        if [[ "${actual_cmake}" != "cmake version ${CMAKE_VER}"* ]]; then
+          echo "::error::Expected CMake ${CMAKE_VER}, got '${actual_cmake}'"
+          exit 1
+        fi
+        if [[ "${actual_ninja}" != "${NINJA_VER}" ]]; then
+          echo "::error::Expected Ninja ${NINJA_VER}, got '${actual_ninja}'"
+          exit 1
+        fi

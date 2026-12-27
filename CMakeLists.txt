@@ -146,7 +146,7 @@ target_include_directories(mthread_core
 target_link_libraries(mthread_core PUBLIC mthread::time mthread::fn)
 mthread_configure_submodule(mthread_core core MTHREAD_CORE)
 
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL AND MTHREAD_UPDATE_COMPILE_COMMANDS)
     add_custom_target(mthread_compile_commands_symlink ALL
         COMMAND "${CMAKE_COMMAND}"
             "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
@@ -317,6 +317,13 @@ endif()
 
 if(MTHREAD_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
+endif()
+
+if(MTHREAD_BUILD_FUZZ)
+    if(NOT MTHREAD_SANITIZER STREQUAL "LibFuzzer")
+        message(FATAL_ERROR "MTHREAD_BUILD_FUZZ=ON requires MTHREAD_SANITIZER=LibFuzzer.")
+    endif()
+    add_subdirectory(tests/fuzz)
 endif()
 
 if(MTHREAD_INSTALL)

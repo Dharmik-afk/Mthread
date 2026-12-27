@@ -14,7 +14,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
 > **Current State (`v0.2.0`) vs. Planned Roadmap (`v0.3.0`–`v1.0.0`):**
-> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, `benchmarks/bench_pool_scaling.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, `tests/model_check/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `check_cache_lines.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
+> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, `tests/{model_check,fuzz,install_consumer}/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
 
@@ -39,7 +39,7 @@ cmake --preset no-except && cmake --build --preset no-except && ctest --preset n
 cmake --preset tsan && cmake --build --preset tsan
 TSAN_OPTIONS="suppressions=${PWD}/tsan.supp" ctest --preset tsan --output-on-failure
 
-# Optional non-test build presets (for future fuzz/bench milestones)
+# Optional fuzz/bench build presets (fuzz compiles tests/fuzz/ via MTHREAD_BUILD_FUZZ=ON)
 cmake --preset fuzz && cmake --build --preset fuzz
 cmake --preset bench && cmake --build --preset bench
 ```
@@ -85,10 +85,11 @@ python3 scripts/CheckHygiene.py --fix --dry-run
 python3 scripts/CheckVersionSync.py
 
 # Cache-line & .cppm module hygiene audit
-python3 scripts/check_cache_lines.py
+python3 scripts/CheckCacheLines.py
 
-# Build module BMIs BEFORE running clang-tidy (auto-discovers 20 .cpp units, excludes compile_fail/ and .cppm,
-# routes build/dev vs build/no-except, applies --warnings-as-errors='*' by default)
+# Build module BMIs BEFORE running clang-tidy (auto-discovers tracked .cpp/.cc/.cxx units via git ls-files,
+# excluding compile_fail/, install_consumer/, and .cppm; routes dev/no-except/bench/fuzz,
+# applies --warnings-as-errors='*' by default)
 python3 scripts/RunTidy.py --changed
 python3 scripts/RunTidy.py                # Full run across src/, tests/unit/, and examples/
 ```
@@ -98,7 +99,8 @@ python3 scripts/RunTidy.py                # Full run across src/, tests/unit/, a
 Observed with Clang `21.1.8` (`libc++`), CMake `4.5.2`, Ninja `1.13.2`:
 - Feature probes ([cmake/FeatureOptions.cmake](cmake/FeatureOptions.cmake)): `MTHREAD_HAS_STD_MDSPAN=1`, `MTHREAD_HAS_STD_MOVE_ONLY_FUNCTION=0`, `MTHREAD_HAS_STD_STACKTRACE=0`.
 - Platform probes ([cmake/PlatformBackends.cmake](cmake/PlatformBackends.cmake)): `MTHREAD_HAS_EPOLL=1`, `MTHREAD_HAS_LIBURING=0`, `MTHREAD_HAS_LIBNUMA=0`.
-- Android Bionic behavior: [cmake/Sanitizers.cmake](cmake/Sanitizers.cmake) automatically sets `ASAN_OPTIONS=detect_leaks=0` in `MTHREAD_TEST_ENV` because Bionic lacks out-of-the-box LeakSanitizer; `tsan` / `fuzz` presets may fail toolchain compile/link probes on hosts lacking those sanitizer runtimes; `wait_until` timeouts saturate and sleep in `<= 24h` slices to avoid Bionic `pthread_cond_timedwait` `EINVAL`.
+- Android Bionic behavior *(local-only / not CI-verified)*: [cmake/Sanitizers.cmake](cmake/Sanitizers.cmake) automatically sets `ASAN_OPTIONS=detect_leaks=0` in `MTHREAD_TEST_ENV` because Bionic lacks out-of-the-box LeakSanitizer; `MSan` is also **local-only / not CI-verified** (requires an MSan-instrumented `libc++`); `tsan` / `fuzz` presets may fail toolchain compile/link probes on hosts lacking those sanitizer runtimes; `wait_until` timeouts saturate and sleep in `<= 24h` slices to avoid Bionic `pthread_cond_timedwait` `EINVAL`.
+- Formatting version: `CheckHygiene.py` CI gate (`hygiene-and-sync` in `ci-layout-audit.yml`) pins **`clang-format` major version `21`** (`clang-format-21`).
 
 ---
 
@@ -165,7 +167,7 @@ Build configuration, compiler/module enforcement, target-scoped `-fno-exceptions
 | `cmake/Sanitizers.cmake` | Medium | Configures `MTHREAD_SANITIZER` (`None`, `ASanUBSan`, `TSan`, `MSan`, `LibFuzzer`), runs compile/link probes, sets Android `ASAN_OPTIONS=detect_leaks=0`, and implements `mthread_apply_sanitizers()`. |
 | `cmake/CompilerWarnings.cmake` | Medium | Implements `mthread_apply_warnings(target [NO_WERROR])` (`-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wnon-virtual-dtor` / `/W4 /permissive-`). |
 | `cmake/PlatformBackends.cmake` | Medium | Probes host availability of `sys/epoll.h`, `liburing`, `libnuma`, `sys/event.h` (`kqueue`), and `winsock2.h` (`IOCP`) for future I/O and affinity backends. |
-| `cmake/UpdateCompileCommands.cmake` | Medium | Build-time script invoked by `mthread_compile_commands_symlink` (`PROJECT_IS_TOP_LEVEL`) to update `build/compile_commands.json` to symlink to the last compiled directory's `compile_commands.json`. |
+| `cmake/UpdateCompileCommands.cmake` | Medium | Build-time script invoked by `mthread_compile_commands_symlink` (`PROJECT_IS_TOP_LEVEL AND MTHREAD_UPDATE_COMPILE_COMMANDS`; `ON` only in `dev` preset) to update `build/compile_commands.json`. |
 | `cmake/MthreadConfig.cmake.in` | Medium | CMake package config template that includes `MthreadTargets.cmake` for downstream `find_package(Mthread CONFIG REQUIRED)` consumers. |
 
 ### Tier 4 — Verification Suites, Hygiene Audits & CI Pipelines
@@ -186,14 +188,15 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `tests/compile_fail/CMakeLists.txt` | Medium | Registers negative compile-fail CTest targets ensuring misused APIs fail to build with expected compiler diagnostics. |
 | `tests/compile_fail/compile_fail_cases.cpp` | Medium | Negative compile-fail cases (`ignored_*`, `bare_int_error`, `copy_*` move-only handles/guards, `throwing_stop_callback`, unitless durations, `mixed_clock_run_at`, `ref_return_*`, `post_non_void`, `bad_format*`, `throw_in_noexcept`). |
 | `tests/compile_fail/run_compile_fail.cmake` | Medium | CTest driver invoking `cmake --build` on a compile-fail target and asserting non-zero exit status plus matching regex diagnostics. |
-| `scripts/check_cache_lines.py` | High | Static audit enforcing `cache_line_size` definitions, `test_layout.cpp` assertions, `.cppm` purity (no `import std.compat;`, anonymous namespaces, or unauthorized `#include`s), and multi-atomic cache alignment. |
+| `scripts/CheckCacheLines.py` | High | Static audit enforcing `cache_line_size` definitions, `test_layout.cpp` assertions, `.cppm` purity (no `import std.compat;`, anonymous namespaces, or unauthorized `#include`s), and multi-atomic cache alignment. |
 | `scripts/Verify.py` | High | Unified build/test/install/example runner (`--quick`, `--full`, `--status`, opt-in `--tsan` with Android/Bionic auto-skip, OS lock guard, compact summary table, logs under `build/.verify-logs/`). |
 | `scripts/RunTidy.py` | High | Parallel `clang-tidy` runner with auto-discovery (excludes `compile_fail/` and `.cppm`), `build/dev` vs `build/no-except` routing, BMI presence check, RAM-aware `-j`, noise filtering, `--warnings-as-errors='*'`, and `--changed`. |
 | `scripts/CheckHygiene.py` | Medium | Read-only-by-default UTF-8/BOM, LF, final-newline, trailing-whitespace, and chunked `clang-format` checker/fixer (`--check`, `--fix`, `--dry-run`, `--skip-clang-format`). |
 | `scripts/CheckVersionSync.py` | Medium | Read-only validator checking canonical `VERSION` against `AGENTS.md`, `README.md`, `CHANGELOG.md`, `plan/README.md`, and `plan/roadmap.md` (`*(Current)*` marker and API-compat target). |
-| `.github/workflows/ci-matrix.yml` | Medium | GitHub Actions matrix testing Linux (Clang 19, GCC 15), macOS (Clang), and Windows (MSVC) across Debug, Release Shared, and `clang-tidy`. |
-| `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow running `asan` (ASan+UBSan+LSan), `tsan`, and `no-except` presets on Ubuntu Clang 19. |
-| `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow running `scripts/check_cache_lines.py` and `mthread_test_layout`. |
+| `.github/actions/setup-toolchain/action.yml` | Medium | Composite action installing SHA-256-verified pinned CMake `4.5.2` and Ninja `1.13.2` across Linux, macOS, and Windows. |
+| `.github/workflows/ci-matrix.yml` | Medium | GitHub Actions matrix testing Linux/macOS/Windows (Debug + Release Shared + standalone `tests/install_consumer/`) and a dedicated parallel `clang-tidy` job invoking `scripts/RunTidy.py`. |
+| `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow running `asan` (ASan+UBSan+LSan), `tsan`, `no-except`, and bounded `fuzz-smoke` on Ubuntu Clang 19. |
+| `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow running fast PR-blocking `hygiene-and-sync` (`clang-format-21` + `CheckHygiene.py` + `CheckVersionSync.py`), `scripts/CheckCacheLines.py`, and `mthread_test_layout`. |
 | `tsan.supp` | Low | ThreadSanitizer suppression file placeholder scoped for verified OS/driver false positives (`TSAN_OPTIONS`). |
 
 ### Tier 5 — Buildable Examples
@@ -272,7 +275,7 @@ Do **not** break these rules when adding or modifying code:
 3. **CMake 4.5+, Visibility & Shared-Library Discipline:**
    - Guard global CMake state (`CMAKE_CXX_STANDARD`, `CMAKE_CXX_STANDARD_REQUIRED`, `CMAKE_CXX_EXTENSIONS`, `CMAKE_CXX_SCAN_FOR_MODULES`, `CMAKE_EXPORT_COMPILE_COMMANDS`, `include(CTest)`) inside `if(PROJECT_IS_TOP_LEVEL)`.
    - Never use `CXX_MODULE_STD`; CMake 4.5 activates `import std;` from `cxx_std_23` + `CXX_SCAN_FOR_MODULES ON`.
-   - Configure every sub-module target via `mthread_configure_submodule(target_name export_name macro_prefix)`. Never hardcode `STATIC` or `SHARED`; annotate exported symbols with the target's `MTHREAD_<MOD>_API` macro (`macros.hpp` defines prefixes for all current and planned sub-modules).
+   - Configure every sub-module target via `mthread_configure_submodule(target_name export_name macro_prefix)`. Never hardcode `STATIC` or `SHARED`; annotate exported symbols with the target's `MTHREAD_<MOD>_API` macro (`macros.hpp` keeps active-target macros only; add future ones when their targets land).
    - Include generated output roots (`${MTHREAD_GENERATED_INCLUDE_DIR}`, `${MTHREAD_GENERATED_SRC_DIR}`) in `FILE_SET` `BASE_DIRS` for CMake 4.5 and `install(EXPORT ...)` compatibility.
    - Keep an exported ABI symbol in every `.cpp` implementation target (`sync_abi_version()`, `exec_abi_version()`, `diag_abi_version()`, `umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate valid import libraries.
    - Never hardcode Mthread's version literal outside `VERSION`.
@@ -298,7 +301,7 @@ Whenever bumping the project version (patch, minor, or major), complete every ti
 - [ ] Update [CHANGELOG.md](CHANGELOG.md): add `## [X.Y.Z] - YYYY-MM-DD` (include a short `### Upgrading from <prev>` note whenever a pre-1.0 release breaks the public API).
 - [ ] Update [plan/README.md](plan/README.md): Milestone Tracker status and git ref.
 - [ ] Update [plan/roadmap.md](plan/roadmap.md): move `*(Current)*` to the new milestone (pre-1.0: `0.MINOR.0` for cohesive feature waves — may break with an `### Upgrading from <prev>` note; `0.MINOR.PATCH` strictly for bugfixes/docs/non-breaking updates; use git prerelease tags for multi-stage checkpoints).
-- [ ] Run `python3 scripts/CheckVersionSync.py`, `python3 scripts/CheckHygiene.py`, `python3 scripts/check_cache_lines.py`, `python3 scripts/Verify.py --full` (reconfigures/builds/tests `dev` — validating `VERSION` vs `MTHREAD_VERSION_*` and `library_version()` — plus `release`, `asan`, `no-except`, `release-shared`, `no-diag`, install, and examples), and `python3 scripts/RunTidy.py`.
+- [ ] Run `python3 scripts/CheckVersionSync.py`, `python3 scripts/CheckHygiene.py`, `python3 scripts/CheckCacheLines.py`, `python3 scripts/Verify.py --full` (reconfigures/builds/tests `dev` — validating `VERSION` vs `MTHREAD_VERSION_*` and `library_version()` — plus `release`, `asan`, `no-except`, `release-shared`, `no-diag`, install, and examples), and `python3 scripts/RunTidy.py`.
 - [ ] Commit and tag the release (`git tag vX.Y.Z`), and verify `git remote -v` if pushing the tag.
 
 ---
@@ -310,7 +313,7 @@ From `v0.1.0` onward, [plan/roadmap.md](plan/roadmap.md) tracks progressive veri
 Before finishing any change:
 1. Run `python3 scripts/CheckHygiene.py` (checks UTF-8/BOM, LF, final newline, trailing whitespace, and `clang-format` across tracked files).
 2. Build module BMIs (`python3 scripts/Verify.py --quick`) and run `python3 scripts/RunTidy.py --changed` (or full `python3 scripts/RunTidy.py` for broader changes).
-3. For CMake, module-interface, macro, or runtime/concurrency changes, run `python3 scripts/Verify.py --full` (and `python3 scripts/check_cache_lines.py`).
+3. For CMake, module-interface, macro, or runtime/concurrency changes, run `python3 scripts/Verify.py --full` (and `python3 scripts/CheckCacheLines.py`).
 4. When touching version numbers or release docs, run `python3 scripts/CheckVersionSync.py`.
 5. Synchronize [README.md](README.md), [CHANGELOG.md](CHANGELOG.md), [plan/](plan/README.md), and `AGENTS.md` whenever modules, targets, options, or commands change.
 6. Do not judge a file's contents from its description in this inventory. Open the file before reporting what it contains or lacks; if it is unavailable, say it is unverified.

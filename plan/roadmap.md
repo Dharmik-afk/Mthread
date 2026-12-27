@@ -101,7 +101,7 @@ Existing options in [FeatureOptions.cmake](../cmake/FeatureOptions.cmake): `MTHR
 | `MTHREAD_ENABLE_IO` *(exists)* | `v0.6.0` | `mthread.io` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`) |
 | `MTHREAD_ENABLE_PAR` | `v0.7.0` | `mthread.par` (`MTHREAD_PAR_API`) |
 
-Visibility macros for every planned sub-module already exist in [macros.hpp](../include/mthread/macros.hpp) **except** `MTHREAD_MANAGER_API`, which is added in `v0.3.0-beta.2` following the exact existing `MTHREAD_<MOD>_SHARED` / `MTHREAD_<MOD>_EXPORTS` pattern.
+Visibility macros in [macros.hpp](../include/mthread/macros.hpp) are kept strictly for active targets only; each planned `MTHREAD_<MOD>_API` macro (`MTHREAD_MEMORY_API`, `MTHREAD_MANAGER_API`, `MTHREAD_SIM_API`, `MTHREAD_CORO_API`, `MTHREAD_IO_API`, `MTHREAD_SIM_IO_API`, `MTHREAD_PAR_API`) is added when its sub-module target lands, following the `MTHREAD_<MOD>_SHARED` / `MTHREAD_<MOD>_EXPORTS` pattern.
 
 ## Cross-Cutting Design Decisions
 
@@ -481,7 +481,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 | Memory & Thread Safety | `v0.1.0` | TSan, ASan, UBSan, LSan | Data races, coroutine use-after-free, unjoined threads, or leaked EBR/slab blocks. |
 | Weak-Memory Correctness | `v0.2.0` | GenMC + ARM64 CI runners | Broken `memory_order_relaxed` / `acq_rel` assumptions that only fail on non-x86 hardware. |
 | Exception-Free Parity | `v0.1.0` | Target-scoped `-fno-exceptions -fno-rtti` | Accidental `throw` or RTTI creeping into `std::expected` / `result<T>` code paths. |
-| Cache-Line Discipline | `v0.1.0` | `test_layout.cpp` + `scripts/check_cache_lines.py` | Regressions placing two hot contended atomics on the same cache line. |
+| Cache-Line Discipline | `v0.1.0` | `test_layout.cpp` + `scripts/CheckCacheLines.py` | Regressions placing two hot contended atomics on the same cache line. |
 | Manual Parity | `v0.3.0` (from M1) | `tests/unit/test_manager_parity.cpp`, `scripts/check_manager_imports.py`, `compile_fail` `manager_private_*` cases | Any manager capability that imports private support modules (`mthread.{time,fn,wait,os}`) or includes private `mthread_exec` headers (`chase_lev.hpp`, `eventcount.hpp`), returns a manager-only task/handle type, or lacks a by-hand equivalent test and documented recipe. |
 | Deterministic Replay | `v0.4.0` | `tests/sim/` `--seed` sweep | Non-determinism or flaky cancellation/shutdown ordering bugs. |
 | Manager Shutdown Determinism | `v0.4.0` (from M3) | `tests/sim/` manager `close` / `stop` / `shutdown_in` race sweep | Non-deterministic, leaking, or deadlocking manager shutdown orderings. |

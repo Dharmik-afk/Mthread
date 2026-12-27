@@ -65,16 +65,6 @@
 #define MTHREAD_DIAG_API
 #endif
 
-#if defined(MTHREAD_MEMORY_SHARED)
-#if defined(MTHREAD_MEMORY_EXPORTS)
-#define MTHREAD_MEMORY_API MTHREAD_SYMBOL_EXPORT
-#else
-#define MTHREAD_MEMORY_API MTHREAD_SYMBOL_IMPORT
-#endif
-#else
-#define MTHREAD_MEMORY_API
-#endif
-
 #if defined(MTHREAD_SYNC_SHARED)
 #if defined(MTHREAD_SYNC_EXPORTS)
 #define MTHREAD_SYNC_API MTHREAD_SYMBOL_EXPORT
@@ -93,56 +83,6 @@
 #endif
 #else
 #define MTHREAD_EXEC_API
-#endif
-
-#if defined(MTHREAD_CORO_SHARED)
-#if defined(MTHREAD_CORO_EXPORTS)
-#define MTHREAD_CORO_API MTHREAD_SYMBOL_EXPORT
-#else
-#define MTHREAD_CORO_API MTHREAD_SYMBOL_IMPORT
-#endif
-#else
-#define MTHREAD_CORO_API
-#endif
-
-#if defined(MTHREAD_SIM_SHARED)
-#if defined(MTHREAD_SIM_EXPORTS)
-#define MTHREAD_SIM_API MTHREAD_SYMBOL_EXPORT
-#else
-#define MTHREAD_SIM_API MTHREAD_SYMBOL_IMPORT
-#endif
-#else
-#define MTHREAD_SIM_API
-#endif
-
-#if defined(MTHREAD_IO_SHARED)
-#if defined(MTHREAD_IO_EXPORTS)
-#define MTHREAD_IO_API MTHREAD_SYMBOL_EXPORT
-#else
-#define MTHREAD_IO_API MTHREAD_SYMBOL_IMPORT
-#endif
-#else
-#define MTHREAD_IO_API
-#endif
-
-#if defined(MTHREAD_SIM_IO_SHARED)
-#if defined(MTHREAD_SIM_IO_EXPORTS)
-#define MTHREAD_SIM_IO_API MTHREAD_SYMBOL_EXPORT
-#else
-#define MTHREAD_SIM_IO_API MTHREAD_SYMBOL_IMPORT
-#endif
-#else
-#define MTHREAD_SIM_IO_API
-#endif
-
-#if defined(MTHREAD_PAR_SHARED)
-#if defined(MTHREAD_PAR_EXPORTS)
-#define MTHREAD_PAR_API MTHREAD_SYMBOL_EXPORT
-#else
-#define MTHREAD_PAR_API MTHREAD_SYMBOL_IMPORT
-#endif
-#else
-#define MTHREAD_PAR_API
 #endif
 
 extern "C" {

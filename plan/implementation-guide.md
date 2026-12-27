@@ -22,12 +22,13 @@ Observed with `Clang 21.1.8`, `libc++ 21`, `CMake 4.5.2`, `Ninja 1.13.2`:
 - `MTHREAD_HAS_STD_STACKTRACE = 0` (`mthread.diag:stacktrace` uses GMF-quarantined `src/mthread/diag/stacktrace.cpp` with `_Unwind_Backtrace` + `dladdr()` on API 24+, probed via `MTHREAD_HAS_UNWIND_BACKTRACE`, with empty stub fallback; `<execinfo.h>` is unavailable on API 24)
 - `std::format` and `std::expected` compile and run cleanly under `-fno-exceptions -fno-rtti` when `formatter::parse` avoids `throw` expressions (`return ctx.begin()` delegates format-spec validation to `std::format` `consteval` checks).
 - `sys/epoll.h` found; `liburing.h` and `numa.h` absent.
-- Android Bionic requires `ASAN_OPTIONS=detect_leaks=0` in `CTest` for `asan` preset and saturating/capped `wait_until` slices (`<= 24h`) to prevent `pthread_cond_timedwait` `EINVAL` on far-future deadlines.
+- Android Bionic *(local-only / not CI-verified)* requires `ASAN_OPTIONS=detect_leaks=0` in `CTest` for `asan` preset and saturating/capped `wait_until` slices (`<= 24h`) to prevent `pthread_cond_timedwait` `EINVAL` on far-future deadlines. `MSan` is also **local-only / not CI-verified** (requires an MSan-instrumented C++ standard library such as custom-built `libc++`).
+- CI formatting gate (`hygiene-and-sync` in `ci-layout-audit.yml`) pins **`clang-format` major version `21`** (`clang-format-21`) to match local formatting.
 
 ## 4. Planned Feature Implementation Rules
 
 - **API Conventions:** Follow the five conventions and proposed signatures in [roadmap.md](roadmap.md).
-- **Sub-Module Wiring:** Configure planned targets (`memory`, `manager`, `coro`, `sim`, `io`, `sim.io`, `par`) via `mthread_configure_submodule(...)` using `MTHREAD_<MOD>_API` visibility macros (all already defined in `include/mthread/macros.hpp` except `MTHREAD_MANAGER_API`, which is added in `v0.3.0-beta.2` following the `MTHREAD_<MOD>_SHARED` / `MTHREAD_<MOD>_EXPORTS` pattern), and export an ABI anchor symbol from each `.cpp` unit for clean Windows `BUILD_SHARED_LIBS=ON` import libraries. `MTHREAD_ENABLE_MANAGER` defaults to `ON`; manager slices composing optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching `MTHREAD_ENABLE_*` flag is also `ON`.
+- **Sub-Module Wiring:** Configure planned targets (`memory`, `manager`, `coro`, `sim`, `io`, `sim.io`, `par`) via `mthread_configure_submodule(...)` and add each target's `MTHREAD_<MOD>_API` visibility macro in `include/mthread/macros.hpp` when its target lands (following the `MTHREAD_<MOD>_SHARED` / `MTHREAD_<MOD>_EXPORTS` pattern; keep only active-target macros in `macros.hpp`), exporting an ABI anchor symbol from each `.cpp` unit for clean Windows `BUILD_SHARED_LIBS=ON` import libraries. `MTHREAD_ENABLE_MANAGER` defaults to `ON`; manager slices composing optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching `MTHREAD_ENABLE_*` flag is also `ON`.
 - **`mthread.manager` Manual Parity & Boundary Rules (`v0.3.0+`):** Enforce the Manager Design Charter in [roadmap.md](roadmap.md#mthreadmanager-design-charter-decision-15): `mthread.manager` imports public modules only (never `mthread.{time,fn,wait,os}` or private `mthread_exec` headers `chase_lev.hpp`/`eventcount.hpp`, enforced by planned `scripts/check_manager_imports.py` and `compile_fail` `manager_private_*` cases), contains zero `virtual`s, keeps `-fno-exceptions -fno-rtti` parity, ships a by-hand equivalent test in `tests/unit/test_manager_parity.cpp` alongside every capability, and must keep `-DMTHREAD_ENABLE_MANAGER=OFF` builds green.
 - **Feature-Probe Gating:** Honor `cmake/FeatureOptions.cmake` and `cmake/PlatformBackends.cmake` probes — `mthread.diag:stacktrace` *(implemented in `v0.2.0`)* uses `std::stacktrace` when `MTHREAD_HAS_STD_STACKTRACE == 1`, GMF-quarantined platform unwind (`_Unwind_Backtrace` + `dladdr()` when `MTHREAD_HAS_UNWIND_BACKTRACE == 1`, or `CaptureStackBackTrace` on Windows) otherwise, and an empty stub fallback, exposing `stacktrace::is_supported()`. Gate planned `mthread.par:mdspan` (`v0.7.0`) on `MTHREAD_HAS_STD_MDSPAN`.
 - **Mandatory Test Extensions:** Alongside every new public primitive, extend `tests/unit/test_no_except_parity.cpp`, `tests/unit/test_layout.cpp` (for aligned/lock-free types), `tests/unit/test_death.cpp` (for new `MTHREAD_REQUIRE` contracts), and `tests/compile_fail/compile_fail_cases.cpp` (for move-only, `[[nodiscard]]`, and reference-return rules); for `mthread.manager` slices, also extend `tests/unit/test_manager_parity.cpp` and verify `-DMTHREAD_ENABLE_MANAGER=OFF`.
@@ -59,9 +60,12 @@ python3 scripts/Verify.py --quick
 python3 scripts/Verify.py --full          # includes release-shared, no-diag, install & examples
 python3 scripts/Verify.py --status        # read-only repo, build-dir & toolchain summary
 
-# Formatting/text hygiene, version sync, cache-line / module audit & parallel clang-tidy (build BMIs first)
+# Formatting/text hygiene (clang-format major version 21), version sync, cache-line / module audit & parallel clang-tidy (build BMIs first)
 python3 scripts/CheckHygiene.py
 python3 scripts/CheckVersionSync.py
-python3 scripts/check_cache_lines.py
-python3 scripts/RunTidy.py --changed      # or omit --changed for all 20 .cpp units
+python3 scripts/CheckCacheLines.py
+python3 scripts/RunTidy.py --changed      # or omit --changed for all git ls-files .cpp/.cc/.cxx units (excluding compile_fail/, install_consumer/, and .cppm)
+
+# build/compile_commands.json tracks dev by default (MTHREAD_UPDATE_COMPILE_COMMANDS=ON in dev preset only).
+# Pass -DMTHREAD_UPDATE_COMPILE_COMMANDS=ON when configuring another preset if you want to repoint it.
 ```

@@ -33,6 +33,10 @@ jobs:
           - name: macOS Clang (Debug)
             os: macos-15
             preset: dev
+          - name: macOS Clang (Release Shared)
+            os: macos-15
+            preset: release
+            extra_args: -DBUILD_SHARED_LIBS=ON
           - name: Windows MSVC (Debug)
             os: windows-2022
             preset: dev
@@ -43,6 +47,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-toolchain
       - name: Configure
         env:
           CC: ${{ matrix.cc }}
@@ -52,28 +57,59 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
-      - name: Check clang-tidy (Linux Clang)
-        if: matrix.preset == 'dev' && contains(matrix.name, 'Clang 19')
-        run: >
-          python3 scripts/RunTidy.py --build-dir build/dev
-          src/mthread/core/arch.cpp
-          src/mthread/core/core.cpp
-          src/mthread/core/stop.cpp
-          src/mthread/wait/wait.cpp
-          src/mthread/os/thread.cpp
-          src/mthread/os/affinity.cpp
-          src/mthread/sync/sync.cpp
-          src/mthread/exec/exec.cpp
-          src/mthread/diag/diag.cpp
-          src/mthread/diag/stacktrace.cpp
-          tests/unit/test_bootstrap.cpp
-          tests/unit/test_layout.cpp
-          tests/unit/test_core.cpp
-          tests/unit/test_sync.cpp
-          tests/unit/test_exec.cpp
-          tests/unit/test_death.cpp
-          tests/unit/test_update_example.cpp
-          examples/01_tasks_and_cancellation.cpp
-          examples/02_worker_pool.cpp
-          examples/03_sync_primitives.cpp
-          examples/04_producer_consumer_queue.cpp
+      - name: Stage install & verify external consumer (Shared)
+        if: contains(matrix.name, 'Release Shared')
+        shell: bash
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          set -euo pipefail
+          stage_dir="${{ runner.temp }}/mthread-stage"
+          build_dir="${{ runner.temp }}/mthread-install-consumer"
+          rm -rf "${stage_dir}" "${build_dir}"
+          cmake --install "build/${{ matrix.preset }}" --prefix "${stage_dir}"
+          cmake -B "${build_dir}" -S tests/install_consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${stage_dir}"
+          cmake --build "${build_dir}"
+          case "${RUNNER_OS}" in
+            Linux)
+              LD_LIBRARY_PATH="${stage_dir}/lib:${stage_dir}/lib64:${LD_LIBRARY_PATH:-}" \
+                "${build_dir}/mthread_install_consumer"
+              ;;
+            macOS)
+              DYLD_LIBRARY_PATH="${stage_dir}/lib:${DYLD_LIBRARY_PATH:-}" \
+                "${build_dir}/mthread_install_consumer"
+              ;;
+            Windows)
+              PATH="$(cygpath -u "${stage_dir}/bin"):${PATH}" \
+                "${build_dir}/mthread_install_consumer.exe"
+              ;;
+          esac
+
+  clang-tidy:
+    name: clang-tidy (Ubuntu Clang 19)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-toolchain
+      - name: Ensure clang-tidy-19 is available
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-tidy-19
+          echo "/usr/lib/llvm-19/bin" >> "${GITHUB_PATH}"
+      - name: Build dev, no-except, bench, and fuzz compile databases
+        env:
+          CC: clang-19
+          CXX: clang++-19
+        run: |
+          set -euo pipefail
+          cmake --preset dev && cmake --build --preset dev
+          cmake --preset no-except && cmake --build --preset no-except
+          cmake --preset bench && cmake --build --preset bench
+          cmake --preset fuzz && cmake --build --preset fuzz
+      - name: Run scripts/RunTidy.py
+        run: python3 scripts/RunTidy.py

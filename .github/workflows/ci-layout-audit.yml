@@ -7,14 +7,37 @@ on:
     branches: [main]
 
 jobs:
+  hygiene-and-sync:
+    name: Text Hygiene, clang-format-21 & Version Sync
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format-21
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format-21
+          sudo ln -sf /usr/bin/clang-format-21 /usr/local/bin/clang-format
+          cf_ver="$(clang-format --version)"
+          echo "${cf_ver}"
+          echo "${cf_ver}" | grep -Eq 'version 21\.'
+      - name: Run CheckHygiene.py
+        run: python3 scripts/CheckHygiene.py
+      - name: Run CheckVersionSync.py
+        run: python3 scripts/CheckVersionSync.py
+
   layout-audit:
     name: Cache-Line & Module Hygiene Audit (Ubuntu Clang 19)
     runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-toolchain
       - name: Run static cache-line & module hygiene audit
-        run: python3 scripts/check_cache_lines.py
+        run: python3 scripts/CheckCacheLines.py
       - name: Configure
         env:
           CC: clang-19

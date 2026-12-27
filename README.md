@@ -107,11 +107,11 @@ python3 scripts/Verify.py --full          # full matrix, install staging & all e
 python3 scripts/Verify.py --status        # repo, build-dir, and toolchain summary
 python3 scripts/CheckHygiene.py           # UTF-8/LF/newline/whitespace + clang-format (--fix available)
 python3 scripts/CheckVersionSync.py       # verify VERSION matches docs and roadmap
-python3 scripts/RunTidy.py --changed      # parallel clang-tidy with dev/no-except routing
-python3 scripts/check_cache_lines.py      # cache-line & .cppm module hygiene audit
+python3 scripts/RunTidy.py --changed      # parallel clang-tidy with dev/no-except/bench/fuzz routing
+python3 scripts/CheckCacheLines.py        # cache-line & .cppm module hygiene audit
 ```
 
-Top-level builds in any mode automatically maintain `build/compile_commands.json` as a symlink to the last compiled build directory's `compile_commands.json` for editor and LSP integration.
+Top-level `dev` builds automatically maintain `build/compile_commands.json` as a symlink to `dev/compile_commands.json` for editor and LSP integration. Other presets leave it untouched unless `-DMTHREAD_UPDATE_COMPILE_COMMANDS=ON` is explicitly passed.
 
 ## Documentation
 

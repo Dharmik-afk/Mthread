@@ -8,6 +8,11 @@ option(MTHREAD_ENABLE_DIAG "Enable mthread.diag diagnostics module" ON)
 option(MTHREAD_BUILD_TESTS "Build the Mthread test suite" "${PROJECT_IS_TOP_LEVEL}")
 option(MTHREAD_BUILD_EXAMPLES "Build Mthread examples" "${PROJECT_IS_TOP_LEVEL}")
 option(MTHREAD_BUILD_BENCHMARKS "Build Mthread benchmarks" OFF)
+option(MTHREAD_BUILD_FUZZ "Build LibFuzzer harnesses under tests/fuzz/" OFF)
+option(MTHREAD_UPDATE_COMPILE_COMMANDS
+    "Update build/compile_commands.json symlink to this build directory"
+    OFF
+)
 option(MTHREAD_INSTALL "Enable install rules for Mthread" "${PROJECT_IS_TOP_LEVEL}")
 option(MTHREAD_WERROR "Treat compiler warnings as errors" OFF)
 

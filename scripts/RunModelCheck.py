@@ -129,7 +129,7 @@ def build_genmc_invocation(genmc_bin: str, test_path: Path, *, unroll: int) -> l
         genmc_bin,
         f"-unroll={unroll}",
         "--",
-        "-std=c++20",
+        "-std=c++23",
         f"-I{REPO_ROOT / 'src' / 'mthread' / 'exec'}",
         "-DMTHREAD_MODEL_CHECK=1",
         "-DMTHREAD_GENMC_SINGLE_SHOT=1",

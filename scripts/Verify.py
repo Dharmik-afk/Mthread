@@ -72,7 +72,7 @@ class StepResult:
 
 
 def is_android_bionic() -> bool:
-    """Best-effort detection for Android / Termux (Bionic libc)."""
+    """Best-effort detection for Android / Termux (Bionic libc; local-only, not CI-verified)."""
     if os.environ.get("ANDROID_ROOT") or os.environ.get("TERMUX_VERSION"):
         return True
     if Path("/system/build.prop").exists():
@@ -431,7 +431,7 @@ def print_status() -> int:
     print(f"VERSION   : {version}")
     print(f"Host      : {platform.system()} {platform.machine()} (Python {platform.python_version()})")
     if is_android_bionic():
-        print("Platform  : Android/Bionic detected (TSan disabled by default)")
+        print("Platform  : Android/Bionic detected (local-only, not CI-verified; TSan disabled by default)")
 
     if shutil.which("git"):
         branch = _capture_first_line(["git", "rev-parse", "--abbrev-ref", "HEAD"])

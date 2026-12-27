@@ -29,6 +29,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-toolchain
       - name: Configure
         env:
           CC: ${{ matrix.cc }}
@@ -40,3 +41,24 @@ jobs:
         env:
           TSAN_OPTIONS: suppressions=${{ github.workspace }}/tsan.supp
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  fuzz-smoke:
+    name: LibFuzzer Smoke (Clang 19)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-toolchain
+      - name: Configure & build fuzz preset
+        env:
+          CC: clang-19
+          CXX: clang++-19
+        run: |
+          set -euo pipefail
+          cmake --preset fuzz
+          cmake --build --preset fuzz
+      - name: Run bounded fuzz smoke tests
+        run: |
+          set -euo pipefail
+          ./build/fuzz/tests/fuzz/mthread_fuzz_chase_lev -max_total_time=10 -runs=50000
+          ./build/fuzz/tests/fuzz/mthread_fuzz_queue -max_total_time=10 -runs=50000

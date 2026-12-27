@@ -37,8 +37,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BUILD_DIR = REPO_ROOT / "build" / "dev"
 DEFAULT_NO_EXCEPT_BUILD_DIR = REPO_ROOT / "build" / "no-except"
 DEFAULT_BENCH_BUILD_DIR = REPO_ROOT / "build" / "bench"
+DEFAULT_FUZZ_BUILD_DIR = REPO_ROOT / "build" / "fuzz"
 CPP_EXTENSIONS = {".cpp", ".cc", ".cxx"}
-SKIP_DIRS = {"build", "_deps", ".git", ".cache", ".venv", "compile_fail"}
+SKIP_DIRS = {"build", "_deps", ".git", ".cache", ".venv", "compile_fail", "install_consumer"}
 
 NOISE_PATTERNS = (
     re.compile(r"^\d+\s+warnings?\s+generated\.\s*$"),
@@ -320,6 +321,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         help="Build directory for benchmark sources (default: build/bench).",
     )
     parser.add_argument(
+        "--fuzz-build-dir",
+        type=Path,
+        default=DEFAULT_FUZZ_BUILD_DIR,
+        help="Build directory for LibFuzzer harnesses (default: build/fuzz).",
+    )
+    parser.add_argument(
         "files",
         nargs="*",
         type=Path,
@@ -363,6 +370,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.bench_build_dir.is_absolute()
         else REPO_ROOT / args.bench_build_dir
     ).resolve()
+    fuzz_dir = (
+        args.fuzz_build_dir
+        if args.fuzz_build_dir.is_absolute()
+        else REPO_ROOT / args.fuzz_build_dir
+    ).resolve()
 
     if args.files:
         targets = [(f if f.is_absolute() else Path.cwd() / f).resolve() for f in args.files]
@@ -380,19 +392,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     primary_db = load_compile_db_files(primary_dir)
     no_except_db = load_compile_db_files(no_except_dir)
     bench_db = load_compile_db_files(bench_dir)
+    fuzz_db = load_compile_db_files(fuzz_dir)
 
     routed: list[tuple[Path, Path]] = []
     used_build_dirs: set[Path] = set()
     for f in targets:
+        rel_parts = f.relative_to(REPO_ROOT).parts if f.is_relative_to(REPO_ROOT) else f.parts
         if f in primary_db:
             routed.append((f, primary_dir))
             used_build_dirs.add(primary_dir)
         elif f in no_except_db or "no_except" in f.name:
             routed.append((f, no_except_dir))
             used_build_dirs.add(no_except_dir)
-        elif f in bench_db or "benchmarks" in f.parts:
+        elif f in bench_db or "benchmarks" in rel_parts:
             routed.append((f, bench_dir))
             used_build_dirs.add(bench_dir)
+        elif f in fuzz_db or "fuzz" in rel_parts:
+            routed.append((f, fuzz_dir))
+            used_build_dirs.add(fuzz_dir)
         else:
             routed.append((f, primary_dir))
             used_build_dirs.add(primary_dir)

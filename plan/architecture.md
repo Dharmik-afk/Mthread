@@ -6,11 +6,13 @@
 Mthread/
 ├── .github/
 │   ├── CODEOWNERS
+│   ├── actions/
+│   │   └── setup-toolchain/action.yml     # Pinned SHA-256-verified CMake 4.5.2 & Ninja 1.13.2
 │   └── workflows/
-│       ├── ci-matrix.yml                  # Linux/macOS/Windows × Clang 19.1+ / GCC 15+(16+ macOS) / MSVC 14.36+ (Ninja)
-│       ├── ci-sanitizers.yml              # TSan, ASan+UBSan+LSan, and -fno-exceptions builds
-│       ├── ci-layout-audit.yml            # test_layout + scripts/check_cache_lines.py cache-line audit
-│       ├── ci-model-check.yml             # GenMC weak-memory runs + TLC via scripts/RunModelCheck.py
+│       ├── ci-matrix.yml                  # Linux/macOS/Windows, shared install-consumer & parallel RunTidy.py job
+│       ├── ci-sanitizers.yml              # TSan, ASan+UBSan+LSan, -fno-exceptions & LibFuzzer smoke job
+│       ├── ci-layout-audit.yml            # Fast hygiene-and-sync (clang-format-21) + test_layout & CheckCacheLines.py
+│       ├── ci-model-check.yml             # GenMC weak-memory runs (-std=c++23) + TLC via scripts/RunModelCheck.py
 │       ├── [Planned] ci-stress-nightly.yml
 │       └── [Planned] release.yml
 ├── .clang-format
@@ -39,7 +41,7 @@ Mthread/
 │
 ├── include/                               # ONLY preprocessor macros (modules cannot export macros)
 │   └── mthread/
-│       ├── macros.hpp                     # Per-target MTHREAD_*_API (MTHREAD_MANAGER_API planned v0.3.0-beta.2), MTHREAD_ASSERT, MTHREAD_CO_TRY[_VOID]
+│       ├── macros.hpp                     # Active-target MTHREAD_*_API macros only, MTHREAD_ASSERT, MTHREAD_CO_TRY[_VOID]
 │       └── version.hpp.in                 # Configured MTHREAD_VERSION_* macros (zero standard headers)
 │
 ├── plan/
@@ -93,9 +95,8 @@ Mthread/
 │       │
 │       ├── exec/                          # mthread.exec (tasks, scopes & worker pools)
 │       │   ├── exec.cppm                  # export module mthread.exec;
-│       │   ├── internal/
-│       │   │   ├── chase_lev.hpp          # Shared Chase-Lev deque harness (mthread.exec + GenMC)
-│       │   │   └── eventcount.hpp         # Shared two-phase eventcount harness (mthread.exec + GenMC)
+│       │   ├── chase_lev.hpp              # Private shared Chase-Lev deque harness (mthread.exec + GenMC + fuzz)
+│       │   ├── eventcount.hpp             # Private shared two-phase eventcount harness (mthread.exec + GenMC)
 │       │   ├── exec.cpp                   # Work-stealing pool, 3-hop LIFO, sharded priority lanes, min-heap timers
 │       │   ├── task.cppm                  # mthread.exec:task (move-only task<T>, task_state, run)
 │       │   ├── scope.cppm                 # mthread.exec:scope (task_scope, scoped_task<R>, scope)
@@ -137,10 +138,17 @@ Mthread/
 │   │   ├── CMakeLists.txt
 │   │   ├── compile_fail_cases.cpp
 │   │   └── run_compile_fail.cmake
-│   └── [Planned]                          # unit/test_manager_parity.cpp & compile_fail manager_private_* (v0.3.0+), tests/sim/ (v0.4.0+), tests/fuzz/ (v0.8.0+)
+│   ├── fuzz/
+│   │   ├── CMakeLists.txt
+│   │   ├── fuzz_chase_lev.cpp             # LibFuzzer harness for dynamic Chase-Lev deque growth & conservation
+│   │   └── fuzz_queue.cpp                 # LibFuzzer harness for queue<T> oracle & concurrent schedules
+│   ├── install_consumer/
+│   │   ├── CMakeLists.txt                 # Standalone find_package(Mthread CONFIG REQUIRED) verification
+│   │   └── main.cpp                       # Exercises import mthread; and exported mthread_on_assert_fail
+│   └── [Planned]                          # unit/test_manager_parity.cpp & compile_fail manager_private_* (v0.3.0+), tests/sim/ (v0.4.0+)
 │
 ├── specs/                                 # TLA+ proofs (chase_lev_deque, eventcount; async_scope_teardown planned v0.5.0)
-├── benchmarks/                            # bench_pool_scaling (bench_timers planned v0.6.0)
+├── benchmarks/                            # bench_pool_scaling, bench_latency_contention (bench_timers planned v0.6.0)
 ├── [Planned] packaging/                   # conanfile.py, vcpkg/portfile.cmake, mthread.cps.in
 ├── [Planned] docs/                        # API docs finalized at v0.9.0
 │
@@ -152,10 +160,11 @@ Mthread/
 │   └── 04_producer_consumer_queue.cpp
 │
 └── scripts/
-    ├── check_cache_lines.py               # Cache-line layout & .cppm module hygiene audit
-    ├── CheckHygiene.py                    # Text hygiene (.editorconfig) & clang-format checker/fixer
+    ├── CheckCacheLines.py                 # Cache-line layout & .cppm module hygiene audit
+    ├── CheckHygiene.py                    # Text hygiene (.editorconfig / .gitattributes) & clang-format-21 checker/fixer
     ├── CheckVersionSync.py                # VERSION-to-docs & roadmap API-compat sync validator
-    ├── RunTidy.py                         # Parallel clang-tidy runner (dev vs no-except routing)
+    ├── RunModelCheck.py                   # TLC (runtime-generated .cfg) & GenMC (-std=c++23) runner
+    ├── RunTidy.py                         # Parallel clang-tidy runner (dev/no-except/bench/fuzz routing)
     ├── Verify.py                          # Unified build/test/install/example verification runner
     └── [Planned] check_manager_imports.py # v0.3.0+: enforces public-module-only imports in mthread.manager
 ```

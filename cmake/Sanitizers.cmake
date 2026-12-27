@@ -21,13 +21,14 @@ if(NOT MTHREAD_SANITIZER STREQUAL "None")
             set(MTHREAD_SANITIZER_COMPILE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -fno-optimize-sibling-calls)
             set(MTHREAD_SANITIZER_LINK_FLAGS -fsanitize=address,undefined)
             if(ANDROID)
-                # Android Bionic does not support LeakSanitizer out of the box.
+                # Local-only / not CI-verified: Android Bionic lacks out-of-the-box LeakSanitizer.
                 list(APPEND MTHREAD_TEST_ENV "ASAN_OPTIONS=detect_leaks=0")
             endif()
         elseif(MTHREAD_SANITIZER STREQUAL "TSan")
             set(MTHREAD_SANITIZER_COMPILE_FLAGS -fsanitize=thread -fno-omit-frame-pointer)
             set(MTHREAD_SANITIZER_LINK_FLAGS -fsanitize=thread)
         elseif(MTHREAD_SANITIZER STREQUAL "MSan")
+            # Local-only / not CI-verified: requires an MSan-instrumented C++ stdlib (e.g. libc++).
             set(MTHREAD_SANITIZER_COMPILE_FLAGS -fsanitize=memory -fsanitize-memory-track-origins -fno-omit-frame-pointer)
             set(MTHREAD_SANITIZER_LINK_FLAGS -fsanitize=memory)
         elseif(MTHREAD_SANITIZER STREQUAL "LibFuzzer")

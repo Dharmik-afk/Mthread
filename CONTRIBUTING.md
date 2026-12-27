@@ -20,14 +20,14 @@ python3 scripts/Verify.py --quick         # dev preset
 python3 scripts/Verify.py --full          # dev, release, asan, no-except, release-shared, no-diag, install, examples
 python3 scripts/Verify.py --status        # read-only repo, build-dir, and toolchain summary
 
-# Run clang-tidy in parallel (auto-discovers .cpp units, routes dev vs no-except, -warnings-as-errors='*')
+# Run clang-tidy in parallel (auto-discovers tracked .cpp/.cc/.cxx units via git ls-files, routes dev/no-except/bench/fuzz, --warnings-as-errors='*')
 python3 scripts/RunTidy.py --changed      # changed C++ files only
-python3 scripts/RunTidy.py                # all tracked .cpp units (excludes compile_fail/ and .cppm)
+python3 scripts/RunTidy.py                # all tracked C++ units (excludes compile_fail/, install_consumer/, and .cppm)
 
-# Check text hygiene (.editorconfig) and clang-format (--fix repairs in place; supports --dry-run)
+# Check text hygiene (.editorconfig/.gitattributes) and clang-format (major version 21; --fix repairs in place; supports --dry-run)
 python3 scripts/CheckHygiene.py
 
 # Cache-line & .cppm module hygiene audit, and VERSION-to-docs sync check
-python3 scripts/check_cache_lines.py
+python3 scripts/CheckCacheLines.py
 python3 scripts/CheckVersionSync.py
 ```

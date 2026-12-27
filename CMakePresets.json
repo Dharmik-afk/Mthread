@@ -23,7 +23,8 @@
       "displayName": "Dev (Debug + Strict Warnings)",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "MTHREAD_WERROR": "ON"
+        "MTHREAD_WERROR": "ON",
+        "MTHREAD_UPDATE_COMPILE_COMMANDS": "ON"
       }
     },
     {
@@ -72,7 +73,8 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "MTHREAD_SANITIZER": "LibFuzzer",
-        "MTHREAD_BUILD_TESTS": "OFF"
+        "MTHREAD_BUILD_TESTS": "OFF",
+        "MTHREAD_BUILD_FUZZ": "ON"
       }
     },
     {
