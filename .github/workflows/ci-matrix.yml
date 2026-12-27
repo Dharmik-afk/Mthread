@@ -26,12 +26,14 @@ jobs:
             preset: release
             extra_args: -DBUILD_SHARED_LIBS=ON
           # GCC 15 hits upstream module bugs (dwarf2out.cc:23025 with -g, and Bad import
-          # dependency on exec.cppm re-exporting :task/:scope/:worker_pool with mthread.core).
+          # dependency on exec.cppm). GCC 16 compiles all of Mthread cleanly, but hits an
+          # ICE in external mtest-platform_posix.cpp:159 (nonnull_arg_p, tree.cc:14919).
           - name: Ubuntu GCC 16 (Release)
             os: ubuntu-24.04
             cc: gcc-16
             cxx: g++-16
             preset: release
+            extra_args: -DMTHREAD_BUILD_TESTS=OFF
           # Mtest v0.1.0 currently fails to build on macOS (sa_handler macro) and Windows (POSIX-only);
           # keep Mthread, examples, and shared install-consumer verified on both platforms.
           - name: macOS Clang (Debug)
