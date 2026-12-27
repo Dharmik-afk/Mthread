@@ -76,13 +76,3 @@ export namespace mthread::abi {
 [[nodiscard]] MTHREAD_TIME_API int time_abi_version() noexcept;
 
 } // namespace mthread::abi
-
-module :private;
-
-namespace mthread::abi {
-
-int time_abi_version() noexcept {
-    return (MTHREAD_VERSION_MAJOR * 10000) + (MTHREAD_VERSION_MINOR * 100) + MTHREAD_VERSION_PATCH;
-}
-
-} // namespace mthread::abi

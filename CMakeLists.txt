@@ -82,6 +82,8 @@ target_sources(mthread_time
         BASE_DIRS src
         FILES
             src/mthread/time/time.cppm
+    PRIVATE
+        src/mthread/time/time.cpp
 )
 target_include_directories(mthread_time
     PUBLIC
@@ -102,6 +104,8 @@ target_sources(mthread_fn
         BASE_DIRS src
         FILES
             src/mthread/fn/unique_fn.cppm
+    PRIVATE
+        src/mthread/fn/unique_fn.cpp
 )
 target_include_directories(mthread_fn
     PUBLIC
@@ -299,6 +303,8 @@ target_sources(mthread
         BASE_DIRS src "${MTHREAD_GENERATED_SRC_DIR}"
         FILES
             "${MTHREAD_GENERATED_SRC_DIR}/mthread/mthread.cppm"
+    PRIVATE
+        src/mthread/mthread.cpp
 )
 target_link_libraries(mthread PUBLIC mthread::core mthread::sync mthread::exec)
 if(MTHREAD_ENABLE_DIAG)

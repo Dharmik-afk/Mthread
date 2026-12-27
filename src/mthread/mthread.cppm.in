@@ -13,13 +13,3 @@ export namespace mthread::abi {
 [[nodiscard]] MTHREAD_API int umbrella_abi_version() noexcept;
 
 } // namespace mthread::abi
-
-module :private;
-
-namespace mthread::abi {
-
-int umbrella_abi_version() noexcept {
-    return (MTHREAD_VERSION_MAJOR * 10000) + (MTHREAD_VERSION_MINOR * 100) + MTHREAD_VERSION_PATCH;
-}
-
-} // namespace mthread::abi
