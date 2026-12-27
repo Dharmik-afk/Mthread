@@ -77,11 +77,16 @@ jobs:
             -S "${{ runner.temp }}/genmc-src"
           cmake --build "${{ runner.temp }}/genmc-build" --target genmc
           cmake --install "${{ runner.temp }}/genmc-build"
+          # Upstream GenMC CMakeLists.txt uses FILES_MATCHING PATTERN "*.h",
+          # omitting extensionless C++ runtime headers (atomic, cassert, cstdio, cstdlib, thread).
+          cp -rL "${{ runner.temp }}/genmc-src/lli/runtime-include/c/." \
+            "${{ runner.temp }}/genmc-install/include/genmc/runtime/"
           rm -rf "${{ runner.temp }}/genmc-src" "${{ runner.temp }}/genmc-build"
       - name: Run GenMC litmus tests via RunModelCheck.py
         run: |
           export PATH="${{ runner.temp }}/genmc-install/bin:${PATH}"
           test -f "${{ runner.temp }}/genmc-install/include/genmc/runtime/pthread.h"
+          test -f "${{ runner.temp }}/genmc-install/include/genmc/runtime/atomic"
           python3 scripts/RunModelCheck.py \
             --tool genmc \
             --genmc-unroll "${{ inputs.genmc_unroll || '10' }}"
