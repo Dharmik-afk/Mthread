@@ -326,7 +326,7 @@ private:
         requires exec::task_invocable<Fn, Args...> &&
                  (std::is_void_v<exec::task_value_t<Fn, Args...>> ||
                   std::move_constructible<exec::task_value_t<Fn, Args...>>)
-    friend auto run(Fn&& fn, Args&&... args);
+    friend auto spawn(Fn&& fn, Args&&... args);
 
     explicit inline task(std::shared_ptr<exec::task_shared<T>> shared) noexcept
         : shared_(std::move(shared)) {}
@@ -340,9 +340,9 @@ template <typename Fn, typename... Args>
     requires exec::task_invocable<Fn, Args...> &&
              (std::is_void_v<exec::task_value_t<Fn, Args...>> ||
               std::move_constructible<exec::task_value_t<Fn, Args...>>)
-[[nodiscard]] auto run(Fn&& fn, Args&&... args) {
+[[nodiscard]] auto spawn(Fn&& fn, Args&&... args) {
     static_assert(!std::is_reference_v<exec::task_raw_return_t<Fn, Args...>>,
-                  "mthread::run callable cannot return a reference; return by value");
+                  "mthread::spawn callable cannot return a reference; return by value");
     using R = exec::task_value_t<Fn, Args...>;
     auto shared = std::make_shared<exec::task_shared<R>>();
     shared->state = task_state::pending;

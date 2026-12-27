@@ -25,9 +25,9 @@ int main() {
     mthread::guarded<int> total_sum{0};
     mthread::deadline budget = 2s;
 
-    // Producer and consumers block on each other, so mthread::scope runs each on a dedicated
-    // thread.
-    auto piped = mthread::scope([&](mthread::task_scope& s) {
+    // Producer and consumers block on each other, so mthread::thread_scope runs each on a
+    // dedicated thread.
+    auto piped = mthread::thread_scope([&](mthread::task_scope& s) {
         for (int w = 0; w < 2; ++w) {
             s.run([&q, &total_sum, budget, tok = s.token()]() -> mthread::result<void> {
                 for (;;) {

@@ -140,11 +140,14 @@ TEST("stopwatch and deadline measure, expire, and saturate cleanly") {
     EXPECT((def_dl == never_dl));
     EXPECT_FALSE(never_dl.expired());
     EXPECT_EQ(never_dl.remaining(), mthread::duration::max());
+    EXPECT_EQ(never_dl.remaining<std::chrono::milliseconds>(), std::chrono::milliseconds::max());
     EXPECT_EQ(never_dl.when(), mthread::time_point::max());
 
     mthread::deadline expired_zero{0ms};
     EXPECT(expired_zero.expired());
     EXPECT_EQ(expired_zero.remaining(), mthread::duration::zero());
+    EXPECT_EQ(expired_zero.remaining<std::chrono::milliseconds>(),
+              std::chrono::milliseconds::zero());
 
     mthread::deadline expired_neg{-10ms};
     EXPECT(expired_neg.expired());
@@ -158,9 +161,12 @@ TEST("stopwatch and deadline measure, expire, and saturate cleanly") {
 
     mthread::deadline short_dl{15ms};
     EXPECT_FALSE(short_dl.expired());
+    EXPECT_LE(short_dl.remaining<std::chrono::milliseconds>(), 15ms);
+    EXPECT_GT(short_dl.remaining<std::chrono::microseconds>(), 0us);
     std::this_thread::sleep_for(25ms);
     EXPECT(short_dl.expired());
     EXPECT_EQ(short_dl.remaining(), mthread::duration::zero());
+    EXPECT_EQ(short_dl.remaining<std::chrono::milliseconds>(), std::chrono::milliseconds::zero());
 
     const auto at_tp = mthread::clock::now() + 20ms;
     const auto at_dl = mthread::deadline::at(at_tp);
@@ -324,6 +330,221 @@ TEST("concurrent stop_hook destruction and request_stop are race-free") {
     mthread::cpu_yield();
     mthread::cache_aligned<int> aligned_val{7};
     EXPECT_EQ(aligned_val.value, 7);
+    EXPECT_EQ(aligned_val.get(), 7);
+    EXPECT_EQ(*aligned_val, 7);
+    *aligned_val = 9;
+    EXPECT_EQ(std::as_const(aligned_val).get(), 9);
+    EXPECT_EQ(*std::as_const(aligned_val), 9);
+    EXPECT_EQ(*std::move(aligned_val), 9);
+    const mthread::cache_aligned<int> const_aligned{11};
+    EXPECT_EQ(*std::move(const_aligned), 11);
+
+    struct pair_box {
+        int x;
+    };
+    mthread::cache_aligned<pair_box> box{{3}};
+    box->x = 12;
+    EXPECT_EQ(std::as_const(box)->x, 12);
+}
+
+TEST("stop_source::link propagates stop safely without cycles or strong refs") {
+    // Empty token and self-link are no-ops.
+    mthread::stop_source self;
+    self.link(mthread::stop_token{});
+    self.link(self.token());
+    EXPECT_FALSE(self.stop_requested());
+
+    // Parent -> child forwarding + duplicate link.
+    mthread::stop_source parent;
+    mthread::stop_source child;
+    child.link(parent.token());
+    child.link(parent.token());
+    EXPECT_FALSE(child.stop_requested());
+    EXPECT(parent.request_stop());
+    EXPECT(child.stop_requested());
+
+    // Pre-stopped parent immediately stops child.
+    mthread::stop_source late_child;
+    late_child.link(parent.token());
+    EXPECT(late_child.stop_requested());
+
+    // Already-stopped child linking to live parent does not stop parent.
+    mthread::stop_source live_parent;
+    late_child.link(live_parent.token());
+    EXPECT_FALSE(live_parent.stop_requested());
+
+    // Mutual cycle terminates cleanly and stops both sides.
+    mthread::stop_source a;
+    mthread::stop_source b;
+    a.link(b.token());
+    b.link(a.token());
+    EXPECT(a.request_stop());
+    EXPECT(a.stop_requested());
+    EXPECT(b.stop_requested());
+
+    // Multi-hop chain and multi-parent fan-in.
+    mthread::stop_source root;
+    mthread::stop_source mid;
+    mthread::stop_source leaf;
+    mid.link(root.token());
+    leaf.link(mid.token());
+    EXPECT(root.request_stop());
+    EXPECT(mid.stop_requested());
+    EXPECT(leaf.stop_requested());
+
+    mthread::stop_source p1;
+    mthread::stop_source p2;
+    mthread::stop_source fan_in;
+    fan_in.link(p1.token());
+    fan_in.link(p2.token());
+    EXPECT(p2.request_stop());
+    EXPECT(fan_in.stop_requested());
+    EXPECT_FALSE(p1.stop_requested());
+
+    // Expired children are pruned safely when subsequent children link.
+    mthread::stop_source long_lived;
+    for (int i = 0; i < 8; ++i) {
+        mthread::stop_source ephemeral;
+        ephemeral.link(long_lived.token());
+    }
+    mthread::stop_source survivor;
+    survivor.link(long_lived.token());
+    EXPECT(long_lived.request_stop());
+    EXPECT(survivor.stop_requested());
+}
+
+TEST("stop_token::on_request_weak skips expired owners and drops last ref after callback") {
+    struct simple_owner {
+        int calls{0};
+    };
+
+    // Live owner receives T& once.
+    {
+        mthread::stop_source src;
+        auto owner = std::make_shared<simple_owner>();
+        auto hook = src.token().on_request_weak(std::weak_ptr<simple_owner>{owner},
+                                                [](simple_owner& o) noexcept { ++o.calls; });
+        EXPECT(hook.valid());
+        EXPECT(src.request_stop());
+        EXPECT_EQ(owner->calls, 1);
+    }
+
+    // Owner destroyed before stop: callback is skipped.
+    {
+        mthread::stop_source src;
+        auto owner = std::make_shared<simple_owner>();
+        std::weak_ptr<simple_owner> weak = owner;
+        bool called = false;
+        auto hook =
+            src.token().on_request_weak(weak, [&called](simple_owner&) noexcept { called = true; });
+        EXPECT(hook.valid());
+        owner.reset();
+        EXPECT(weak.expired());
+        EXPECT(src.request_stop());
+        EXPECT_FALSE(called);
+
+        // Already-expired owner at registration time yields an invalid hook.
+        auto dead_hook =
+            src.token().on_request_weak(weak, [&called](simple_owner&) noexcept { called = true; });
+        EXPECT_FALSE(dead_hook.valid());
+        EXPECT_FALSE(called);
+    }
+
+    // Pre-stopped token with live owner runs callback immediately and returns invalid hook.
+    {
+        mthread::stop_source src;
+        (void)src.request_stop();
+        auto owner = std::make_shared<simple_owner>();
+        auto hook = src.token().on_request_weak(std::weak_ptr<simple_owner>{owner},
+                                                [](simple_owner& o) noexcept { ++o.calls; });
+        EXPECT_FALSE(hook.valid());
+        EXPECT_EQ(owner->calls, 1);
+    }
+
+    // Last strong reference drops while callback holds the temporary shared_ptr:
+    // ~tracked_owner() runs on the stop thread strictly after fn returns and destroys its own
+    // stop_hook registered on the same stop_source without deadlocking.
+    struct tracked_owner {
+        std::atomic<bool>* in_cb;
+        std::atomic<bool>* release_cb;
+        std::atomic<bool>* finished;
+        std::atomic<bool>* destroyed_after_return;
+        std::thread::id* dtor_tid;
+        mthread::stop_hook hook{};
+
+        tracked_owner(std::atomic<bool>* in, std::atomic<bool>* rel, std::atomic<bool>* fin,
+                      std::atomic<bool>* dest, std::thread::id* tid) noexcept
+            : in_cb(in), release_cb(rel), finished(fin), destroyed_after_return(dest),
+              dtor_tid(tid) {}
+
+        ~tracked_owner() noexcept {
+            *dtor_tid = std::this_thread::get_id();
+            if (finished->load(std::memory_order_acquire)) {
+                destroyed_after_return->store(true, std::memory_order_release);
+            }
+        }
+    };
+
+    {
+        mthread::stop_source src;
+        std::atomic<bool> in_cb{false};
+        std::atomic<bool> release_cb{false};
+        std::atomic<bool> finished{false};
+        std::atomic<bool> destroyed_after_return{false};
+        std::thread::id stop_tid{};
+        std::thread::id dtor_tid{};
+
+        auto owner = std::make_shared<tracked_owner>(&in_cb, &release_cb, &finished,
+                                                     &destroyed_after_return, &dtor_tid);
+        std::weak_ptr<tracked_owner> weak = owner;
+        owner->hook = src.token().on_request_weak(weak, [](tracked_owner& o) noexcept {
+            o.in_cb->store(true, std::memory_order_release);
+            while (!o.release_cb->load(std::memory_order_acquire)) {
+                mthread::cpu_pause();
+            }
+            o.finished->store(true, std::memory_order_release);
+        });
+
+        std::thread stopper([&] {
+            stop_tid = std::this_thread::get_id();
+            (void)src.request_stop();
+        });
+        while (!in_cb.load(std::memory_order_acquire)) {
+            mthread::cpu_pause();
+        }
+        owner.reset();
+        EXPECT_FALSE(destroyed_after_return.load(std::memory_order_acquire));
+        release_cb.store(true, std::memory_order_release);
+        stopper.join();
+        EXPECT(finished.load(std::memory_order_acquire));
+        EXPECT(destroyed_after_return.load(std::memory_order_acquire));
+        EXPECT(weak.expired());
+        EXPECT((dtor_tid == stop_tid));
+    }
+
+    // Late-registration path with owner holding its own hook slot also completes cleanly.
+    {
+        mthread::stop_source src;
+        (void)src.request_stop();
+        std::atomic<bool> in_cb{false};
+        std::atomic<bool> release_cb{true};
+        std::atomic<bool> finished{false};
+        std::atomic<bool> destroyed_after_return{false};
+        std::thread::id dtor_tid{};
+
+        auto owner = std::make_shared<tracked_owner>(&in_cb, &release_cb, &finished,
+                                                     &destroyed_after_return, &dtor_tid);
+        std::weak_ptr<tracked_owner> weak = owner;
+        owner->hook = src.token().on_request_weak(weak, [](tracked_owner& o) noexcept {
+            o.in_cb->store(true, std::memory_order_release);
+            o.finished->store(true, std::memory_order_release);
+        });
+        EXPECT_FALSE(owner->hook.valid());
+        owner.reset();
+        EXPECT(finished.load(std::memory_order_acquire));
+        EXPECT(destroyed_after_return.load(std::memory_order_acquire));
+        EXPECT((dtor_tid == std::this_thread::get_id()));
+    }
 }
 
 TEST("concurrent stop request versus blocking wait stress never misses wakeup") {

@@ -29,7 +29,7 @@ public:
 
     MTHREAD_SYNC_API void count_down(std::ptrdiff_t n = 1) noexcept;
 
-    [[nodiscard]] MTHREAD_SYNC_API bool try_await() const noexcept;
+    [[nodiscard]] MTHREAD_SYNC_API bool is_ready() const noexcept;
 
     [[nodiscard]] inline result<void> await(const stop_token& tok = {}) {
         return await_in(deadline::never(), tok);

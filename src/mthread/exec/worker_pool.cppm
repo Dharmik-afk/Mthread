@@ -50,6 +50,7 @@ create_pool_shared(std::size_t requested_threads, bool allow_partial, pool_optio
 [[nodiscard]] MTHREAD_EXEC_API error pool_closed_error(pool_shared& pool) noexcept;
 [[nodiscard]] MTHREAD_EXEC_API pool_state pool_snapshot_state(pool_shared& pool) noexcept;
 [[nodiscard]] MTHREAD_EXEC_API std::size_t pool_thread_count(const pool_shared& pool) noexcept;
+[[nodiscard]] MTHREAD_EXEC_API bool is_in_pool_worker(const pool_shared& pool) noexcept;
 [[nodiscard]] MTHREAD_EXEC_API result<void> can_start_pool_scope(pool_shared& pool) noexcept;
 MTHREAD_EXEC_API result<void> shutdown_pool(pool_shared& pool, shutdown_mode mode) noexcept;
 
@@ -274,6 +275,9 @@ public:
                                    std::move(run_once));
     }
 
+    // Runs a structured scope on this pool's workers. Returns `errc::misuse` if called from one of
+    // this pool's own worker threads (check `in_worker()`). Caution: blocking inside a scope on
+    // work dispatched to another pool can still deadlock if the pools wait on each other.
     template <typename Fn>
         requires std::invocable<Fn&, task_scope&>
     result<void> scope(Fn&& fn) {
@@ -288,14 +292,24 @@ public:
         return exec::scope_join_and_finish(*s.state_, false);
     }
 
+    // Gracefully drains queued non-repeating work and joins workers. Returns `errc::misuse` if
+    // called from one of this pool's own worker threads.
     [[nodiscard]] inline result<void> close() noexcept {
         MTHREAD_REQUIRE(shared_ != nullptr);
         return exec::shutdown_pool(*shared_, exec::shutdown_mode::graceful_close);
     }
 
-    inline void stop() noexcept {
+    // Cancels all queued/repeating work and joins workers on external threads. When called from
+    // one of this pool's own worker threads, requests stop non-blockingly and returns `ok()`.
+    // No trailing `close()` call is needed after `stop()`.
+    [[nodiscard]] inline result<void> stop() noexcept {
         MTHREAD_REQUIRE(shared_ != nullptr);
-        (void)exec::shutdown_pool(*shared_, exec::shutdown_mode::immediate_stop);
+        return exec::shutdown_pool(*shared_, exec::shutdown_mode::immediate_stop);
+    }
+
+    [[nodiscard]] inline bool in_worker() const noexcept {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return exec::is_in_pool_worker(*shared_);
     }
 
     [[nodiscard]] inline std::size_t threads() const noexcept {

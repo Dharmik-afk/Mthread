@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (test_case == "moved_from_task") {
-        auto a = mthread::run([] {});
+        auto a = mthread::spawn([] {});
         auto b = std::move(a);
         // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
         [[maybe_unused]] bool done = a.done();
@@ -110,6 +110,14 @@ int main(int argc, char** argv) {
         // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
         a.add(1);
         (void)b;
+        return 0;
+    }
+    if (test_case == "fail_errc_ok") {
+        (void)mthread::fail(mthread::errc::ok);
+        return 0;
+    }
+    if (test_case == "fail_error_ok") {
+        (void)mthread::fail(mthread::error{});
         return 0;
     }
 

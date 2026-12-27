@@ -20,7 +20,7 @@ mthread::result<int> fetch_and_double(const mthread::stop_token& stop, int input
 // NOLINTNEXTLINE(bugprone-exception-escape) -- example uses std::println and std::make_shared
 int main() {
     // 1. Standalone task with cooperative stop, deadline wait, and single-consume get().
-    auto compute = mthread::run(fetch_and_double, 21);
+    auto compute = mthread::spawn(fetch_and_double, 21);
     auto first = compute.get_in(500ms);
     if (!first || *first != 42 || compute.state() != mthread::task_state::completed) {
         std::println(std::cerr, "Unexpected task result");
@@ -32,7 +32,7 @@ int main() {
     std::println("[01] Standalone result: {}", *first);
 
     // 2. Move-only capture, move-only argument, and move-only return value.
-    auto mv_task = mthread::run(
+    auto mv_task = mthread::spawn(
         [factor = std::make_unique<int>(3)](std::unique_ptr<int> payload) {
             return std::make_unique<int>((*payload) * (*factor));
         },
@@ -49,7 +49,7 @@ int main() {
     auto hook = src.token().on_request(
         [&hook_ran]() noexcept { hook_ran.store(true, std::memory_order_release); });
 
-    auto cancellable = mthread::run([](const mthread::stop_token& stop) -> mthread::result<void> {
+    auto cancellable = mthread::spawn([](const mthread::stop_token& stop) -> mthread::result<void> {
         if (!stop.sleep(5s)) {
             return mthread::fail(mthread::errc::cancelled);
         }

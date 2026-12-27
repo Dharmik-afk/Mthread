@@ -5,15 +5,31 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-27 (alpha.1 — in progress)
+
+Wave 1B checkpoint **`v0.3.0-alpha.1`** (`VERSION` `0.3.0`): API-ergonomics pass implementing resolved decisions `#10`–`#14` (unblocking Manager M1). `v0.3.0-alpha.2` (`mthread.memory`) awaits Open Decision `#9`. Also carries post-`v0.2.0` CI/tooling/model-check improvements previously listed under `[Unreleased]`.
 
 ### Added
+- `mthread.core:cache_line`: added `cache_aligned<T>::operator->()`, `operator*()` (`&`, `const&`, `&&`, `const&&`), and `get()` (`&`, `const&`) while keeping `T value{};` as sole data member (aggregate, standard-layout).
+- `mthread.core:stop`: added cycle-free `stop_source::link(const stop_token& parent) const` (weak-pointer forwarding with expired-entry pruning, zero reference cycles, zero nested mutex locks) and `stop_token::on_request_weak(std::weak_ptr<T> owner, Fn&& fn) const -> stop_hook` requiring `std::is_nothrow_invocable_v<std::decay_t<Fn>&, T&>` (drops the temporary strong reference strictly after `fn` returns, with no stop mutex held).
+- `mthread.sync:event`: added weak-reference `notify_on_stop(const stop_token& tok, event& ev) -> stop_hook` (reusing module-internal `sync::signal_event_state` so `mthread.core` stays acyclic).
+- `mthread.exec:worker_pool`: added lock-free `[[nodiscard]] bool worker_pool::in_worker() const noexcept`.
+- Tests: added `fail_errc_ok` and `fail_error_ok` death tests, `ignored_pool_stop` and `throwing_weak_stop_callback` compile-fail tests, `cache_aligned` constexpr/aggregate layout assertions, `stop_source::link` cycle/pruning tests, `on_request_weak` last-ref self-hook destruction tests, `notify_on_stop` tests, and `worker_pool::in_worker()` tests (with `-fno-exceptions -fno-rtti` parity coverage).
 - `.github/actions/setup-toolchain/action.yml`: SHA-256-verified pinned CMake `4.5.2` and Ninja `1.13.2` composite action used across `ci-matrix.yml`, `ci-sanitizers.yml`, and `ci-layout-audit.yml`.
 - `tests/install_consumer/`: standalone external consumer project testing `find_package(Mthread CONFIG REQUIRED)`, `import mthread;`, and exported `extern "C" mthread_on_assert_fail` across Linux, macOS, and Windows `Release Shared` CI builds.
 - `tests/fuzz/`: LibFuzzer harnesses `fuzz_chase_lev.cpp` and `fuzz_queue.cpp` gated by `MTHREAD_BUILD_FUZZ=ON` (enabled in the `fuzz` preset) with a bounded `fuzz-smoke` job in `ci-sanitizers.yml`.
 - `benchmarks/bench_latency_contention.cpp`: measures `worker_pool`/`event` wakeup `p50`/`p95`/`p99`/`p99.9` tail latency, oversubscription scheduling delay, and mixed producer-consumer `queue` contention.
 
 ### Changed
+- **`v0.3.0-alpha.1` API ergonomics (decisions `#10`–`#14`):**
+  - Renamed `mthread::run(fn, args...)` → `mthread::spawn(fn, args...)` (`mthread.exec:task`), keeping `worker_pool::run*` and `task_scope::run`.
+  - Renamed `mthread::scope(fn)` → `mthread::thread_scope(fn)` (`mthread.exec:scope`), keeping `worker_pool::scope`.
+  - Changed `void worker_pool::stop() noexcept` → `[[nodiscard]] result<void> worker_pool::stop() noexcept` (returns `ok()` non-blockingly on own worker; cancels+joins on external threads; no trailing `close()` needed).
+  - Renamed `latch::try_await()` → `latch::is_ready()` (`mthread.sync:latch`).
+  - Templatized `deadline::remaining()` → `template <typename Dur = duration> Dur remaining() const noexcept` (`mthread.core:time`, matching `stopwatch::elapsed<Dur>()`).
+  - Added runtime `MTHREAD_REQUIRE` guards (guarded with `if !consteval`) rejecting `errc::ok` in `fail(errc)` and `fail(error)` (`mthread.core:result`).
+  - Clarified doc comments on `stop_hook` destruction order, `stop_token::sleep(deadline) -> bool`, `rw_lock::try_hold_shared()`, `worker_pool::scope()`, `worker_pool::close()`, and `worker_pool::stop()`.
+  - Updated `examples/01_tasks_and_cancellation.cpp`, `examples/04_producer_consumer_queue.cpp`, `tests/unit/test_update_example.cpp`, `tests/compile_fail/` (`ref_return_run` → `ref_return_spawn`), `README.md`, `AGENTS.md`, and `plan/`.
 - CI workflows: dedicated parallel `clang-tidy` job in `ci-matrix.yml` invoking `scripts/RunTidy.py` directly across `dev`, `no-except`, `bench`, and `fuzz` (removing hardcoded file lists); fast PR-blocking `hygiene-and-sync` job in `ci-layout-audit.yml` pinned to `clang-format-21`; added `macOS Clang (Release Shared)` matrix entry.
 - `include/mthread/macros.hpp` & `src/mthread/core/core.cpp`: trimmed speculative `MTHREAD_*_API` macros for unbuilt targets (retaining active targets only) and repeated `[[noreturn]] MTHREAD_CORE_API` on the `mthread_on_assert_fail` definition.
 - `CMakeLists.txt` & `CMakePresets.json`: gated `mthread_compile_commands_symlink` behind `MTHREAD_UPDATE_COMPILE_COMMANDS` (default `OFF`, `ON` only in `dev`) so `build/compile_commands.json` stays pinned to `dev`.
@@ -35,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed `scripts/check_cache_lines.py` to `scripts/CheckCacheLines.py` (matching PascalCase script naming) and updated CI and documentation references.
 - Documented `MSan` and Android/Bionic checks as local-only / not CI-verified in `cmake/Sanitizers.cmake`, `scripts/Verify.py`, `AGENTS.md`, and `plan/implementation-guide.md`.
 - Replaced hardcoded `clang-tidy` file counts with dynamic `git ls-files` discovery rules in `AGENTS.md` and `plan/implementation-guide.md`.
+
+### Upgrading from 0.2.0
+Pre-1.0 breaking changes in `v0.3.0-alpha.1` (hard renames; no `[[deprecated]]` forwarders):
+- **`mthread::run(...)` → `mthread::spawn(...)`:** Dedicated OS-thread launcher renamed (`worker_pool::run*` and `task_scope::run` are unchanged).
+- **`mthread::scope(...)` → `mthread::thread_scope(...)`:** Dedicated OS-thread scope renamed (`worker_pool::scope` is unchanged).
+- **`worker_pool::stop()` return type:** Now `[[nodiscard]] result<void> stop() noexcept`; handle or explicitly cast the returned `result<void>` (no trailing `close()` required).
+- **`latch::try_await()` → `latch::is_ready()`:** Predicate renamed to match `event::is_set()`.
+- **`deadline::remaining()`:** Now `template <typename Dur = duration> Dur remaining() const noexcept` (default call `d.remaining()` still returns `mthread::duration`).
+- **`fail(errc::ok)` / `fail(error{})`:** Now terminates at runtime via `MTHREAD_REQUIRE` (use `ok()` for success).
 
 ## [0.2.0] - 2026-12-26
 

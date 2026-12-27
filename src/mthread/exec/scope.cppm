@@ -160,7 +160,7 @@ private:
 
     template <typename Fn>
         requires std::invocable<Fn&, task_scope&>
-    friend result<void> scope(Fn&& fn);
+    friend result<void> thread_scope(Fn&& fn);
 
     explicit inline task_scope(std::shared_ptr<exec::scope_state> state) noexcept
         : state_(std::move(state)) {}
@@ -170,7 +170,7 @@ private:
 
 template <typename Fn>
     requires std::invocable<Fn&, task_scope&>
-inline result<void> scope(Fn&& fn) {
+inline result<void> thread_scope(Fn&& fn) {
     task_scope s{exec::make_scope_state(nullptr)};
     exec::scope_cleanup_guard guard{s.state_};
     std::invoke(fn, s);

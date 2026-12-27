@@ -4,29 +4,29 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.2.0** (`VERSION` `0.2.0`, Wave 1A; all 4 GitHub Actions workflows — 16/16 jobs including TLC and GenMC `v0.20.0` — passing on `main`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.3.0-alpha.1** (`VERSION` `0.3.0`, Wave 1B `alpha.1` API-ergonomics pass; `v0.2.0` baseline has all 4 GitHub Actions workflows — 16/16 jobs including TLC and GenMC `v0.20.0` — passing on `main`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 
 - **`mthread.core`** (`mthread::core`):
-  - **Time (`:time`)**: `clock` (`std::chrono::steady_clock`), `duration` (`std::chrono::nanoseconds`), `time_point`, count-up `stopwatch`, and saturating absolute `deadline` (implicitly constructible from any `std::chrono::duration`).
-  - **Errors & Results (`:result`)**: 1-byte lock-free `mthread::error` (`code()`, `message()`, `operator==(error, errc)`), `errc` (`ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`, `resource_exhausted`), `result<T>` (`std::expected<T, error>`), `ok` / `fail`, `std::formatter<errc>` / `std::formatter<error>`, `MTHREAD_CO_TRY` / `MTHREAD_CO_TRY_VOID`, and optional exception bridge (`error_exception`, `value_or_throw`, `error_from_current_exception` when `MTHREAD_NO_EXCEPTIONS=0`).
-  - **Cooperative Cancellation (`:stop`)**: Copyable `stop_source` (`request_stop() -> bool`, `stop_requested()`) and `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`), plus movable RAII `stop_hook`.
-  - **Hardware Layout (`:cache_line`)**: `cache_line_size` (64B / 128B Apple Silicon), `cache_aligned<T>`, `cpu_pause()`, `cpu_yield()`, and `MTHREAD_ASSERT` / `MTHREAD_REQUIRE` (move-only 48B SBO `mthread::fn::unique_fn` lives in private support module `mthread.fn` and is not publicly re-exported).
+  - **Time (`:time`)**: `clock` (`std::chrono::steady_clock`), `duration` (`std::chrono::nanoseconds`), `time_point`, count-up `stopwatch`, and saturating absolute `deadline` (implicitly constructible from any `std::chrono::duration`, `remaining<Dur = duration>()`).
+  - **Errors & Results (`:result`)**: 1-byte lock-free `mthread::error` (`code()`, `message()`, `operator==(error, errc)`), `errc` (`ok`, `timed_out`, `cancelled`, `closed`, `invalid_argument`, `misuse`, `resource_exhausted`), `result<T>` (`std::expected<T, error>`), `ok` / `fail` (`MTHREAD_REQUIRE` against `errc::ok` when `!consteval`), `std::formatter<errc>` / `std::formatter<error>`, `MTHREAD_CO_TRY` / `MTHREAD_CO_TRY_VOID`, and optional exception bridge (`error_exception`, `value_or_throw`, `error_from_current_exception` when `MTHREAD_NO_EXCEPTIONS=0`).
+  - **Cooperative Cancellation (`:stop`)**: Copyable `stop_source` (`request_stop() -> bool`, `stop_requested()`, cycle-free `link(const stop_token&)`) and `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`, `.on_request_weak(weak_ptr<T>, fn(T&))`), plus movable RAII `stop_hook`.
+  - **Hardware Layout (`:cache_line`)**: `cache_line_size` (64B / 128B Apple Silicon), aggregate `cache_aligned<T>` (`value`, `operator->`, `operator*`, `get()`), `cpu_pause()`, `cpu_yield()`, and `MTHREAD_ASSERT` / `MTHREAD_REQUIRE` (move-only 48B SBO `mthread::fn::unique_fn` lives in private support module `mthread.fn` and is not publicly re-exported).
 - **`mthread.sync`** (`mthread::sync`):
   - **Lock (`:lock`)**: Move-only non-reentrant `lock` (`hold()`, `hold(stop_token)`, `hold_in(deadline, stop_token)`, `try_hold()`) + movable RAII `lock_guard`.
   - **Read-Write Lock (`:rw_lock`)**: Move-only writer-preferring `rw_lock` with full writer+reader re-entry tracking (`hold*`, `hold_shared*`, `try_hold*`) + movable RAII `write_guard` / `read_guard`.
   - **Guarded State (`:guarded`)**: Move-only `guarded<T>` (`with()`, `with(stop_token, fn)`, `with_in(deadline, fn, stop_token)`, `load()`, `store()`) with `result<U>` flattening and compile-time reference return rejection.
   - **Limit (`:limit`)**: Move-only counting semaphore `limit` (`limit(n)`, `limit::create(n)`, `hold()`, `hold(stop_token)`, `hold_in()`, `try_hold()`) + movable RAII `limit_guard`.
-  - **Latch (`:latch`)**: Move-only single-use `latch` (`latch(n)`, `latch::create(n)`, atomic `count_down(n)`, `try_await()`, `await()`, `await_in()`, `arrive_and_await()`, `arrive_and_await_in()`).
+  - **Latch (`:latch`)**: Move-only single-use `latch` (`latch(n)`, `latch::create(n)`, atomic `count_down(n)`, `is_ready()`, `await()`, `await_in()`, `arrive_and_await()`, `arrive_and_await_in()`).
   - **Barrier (`:barrier`)**: Move-only reusable `barrier` (`barrier(n)`, `barrier::create(n)`, `arrive_and_drop()`, `arrive_and_await()`, `arrive_and_await_in()`).
   - **Sharded Counter (`:sharded_counter`)**: Move-only cache-aligned hardware-sized `sharded_counter` (`add(delta)`, `load()`, `take()`).
   - **Bounded Queue (`:queue`)**: Move-only bounded MPMC `queue<T>` (`queue(cap)`, `queue<T>::create(cap)`, `put()`, `put_in(deadline, value, tok)`, `get()`, `get_in()`, `close()`, `closed()`, `size()`, `capacity()`), leaving values untouched on failed `put` and supporting move-only / non-default-constructible types.
-  - **Event (`:event`)**: Move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`).
+  - **Event (`:event`)**: Move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`) and weak-reference `notify_on_stop(stop_token, event)`.
 - **`mthread.exec`** (`mthread::exec`):
-  - **Tasks (`:task`)**: `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only `task<T>` (`state()`, `done()`, `cancel()`, single-consume `get()`, `get_in()`), and `mthread::run(fn, args...)` with `stop_token` injection, `result<U>` unwrapping, `errc::resource_exhausted` on thread-start failure (even under `-fno-exceptions`), and RAII cancel-and-join on drop.
-  - **Structured Scopes (`:scope`)**: `task_scope` (`run()`, `token()`, `cancel_all()`), non-cancelling shared handle `scoped_task<R>`, and `mthread::scope(fn)` returning the first execution error.
-  - **Worker Pool (`:worker_pool`)**: Move-only `worker_pool` (`worker_pool()`, `worker_pool(threads, pool_options)`, `worker_pool::create(threads, pool_options)`, `threads()`, `state()`, `run()`, `run_after()`, `run_at()`, `run_every()`, fire-and-forget `post()`, `scope()`, `close()`, `stop()`) backed by Chase-Lev work-stealing deques, 3-hop LIFO fast-slot with priority-aware spill, sharded priority injection lanes with lock-free empty-shard skipping and `100ms` / `250ms` aging, `eventcount` parking, `xoshiro128++` victim selection, and opt-in `affinity_policy` (default `none`).
+  - **Tasks (`:task`)**: `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only `task<T>` (`state()`, `done()`, `cancel()`, single-consume `get()`, `get_in()`), and `mthread::spawn(fn, args...)` with `stop_token` injection, `result<U>` unwrapping, `errc::resource_exhausted` on thread-start failure (even under `-fno-exceptions`), and RAII cancel-and-join on drop.
+  - **Structured Scopes (`:scope`)**: `task_scope` (`run()`, `token()`, `cancel_all()`), non-cancelling shared handle `scoped_task<R>`, and `mthread::thread_scope(fn)` returning the first execution error.
+  - **Worker Pool (`:worker_pool`)**: Move-only `worker_pool` (`worker_pool()`, `worker_pool(threads, pool_options)`, `worker_pool::create(threads, pool_options)`, `threads()`, `state()`, `in_worker()`, `run()`, `run_after()`, `run_at()`, `run_every()`, fire-and-forget `post()`, `scope()`, `close() -> result<void>`, `stop() -> result<void>`) backed by Chase-Lev work-stealing deques, 3-hop LIFO fast-slot with priority-aware spill, sharded priority injection lanes with lock-free empty-shard skipping and `100ms` / `250ms` aging, `eventcount` parking, `xoshiro128++` victim selection, and opt-in `affinity_policy` (default `none`).
 - **`mthread.diag`** (`mthread::diag`, enabled when `MTHREAD_ENABLE_DIAG=ON`):
   - **Stacktrace (`:stacktrace`)**: `stack_frame` (`address`, `offset`, `symbol`, `module`), `stacktrace::is_supported()`, zero-alloc `stacktrace::capture_addresses()`, `stacktrace::capture(skip, max_depth)` with `std::stacktrace`, `_Unwind_Backtrace` + `dladdr()` + optional `__cxa_demangle`, `CaptureStackBackTrace`, or empty stub fallback.
   - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`, `stack_frame`, and `stacktrace`.
@@ -52,7 +52,7 @@ using namespace std::chrono_literals;
 int main() {
     mthread::deadline budget = 500ms;
 
-    auto t = mthread::run(
+    auto t = mthread::spawn(
         [](mthread::stop_token stop, int x) -> int {
             if (!stop.sleep(10ms)) {
                 return 0;

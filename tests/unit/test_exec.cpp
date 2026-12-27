@@ -30,8 +30,8 @@ struct scoped_spawn_countdown {
 
 SUITE_BEGIN("mthread.exec", "[exec]")
 
-TEST("standalone run supports stop_token, single get, domain expected, and RAII cleanup") {
-    auto t = mthread::run(
+TEST("standalone spawn supports stop_token, single get, domain expected, and RAII cleanup") {
+    auto t = mthread::spawn(
         [](const mthread::stop_token& stop, int x) -> mthread::result<int> {
             if (!stop.sleep(10ms)) {
                 return mthread::fail(mthread::errc::cancelled);
@@ -52,7 +52,7 @@ TEST("standalone run supports stop_token, single get, domain expected, and RAII 
 
     // Wait timeout on slow task does not consume the result.
     mthread::event slow_gate;
-    auto slow = mthread::run([&] {
+    auto slow = mthread::spawn([&] {
         (void)slow_gate.await();
         return 7;
     });
@@ -65,13 +65,13 @@ TEST("standalone run supports stop_token, single get, domain expected, and RAII 
     EXPECT_EQ(*final_val, 7);
 
     // Void task is also single-consume on get().
-    auto void_task = mthread::run([] {});
+    auto void_task = mthread::spawn([] {});
     EXPECT(void_task.get().has_value());
     auto void_again = void_task.get();
     EXPECT(!void_again && void_again.error() == mthread::errc::misuse);
 
-    // std::expected<int, domain_err> is NOT unwrapped by run().
-    auto dom_task = mthread::run(
+    // std::expected<int, domain_err> is NOT unwrapped by spawn().
+    auto dom_task = mthread::spawn(
         []() -> std::expected<int, parse_err> { return std::unexpected{parse_err::bad_input}; });
     auto dom_res = dom_task.get();
     REQUIRE(dom_res.has_value());
@@ -80,7 +80,7 @@ TEST("standalone run supports stop_token, single get, domain expected, and RAII 
     EXPECT((dom_res->error() == parse_err::bad_input));
 
     // Move-only callable, move-only argument, move-only return value.
-    auto mv_task = mthread::run(
+    auto mv_task = mthread::spawn(
         [capture = std::make_unique<int>(10)](std::unique_ptr<int> arg) -> std::unique_ptr<int> {
             return std::make_unique<int>(*capture + *arg);
         },
@@ -92,7 +92,7 @@ TEST("standalone run supports stop_token, single get, domain expected, and RAII 
     EXPECT(!mv_res2 && mv_res2.error() == mthread::errc::misuse);
 
     // Non-default-constructible return type.
-    auto nd_task = mthread::run([] { return non_default_result{77}; });
+    auto nd_task = mthread::spawn([] { return non_default_result{77}; });
     auto nd_res = nd_task.get();
     REQUIRE(nd_res.has_value());
     EXPECT_EQ(nd_res->value, 77);
@@ -101,13 +101,13 @@ TEST("standalone run supports stop_token, single get, domain expected, and RAII 
     std::array<int, 32> big{};
     big[0] = 5;
     big[31] = 6;
-    auto big_task = mthread::run([big] { return big[0] + big[31]; });
+    auto big_task = mthread::spawn([big] { return big[0] + big[31]; });
     EXPECT_EQ(big_task.get().value(), 11);
 
     // Dropping standalone task cancels and joins on scope exit.
     std::atomic<bool> cleaned_up{false};
     {
-        auto scoped = mthread::run([&](const mthread::stop_token& stop) {
+        auto scoped = mthread::spawn([&](const mthread::stop_token& stop) {
             while (!stop.requested()) {
                 std::this_thread::sleep_for(2ms);
             }
@@ -118,7 +118,7 @@ TEST("standalone run supports stop_token, single get, domain expected, and RAII 
     EXPECT(cleaned_up.load(std::memory_order_acquire));
 
 #if !MTHREAD_NO_EXCEPTIONS
-    auto ex_task = mthread::run(
+    auto ex_task = mthread::spawn(
         []() -> int { throw mthread::error_exception{mthread::errc::invalid_argument}; });
     auto ex_res = ex_task.get();
     EXPECT(!ex_res && ex_res.error() == mthread::errc::invalid_argument);
@@ -283,15 +283,21 @@ TEST("worker_pool priority aging promotes long-waiting low priority tasks and st
     auto future_task = pool.run_after(10s, [] { return 1; });
 
     mthread::worker_pool pool2{1};
+    EXPECT_FALSE(pool.in_worker());
+    EXPECT_FALSE(pool2.in_worker());
     auto self_stopper = pool2.run([&] {
-        pool2.stop();
+        EXPECT(pool2.in_worker());
+        EXPECT_FALSE(pool.in_worker());
+        EXPECT(pool2.stop().has_value());
         worker_stopped_called.set();
     });
     EXPECT(worker_stopped_called.await().has_value());
     EXPECT(self_stopper.get().has_value());
 
     std::this_thread::sleep_for(10ms);
-    pool.stop();
+    EXPECT(pool.stop().has_value());
+    EXPECT(pool.stop().has_value());
+    EXPECT(pool.close().has_value()); // no trailing close needed, but remains idempotent ok()
     EXPECT((pool.state() == mthread::pool_state::closed));
     EXPECT((future_task.state() == mthread::task_state::cancelled));
 }
@@ -345,7 +351,7 @@ TEST("dropping standalone task joins thread and finishes capture destruction bef
 
     std::atomic<bool> destroyed{false};
     {
-        auto t = mthread::run([g = capture_guard{&destroyed}]() { (void)g.flag; });
+        auto t = mthread::spawn([g = capture_guard{&destroyed}]() { (void)g.flag; });
         std::this_thread::sleep_for(5ms);
     }
     EXPECT(destroyed.load(std::memory_order_acquire));
@@ -367,7 +373,7 @@ TEST("worker_pool close cancels queued repeating tasks and scheduled timers") {
         pool.run_every(5ms, [&] { ran_count.fetch_add(1, std::memory_order_relaxed); });
     auto future_timer = pool.run_after(30s, [] { return 42; });
 
-    auto closer = mthread::run([&] { return pool.close(); });
+    auto closer = mthread::spawn([&] { return pool.close(); });
     while (pool.state() != mthread::pool_state::closing) {
         std::this_thread::sleep_for(1ms);
     }
@@ -380,10 +386,10 @@ TEST("worker_pool close cancels queued repeating tasks and scheduled timers") {
     EXPECT_EQ(ran_count.load(std::memory_order_relaxed), 0);
 }
 
-TEST("spawn-failure test seam reports errc::resource_exhausted across run, pool, and scope") {
+TEST("spawn-failure test seam reports errc::resource_exhausted across spawn, pool, and scope") {
     {
         scoped_spawn_countdown fail_now{0};
-        auto failed_task = mthread::run([] { return 1; });
+        auto failed_task = mthread::spawn([] { return 1; });
         EXPECT((failed_task.state() == mthread::task_state::failed));
         auto res = failed_task.get();
         EXPECT(!res && res.error() == mthread::errc::resource_exhausted);
@@ -421,8 +427,8 @@ TEST("spawn-failure test seam reports errc::resource_exhausted across run, pool,
     {
         scoped_spawn_countdown fail_now{0};
         std::optional<mthread::scoped_task<int>> saved;
-        auto sc_res =
-            mthread::scope([&](mthread::task_scope& s) { saved.emplace(s.run([] { return 9; })); });
+        auto sc_res = mthread::thread_scope(
+            [&](mthread::task_scope& s) { saved.emplace(s.run([] { return 9; })); });
         EXPECT(!sc_res && sc_res.error() == mthread::errc::resource_exhausted);
         REQUIRE(saved.has_value());
         if (saved.has_value()) {
@@ -432,13 +438,13 @@ TEST("spawn-failure test seam reports errc::resource_exhausted across run, pool,
     }
 }
 
-TEST("scope and worker_pool::scope manage structured lifetime, errors, and cancellation") {
-    // Blocking producer/consumer pipeline on mthread::scope + post-scope scoped_task inspection.
+TEST("thread_scope and worker_pool::scope manage structured lifetime, errors, and cancellation") {
+    // Blocking producer/consumer pipeline on mthread::thread_scope + post-scope inspection.
     mthread::queue<int> jobs{4};
     mthread::guarded<int> sum{0};
     std::optional<mthread::scoped_task<std::expected<int, parse_err>>> dom_handle;
 
-    auto ok_scope = mthread::scope([&](mthread::task_scope& s) {
+    auto ok_scope = mthread::thread_scope([&](mthread::task_scope& s) {
         s.run([&]() -> mthread::result<void> {
             for (int i = 1; i <= 5; ++i) {
                 if (auto r = jobs.put(i); !r) {
@@ -476,7 +482,7 @@ TEST("scope and worker_pool::scope manage structured lifetime, errors, and cance
     }
 
     // Scope returns first execution error, ignores errc::cancelled and domain errors.
-    auto err_scope = mthread::scope([&](mthread::task_scope& s) {
+    auto err_scope = mthread::thread_scope([&](mthread::task_scope& s) {
         s.run([]() -> mthread::result<void> { return mthread::fail(mthread::errc::cancelled); });
         s.run([]() -> mthread::result<void> { return mthread::fail(mthread::errc::timed_out); });
     });
@@ -484,7 +490,7 @@ TEST("scope and worker_pool::scope manage structured lifetime, errors, and cance
 
     // cancel_all() triggers s.token() and stops tasks without failing the scope.
     mthread::event stopped_observed;
-    auto cancel_scope = mthread::scope([&](mthread::task_scope& s) {
+    auto cancel_scope = mthread::thread_scope([&](mthread::task_scope& s) {
         s.run([&](const mthread::stop_token& tok) -> mthread::result<void> {
             if (!tok.sleep(5s)) {
                 stopped_observed.set();
@@ -520,7 +526,7 @@ TEST("scope and worker_pool::scope manage structured lifetime, errors, and cance
     std::atomic<bool> joined_on_unwind{false};
     bool caught = false;
     try {
-        (void)mthread::scope([&](mthread::task_scope& s) {
+        (void)mthread::thread_scope([&](mthread::task_scope& s) {
             s.run([&](const mthread::stop_token& tok) {
                 task_started.set();
                 while (!tok.requested()) {

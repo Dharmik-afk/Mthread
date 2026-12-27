@@ -86,6 +86,8 @@ foreach(_death_case IN ITEMS
     barrier_drop_past_zero
     moved_from_rw_lock
     moved_from_sharded_counter
+    fail_errc_ok
+    fail_error_ok
 )
     add_test(
         NAME "mthread.death.${_death_case}"

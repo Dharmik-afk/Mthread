@@ -41,11 +41,20 @@ static_assert(sizeof(mthread::cache_aligned<std::atomic<std::uint64_t>>) ==
 static_assert(alignof(mthread::cache_aligned<std::atomic<std::uint64_t>>) ==
               mthread::cache_line_size);
 static_assert(std::is_standard_layout_v<mthread::cache_aligned<std::atomic<std::uint64_t>>>);
+static_assert(std::is_aggregate_v<mthread::cache_aligned<std::atomic<std::uint64_t>>>);
 static_assert(sizeof(mthread::cache_aligned<std::atomic<std::int64_t>>) ==
               mthread::cache_line_size);
 static_assert(alignof(mthread::cache_aligned<std::atomic<std::int64_t>>) ==
               mthread::cache_line_size);
 static_assert(std::is_standard_layout_v<mthread::cache_aligned<std::atomic<std::int64_t>>>);
+static_assert(std::is_aggregate_v<mthread::cache_aligned<std::atomic<std::int64_t>>>);
+struct sample_payload {
+    int v;
+};
+constexpr mthread::cache_aligned<sample_payload> k_constexpr_aligned{{7}};
+static_assert(k_constexpr_aligned->v == 7);
+static_assert((*k_constexpr_aligned).v == 7);
+static_assert(k_constexpr_aligned.get().v == 7);
 static_assert(offsetof(padded_counters, first) >= mthread::cache_line_size);
 static_assert((offsetof(padded_counters, first) % mthread::cache_line_size) == 0);
 static_assert((offsetof(padded_counters, second) - offsetof(padded_counters, first)) >=

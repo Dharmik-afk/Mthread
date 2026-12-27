@@ -499,14 +499,14 @@ TEST("latch validates input, fans in count_down, and honors timeout/stop/complet
     w1.join();
     w2.join();
     EXPECT_EQ(arrived.load(std::memory_order_relaxed), 2);
-    EXPECT(lat.try_await());
+    EXPECT(lat.is_ready());
 
     // arrive_and_await / arrive_and_await_in: completion wins when final decrement hits zero.
     auto arr_lat = mthread::latch::create(2).value();
-    EXPECT_FALSE(arr_lat.try_await());
+    EXPECT_FALSE(arr_lat.is_ready());
     EXPECT((arr_lat.arrive_and_await_in(5ms, 1).error() == mthread::errc::timed_out));
     EXPECT(arr_lat.arrive_and_await_in(0ms, 1, stopped.token()).has_value());
-    EXPECT(arr_lat.try_await());
+    EXPECT(arr_lat.is_ready());
     EXPECT(arr_lat.arrive_and_await(0).has_value());
 }
 
@@ -582,6 +582,55 @@ TEST("sharded_counter aggregates concurrent deltas and supports move transfer") 
     EXPECT_EQ(moved.load(), std::int64_t{2010});
     EXPECT_EQ(moved.take(), std::int64_t{2010});
     EXPECT_EQ(moved.load(), std::int64_t{0});
+}
+
+TEST("notify_on_stop signals live and moved events and safely ignores destroyed events") {
+    // Live event wakes waiter without passing stop_token directly to await().
+    {
+        mthread::stop_source src;
+        mthread::event ev;
+        auto hook = mthread::notify_on_stop(src.token(), ev);
+        EXPECT(hook.valid());
+        std::atomic<bool> woken{false};
+        std::thread waiter([&] { woken.store(ev.await().has_value(), std::memory_order_release); });
+        std::this_thread::sleep_for(5ms);
+        EXPECT(src.request_stop());
+        waiter.join();
+        EXPECT(ev.is_set());
+        EXPECT(woken.load(std::memory_order_acquire));
+    }
+
+    // Pre-stopped token signals immediately and returns an invalid hook.
+    {
+        mthread::stop_source src;
+        (void)src.request_stop();
+        mthread::event ev;
+        auto hook = mthread::notify_on_stop(src.token(), ev);
+        EXPECT_FALSE(hook.valid());
+        EXPECT(ev.is_set());
+    }
+
+    // Event destroyed before stop does not dangle or crash.
+    {
+        mthread::stop_source src;
+        mthread::stop_hook hook;
+        {
+            mthread::event ev;
+            hook = mthread::notify_on_stop(src.token(), ev);
+            EXPECT(hook.valid());
+        }
+        EXPECT(src.request_stop());
+    }
+
+    // Moved event still receives the stop signal.
+    {
+        mthread::stop_source src;
+        mthread::event ev1;
+        auto hook = mthread::notify_on_stop(src.token(), ev1);
+        mthread::event ev2 = std::move(ev1);
+        EXPECT(src.request_stop());
+        EXPECT(ev2.is_set());
+    }
 }
 
 SUITE_END()

@@ -63,15 +63,20 @@ public:
         return when_ != time_point::max() && clock::now() >= when_;
     }
 
-    [[nodiscard]] inline duration remaining() const noexcept {
+    template <typename Dur = duration>
+        requires requires {
+            typename Dur::rep;
+            typename Dur::period;
+        }
+    [[nodiscard]] inline Dur remaining() const noexcept {
         if (when_ == time_point::max()) {
-            return duration::max();
+            return Dur::max();
         }
         const auto now = clock::now();
         if (now >= when_) {
-            return duration::zero();
+            return Dur::zero();
         }
-        return when_ - now;
+        return std::chrono::duration_cast<Dur>(when_ - now);
     }
 
     [[nodiscard]] constexpr inline time_point when() const noexcept { return when_; }

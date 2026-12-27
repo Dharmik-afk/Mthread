@@ -124,17 +124,25 @@ int main() {
     MTHREAD_ASSERT(!fail_coro.handle.promise().value.has_value());
     MTHREAD_ASSERT(fail_coro.handle.promise().value.error() == mthread::errc::cancelled);
 
-    // Stop source / token / hook
+    // Stop source / token / hook / link / on_request_weak
     mthread::stop_source src;
     bool hook_fired = false;
     auto hook = src.token().on_request([&hook_fired]() noexcept { hook_fired = true; });
+    mthread::stop_source linked_child;
+    linked_child.link(src.token());
+    auto weak_owner = std::make_shared<int>(0);
+    auto weak_hook = src.token().on_request_weak(std::weak_ptr<int>{weak_owner},
+                                                 [](int& count) noexcept { ++count; });
     src.request_stop();
     MTHREAD_ASSERT(hook_fired);
+    MTHREAD_ASSERT(linked_child.stop_requested());
+    MTHREAD_ASSERT(*weak_owner == 1);
     MTHREAD_ASSERT(src.token().requested());
     hook.remove();
+    weak_hook.remove();
 
-    // Standalone run (including move-only & non-default-constructible)
-    auto t = mthread::run(
+    // Standalone spawn (including move-only & non-default-constructible)
+    auto t = mthread::spawn(
         [](const mthread::stop_token& stop,
            std::unique_ptr<int> p) -> mthread::result<non_default_val> {
             if (!stop.sleep(mthread::deadline{2ms})) {
@@ -150,16 +158,20 @@ int main() {
 
     // Spawn failure test seam under -fno-exceptions
     mthread::os::set_spawn_failure_countdown_for_test(0);
-    auto failed_spawn = mthread::run([] { return 1; });
+    auto failed_spawn = mthread::spawn([] { return 1; });
     MTHREAD_ASSERT(failed_spawn.state() == mthread::task_state::failed);
     MTHREAD_ASSERT(failed_spawn.get().error() == mthread::errc::resource_exhausted);
     mthread::os::set_spawn_failure_countdown_for_test(-1);
 
-    // Worker pool, post, and scopes
+    // Worker pool, post, in_worker, stop, and scopes
     auto pool = mthread::worker_pool::create(2, {.affinity = mthread::affinity_policy::round_robin})
                     .value();
     MTHREAD_ASSERT(pool.threads() == 2);
-    auto p_task = pool.run(mthread::priority::high, [] { return 10; });
+    MTHREAD_ASSERT(!pool.in_worker());
+    auto p_task = pool.run(mthread::priority::high, [&pool] {
+        MTHREAD_ASSERT(pool.in_worker());
+        return 10;
+    });
     MTHREAD_ASSERT(p_task.get().value_or(0) == 10);
     MTHREAD_ASSERT(pool.post([] {}).has_value());
 
@@ -168,12 +180,13 @@ int main() {
         [&](mthread::task_scope& s) { s.run([&] { scope_sum.with([](int& v) { v += 5; }); }); });
     MTHREAD_ASSERT(ps.has_value());
 
-    auto ts = mthread::scope([&](mthread::task_scope& s) {
+    auto ts = mthread::thread_scope([&](mthread::task_scope& s) {
         auto h = s.run([&] { scope_sum.with([](int& v) { v += 7; }); });
         MTHREAD_ASSERT(h.get().has_value());
     });
     MTHREAD_ASSERT(ts.has_value());
     MTHREAD_ASSERT(scope_sum.load() == 12);
+    MTHREAD_ASSERT(pool.stop().has_value());
     MTHREAD_ASSERT(pool.close().has_value());
 
     // Lock, guarded, limit, queue, event
@@ -222,10 +235,10 @@ int main() {
     }
 
     auto lat = mthread::latch::create(1).value();
-    MTHREAD_ASSERT(!lat.try_await());
+    MTHREAD_ASSERT(!lat.is_ready());
     MTHREAD_ASSERT(lat.await_in(1ms).error() == mthread::errc::timed_out);
     MTHREAD_ASSERT(lat.arrive_and_await_in(0ms).has_value());
-    MTHREAD_ASSERT(lat.try_await());
+    MTHREAD_ASSERT(lat.is_ready());
 
     auto bar = mthread::barrier::create(2).value();
     bar.arrive_and_drop();
@@ -240,9 +253,16 @@ int main() {
 
     mthread::event ev;
     MTHREAD_ASSERT(ev.await_in(1ms).error() == mthread::errc::timed_out);
+    auto ev_hook = mthread::notify_on_stop(src.token(), ev);
+    MTHREAD_ASSERT(!ev_hook.valid());
+    MTHREAD_ASSERT(ev.is_set());
+    ev.reset();
     ev.set();
     MTHREAD_ASSERT(ev.is_set());
     MTHREAD_ASSERT(ev.await().has_value());
+
+    mthread::deadline dl{10ms};
+    MTHREAD_ASSERT(dl.remaining<std::chrono::milliseconds>() <= 10ms);
 
 #if MTHREAD_ENABLE_DIAG
     const auto formatted = std::format("{}", mthread::error{mthread::errc::timed_out});
@@ -282,7 +302,10 @@ int main() {
         MTHREAD_ASSERT(mthread::fail(mthread::errc::closed).error() == mthread::errc::closed);
 
         mthread::cache_aligned<std::atomic<int>> z_counter{0};
-        z_counter.value.fetch_add(1, std::memory_order_relaxed);
+        z_counter->fetch_add(1, std::memory_order_relaxed);
+        (*z_counter).fetch_add(1, std::memory_order_relaxed);
+        z_counter.get().fetch_add(1, std::memory_order_relaxed);
+        MTHREAD_ASSERT(z_counter.value.load(std::memory_order_relaxed) == 3);
         mthread::cpu_pause();
         mthread::cpu_yield();
 

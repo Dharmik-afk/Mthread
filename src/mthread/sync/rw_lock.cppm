@@ -128,6 +128,8 @@ public:
     }
     [[nodiscard]] MTHREAD_SYNC_API result<read_guard> hold_shared_in(deadline d,
                                                                      const stop_token& tok = {});
+    // Returns `std::nullopt` if contended, a writer is waiting, or this thread already holds the
+    // lock (fallible `hold_shared*` overloads report `errc::misuse` on self-re-entry).
     [[nodiscard]] MTHREAD_SYNC_API std::optional<read_guard> try_hold_shared();
 
 private:

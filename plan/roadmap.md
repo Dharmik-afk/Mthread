@@ -154,7 +154,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 - Unified the public surface around `deadline`, `stopwatch`, `guarded<T>`, `task_scope` / `scoped_task<R>` / `scope`, plain / `_in` / `try_hold` verbs, move-only handles, `MTHREAD_REQUIRE`, `errc::resource_exhausted`, GMF-quarantined `os_thread`, `mthread.core` error formatters, and `find_dependency(Threads)` packaging.
 - Historical record: [archive/v0.1.1-api-update.md](archive/v0.1.1-api-update.md) and [CHANGELOG.md](../CHANGELOG.md). Tag `v0.1.1` points to `2232090` (code release commit `114b75d`).
 
-### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization *(Current)* (`v0.2.0` tag; 16/16 CI jobs green on `9c108fa`)
+### `v0.2.0` — Wave 1A: Sync Extensions, Work-Stealing Pool & `put_in` Normalization (`v0.2.0` tag `3ff91ca`; 16/16 CI jobs green on `9c108fa`)
 - **Depends On:** `v0.1.1`
 - **API Impact:** Wave 1A breaking change — renamed `queue<T>::put_in(value, d, tok)` to `put_in(d, value, tok)` (decision #1). Post-`v0.2.0-beta.1` API-ergonomics review items are resolved as decisions `#10`–`#14` for `v0.3.0`.
 - **Archive:** [archive/v0.2.0-release-summary.md](archive/v0.2.0-release-summary.md) and [CHANGELOG.md](../CHANGELOG.md).
@@ -171,7 +171,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 
 All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`.
 
-### `v0.3.0` — Wave 1B: Memory Reclamation, Lock-Free Channels & Manager Core (`mthread.memory`, `mthread.sync`, `mthread.manager`)
+### `v0.3.0` — Wave 1B: Memory Reclamation, Lock-Free Channels & Manager Core (`mthread.memory`, `mthread.sync`, `mthread.manager`) *(Current)* (`alpha.1` in progress)
 - **Depends On:** `v0.2.0`
 - **API Impact:** Pre-1.0 breaking API-ergonomics pass (decisions #10–#14, no deprecated aliases) plus additive `errc::would_block`, ergonomic helpers, and new Wave 1B modules/partitions (`mthread.manager` is a new additive module).
 - **Resolved API Ergonomics Surface (decisions #10–#14):**
@@ -197,8 +197,8 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
     - Non-template `deadline::remaining()` overload (replaced by `remaining<Dur = duration>()`)
   - **Unchanged (intentionally preserved):** `worker_pool::close()` (`[[nodiscard]] result<void>` graceful drain+join), `worker_pool::run*`, `worker_pool::scope`, `task_scope::run`, `stop_token::sleep(deadline) -> bool`, `cache_aligned<T>::value`, and explicit `fail(errc::...)` (no implicit `errc -> result<T>` conversion).
 - **Checkpoints:**
-  - `v0.3.0-alpha.1` — API-ergonomics pass (decisions #10–#14).
-  - `v0.3.0-alpha.2` — `slab`, `ebr`, `hazard_ptr`.
+  - `v0.3.0-alpha.1` — API-ergonomics pass (decisions #10–#14) *(completed & tagged; unblocks Manager M1)*.
+  - `v0.3.0-alpha.2` — `slab`, `ebr`, `hazard_ptr` *(blocked on open decision #9)*.
   - `v0.3.0-beta.1` — `errc::would_block`, `spsc_queue`, `oneshot`, `watch`.
   - `v0.3.0-beta.2` — **Manager M1: Core Runtime** (needs only `alpha.1`; may progress in parallel with `alpha.2` and `beta.1`).
   - `v0.3.0-beta.3` — **Manager M2: Blocking Pool, Topology & Admission** (needs `beta.1` for `errc::would_block`).

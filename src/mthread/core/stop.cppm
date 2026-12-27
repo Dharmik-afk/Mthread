@@ -22,6 +22,10 @@ export namespace mthread {
 class stop_token;
 class stop_source;
 
+// Movable RAII registration for a stop callback.
+// Declare `stop_hook` AFTER any state referenced by its callback (so reverse member destruction
+// unregisters and waits for in-flight execution before that state is destroyed), or call
+// `remove()` explicitly before destroying referenced state.
 class [[nodiscard]] stop_hook {
 public:
     inline stop_hook() noexcept = default;
@@ -61,6 +65,8 @@ public:
     inline stop_token() noexcept = default;
 
     [[nodiscard]] MTHREAD_CORE_API bool requested() const noexcept;
+    // Loop-friendly boolean wait helper: returns `true` when `d` elapses, `false` if stop was
+    // requested. Retained intentionally as `bool` (use `check()` or `_in()` verbs for `result`).
     [[nodiscard]] MTHREAD_CORE_API bool sleep(deadline d) const noexcept;
 
     [[nodiscard]] inline result<void> check() const noexcept {
@@ -87,6 +93,25 @@ public:
         return stop_hook{state_, id};
     }
 
+    // Calls `fn(*owner)` once on stop (or immediately if already stopped) only while `owner` is
+    // still alive. The temporary strong reference is dropped after `fn` returns, with no stop
+    // mutex held; `~T()` may therefore run on the thread that requested stop (safe even if `~T()`
+    // destroys a `stop_hook` registered on the same `stop_source`).
+    template <typename T, typename Fn>
+        requires std::is_nothrow_invocable_v<std::decay_t<Fn>&, T&> &&
+                 std::constructible_from<std::decay_t<Fn>, Fn>
+    [[nodiscard]] stop_hook on_request_weak(std::weak_ptr<T> owner, Fn&& fn) const {
+        if (!state_ || owner.expired()) {
+            return {};
+        }
+        return on_request([weak_owner = std::move(owner),
+                           cb = std::decay_t<Fn>(std::forward<Fn>(fn))]() mutable noexcept {
+            if (auto locked = weak_owner.lock()) {
+                std::invoke(cb, *locked);
+            }
+        });
+    }
+
     [[nodiscard]] inline bool valid() const noexcept { return state_ != nullptr; }
 
     friend inline bool operator==(const stop_token&, const stop_token&) noexcept = default;
@@ -107,6 +132,10 @@ public:
     [[nodiscard]] inline stop_token token() const noexcept { return stop_token{state_}; }
     MTHREAD_CORE_API bool request_stop() noexcept;
     [[nodiscard]] MTHREAD_CORE_API bool stop_requested() const noexcept;
+    // Forwards stop requests from `parent` to this source without holding a strong reference or
+    // returning a `stop_hook`. Cycle-free (safe for self-link or mutual links); expired children
+    // are pruned on subsequent `link()` calls.
+    MTHREAD_CORE_API void link(const stop_token& parent) const;
 
 private:
     std::shared_ptr<core::stop_state> state_;

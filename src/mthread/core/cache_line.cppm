@@ -15,6 +15,17 @@ inline constexpr std::size_t cache_line_size = 64;
 
 template <typename T> struct alignas(cache_line_size) cache_aligned {
     T value{};
+
+    [[nodiscard]] constexpr T* operator->() noexcept { return std::addressof(value); }
+    [[nodiscard]] constexpr const T* operator->() const noexcept { return std::addressof(value); }
+
+    [[nodiscard]] constexpr T& operator*() & noexcept { return value; }
+    [[nodiscard]] constexpr const T& operator*() const& noexcept { return value; }
+    [[nodiscard]] constexpr T&& operator*() && noexcept { return std::move(value); }
+    [[nodiscard]] constexpr const T&& operator*() const&& noexcept { return std::move(value); }
+
+    [[nodiscard]] constexpr T& get() & noexcept { return value; }
+    [[nodiscard]] constexpr const T& get() const& noexcept { return value; }
 };
 
 MTHREAD_CORE_API void cpu_pause() noexcept;

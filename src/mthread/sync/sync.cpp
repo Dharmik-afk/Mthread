@@ -157,6 +157,15 @@ bool decrement_latch_counter(latch_state& state, std::ptrdiff_t n) noexcept {
     }
 }
 
+void signal_event_state(event_state& state) noexcept {
+    {
+        std::scoped_lock lk(state.mtx);
+        state.is_set = true;
+        ++state.generation;
+    }
+    state.cv.notify_all();
+}
+
 void release_lock_state(const std::shared_ptr<lock_state>& state) noexcept {
     if (!state) {
         return;
@@ -324,12 +333,15 @@ event::event() : state_(std::make_shared<sync::event_state>()) {}
 void event::set() noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
-    {
-        std::scoped_lock lk(s->mtx);
-        s->is_set = true;
-        ++s->generation;
-    }
-    s->cv.notify_all();
+    sync::signal_event_state(*s);
+}
+
+stop_hook notify_on_stop(const stop_token& tok, event& ev) {
+    MTHREAD_REQUIRE(ev.state_ != nullptr);
+    std::weak_ptr<sync::event_state> weak = ev.state_;
+    return tok.on_request_weak(std::move(weak), [](sync::event_state& state) noexcept {
+        sync::signal_event_state(state);
+    });
 }
 
 void event::reset() noexcept {
@@ -492,7 +504,7 @@ void latch::count_down(std::ptrdiff_t n) noexcept {
     (void)sync::decrement_latch_counter(*s, n);
 }
 
-bool latch::try_await() const noexcept {
+bool latch::is_ready() const noexcept {
     auto s = state_;
     MTHREAD_REQUIRE(s != nullptr);
     return s->counter.load(std::memory_order_acquire) == 0;

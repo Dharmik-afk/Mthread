@@ -19,6 +19,7 @@ struct stop_state {
     bool requested{false};
     std::uint64_t next_id{1};
     std::deque<stop_callback_node> callbacks;
+    std::vector<std::weak_ptr<stop_state>> linked_children;
     std::uint64_t running_id{0};
     std::thread::id runner_thread{};
 
@@ -28,11 +29,13 @@ struct stop_state {
     }
 
     bool request_stop() noexcept {
+        std::vector<std::weak_ptr<stop_state>> children;
         std::unique_lock lk(mtx);
         if (requested) {
             return false;
         }
         requested = true;
+        children = std::move(linked_children);
         runner_thread = std::this_thread::get_id();
         cv.notify_all();
 
@@ -53,6 +56,13 @@ struct stop_state {
 
         runner_thread = {};
         cv.notify_all();
+        lk.unlock();
+
+        for (const auto& weak : children) {
+            if (auto child = weak.lock()) {
+                (void)child->request_stop();
+            }
+        }
         return true;
     }
 
@@ -154,6 +164,32 @@ bool stop_source::request_stop() noexcept {
 
 bool stop_source::stop_requested() const noexcept {
     return state_ ? state_->is_requested() : false;
+}
+
+void stop_source::link(const stop_token& parent) const {
+    if (!state_ || !parent.state_ || state_ == parent.state_ || state_->is_requested()) {
+        return;
+    }
+    bool trigger_now = false;
+    {
+        std::scoped_lock lk(parent.state_->mtx);
+        if (parent.state_->requested) {
+            trigger_now = true;
+        } else {
+            std::erase_if(parent.state_->linked_children,
+                          [](const std::weak_ptr<core::stop_state>& w) { return w.expired(); });
+            const bool already_linked = std::ranges::any_of(
+                parent.state_->linked_children, [&](const std::weak_ptr<core::stop_state>& w) {
+                    return !w.owner_before(state_) && !state_.owner_before(w);
+                });
+            if (!already_linked) {
+                parent.state_->linked_children.emplace_back(state_);
+            }
+        }
+    }
+    if (trigger_now) {
+        (void)state_->request_stop();
+    }
 }
 
 } // namespace mthread

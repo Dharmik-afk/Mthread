@@ -28,7 +28,13 @@ void cf_run() {
 
 #elif defined(MTHREAD_CF_IGNORED_TASK)
 void cf_run() {
-    mthread::run([] {});
+    mthread::spawn([] {});
+}
+
+#elif defined(MTHREAD_CF_IGNORED_POOL_STOP)
+void cf_run() {
+    mthread::worker_pool pool{1};
+    pool.stop();
 }
 
 #elif defined(MTHREAD_CF_COPY_STOP_HOOK)
@@ -57,6 +63,15 @@ void cf_throwing() noexcept(false) {}
 void cf_run() {
     mthread::stop_source src;
     [[maybe_unused]] auto h = src.token().on_request(cf_throwing);
+}
+
+#elif defined(MTHREAD_CF_THROWING_WEAK_STOP_CALLBACK)
+void cf_throwing_weak(int&) noexcept(false) {}
+void cf_run() {
+    mthread::stop_source src;
+    auto owner = std::make_shared<int>(1);
+    [[maybe_unused]] auto h =
+        src.token().on_request_weak(std::weak_ptr<int>{owner}, cf_throwing_weak);
 }
 
 #elif defined(MTHREAD_CF_UNITLESS_SLEEP)
@@ -107,9 +122,9 @@ void cf_run() {
     [[maybe_unused]] auto& r = g.with([](int& x) -> int& { return x; });
 }
 
-#elif defined(MTHREAD_CF_REF_RETURN_RUN)
+#elif defined(MTHREAD_CF_REF_RETURN_SPAWN)
 void cf_run() {
-    auto t = mthread::run([]() -> int& {
+    auto t = mthread::spawn([]() -> int& {
         static int x = 0;
         return x;
     });
@@ -160,7 +175,7 @@ void cf_run() {
 
 #elif defined(MTHREAD_CF_COPY_TASK)
 void cf_run() {
-    auto a = mthread::run([] {});
+    auto a = mthread::spawn([] {});
     [[maybe_unused]] auto b = a;
 }
 

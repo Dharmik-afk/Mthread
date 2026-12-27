@@ -1001,6 +1001,10 @@ std::size_t pool_thread_count(const pool_shared& pool) noexcept {
     return pool.spawned_count;
 }
 
+bool is_in_pool_worker(const pool_shared& pool) noexcept {
+    return g_active_worker.pool == &pool;
+}
+
 result<void> can_start_pool_scope(pool_shared& pool) noexcept {
     std::scoped_lock lk(pool.mtx);
     if (pool.is_pool_thread_locked()) {

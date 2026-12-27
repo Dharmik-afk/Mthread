@@ -65,10 +65,16 @@ template <typename T> [[nodiscard]] constexpr inline result<std::decay_t<T>> ok(
 }
 
 [[nodiscard]] constexpr inline std::unexpected<error> fail(error err) noexcept {
+    if !consteval {
+        MTHREAD_REQUIRE(err.is_error());
+    }
     return std::unexpected{err};
 }
 
 [[nodiscard]] constexpr inline std::unexpected<error> fail(errc code) noexcept {
+    if !consteval {
+        MTHREAD_REQUIRE(code != errc::ok);
+    }
     return std::unexpected{error{code}};
 }
 
