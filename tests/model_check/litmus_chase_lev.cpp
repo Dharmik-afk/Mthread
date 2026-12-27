@@ -22,7 +22,15 @@
 
 namespace {
 
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+// Keep the exhaustive GenMC state space tractable while covering push/pop,
+// last-element pop-vs-steal, and concurrent 2-thief steal-vs-steal CAS races.
+constexpr int k_num_items = 2;
+constexpr int k_thief_iters = 2;
+#else
 constexpr int k_num_items = 4;
+constexpr int k_thief_iters = k_num_items * 2;
+#endif
 
 struct chase_lev_ctx {
     mthread::exec::chase_lev_deque<int> dq;
@@ -43,7 +51,7 @@ struct chase_lev_ctx {
     }
 
     void run_thief() noexcept {
-        for (int i = 0; i < k_num_items * 2; ++i) {
+        for (int i = 0; i < k_thief_iters; ++i) {
             int val = 0;
             const auto res = dq.steal(val);
             if (res == mthread::exec::steal_result::value) {
