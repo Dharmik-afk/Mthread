@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.2.0` (`VERSION` `0.2.0` — Wave 1A: deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, private support modules `mthread.{time,fn,wait,os}`, `specs/*.tla`, `tests/model_check/`, `scripts/RunModelCheck.py`, and `benchmarks/bench_pool_scaling.cpp`; all 4 GitHub Actions workflows / 16 jobs including TLC & GenMC `v0.19.0` are green on `main`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.2.0` (`VERSION` `0.2.0` — Wave 1A: deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, private support modules `mthread.{time,fn,wait,os}`, `specs/*.tla`, `tests/model_check/`, `scripts/RunModelCheck.py`, and `benchmarks/bench_pool_scaling.cpp`; all 4 GitHub Actions workflows / 16 jobs including TLC & GenMC `v0.20.0` are green on `main`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -200,7 +200,7 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `.github/workflows/ci-matrix.yml` | Medium | GitHub Actions matrix (`actions/checkout@v6` for SHA-256 repo): Ubuntu Clang 21 (`Debug`, `Release Shared`), Ubuntu GCC 16 (`Release`), macOS Homebrew LLVM (`Debug`, `Release Shared`), Windows MSVC (`Debug`, `Release Shared`), cross-OS `tests/install_consumer/`, and parallel `clang-tidy` (`scripts/RunTidy.py`, `fuzz` on `libstdc++-15`). |
 | `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running `asan` (ASan+UBSan+LSan), `tsan`, `no-except` on Ubuntu Clang 21 + `libc++-21`, and bounded `fuzz-smoke` on Clang 21 + `libstdc++-15`. |
 | `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running fast PR-blocking `hygiene-and-sync` (`clang-format-21` + `CheckHygiene.py` + `CheckVersionSync.py`), `scripts/CheckCacheLines.py`, and `mthread_test_layout` (Clang 21). |
-| `.github/workflows/ci-model-check.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running TLC (`specs/*.tla`) and GenMC `v0.19.0` (`-std=c++23`, `timeout-minutes: 10`, `<pthread.h>` under `MTHREAD_GENMC_SINGLE_SHOT`) via `scripts/RunModelCheck.py`. |
+| `.github/workflows/ci-model-check.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`, `actions/cache@v5`) running TLC (`specs/*.tla`) and GenMC `v0.20.0` (`-std=c++23`, `Release`, cached install prefix, `timeout-minutes: 10`, `<pthread.h>` under `MTHREAD_GENMC_SINGLE_SHOT`) via `scripts/RunModelCheck.py`. |
 | `tsan.supp` | Low | ThreadSanitizer suppression file placeholder scoped for verified OS/driver false positives (`TSAN_OPTIONS`). |
 
 ### Tier 5 — Buildable Examples

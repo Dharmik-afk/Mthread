@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.2.0** (`VERSION` `0.2.0`, Wave 1A; all 4 GitHub Actions workflows — 16/16 jobs including TLC and GenMC `v0.19.0` — passing on `main`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.2.0** (`VERSION` `0.2.0`, Wave 1A; all 4 GitHub Actions workflows — 16/16 jobs including TLC and GenMC `v0.20.0` — passing on `main`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.diag`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 

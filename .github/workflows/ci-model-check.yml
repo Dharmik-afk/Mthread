@@ -21,7 +21,7 @@ on:
         default: "10"
 
 env:
-  GENMC_VERSION: "v0.19.0"
+  GENMC_VERSION: "v0.20.0"
 
 jobs:
   tlc:
@@ -59,25 +59,29 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build clang-19 llvm-19 llvm-19-dev libclang-19-dev \
             libffi-dev zlib1g-dev libedit-dev
-      - name: Cache GenMC binary
+      - name: Cache GenMC install prefix
         id: cache-genmc
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
-          path: ${{ runner.temp }}/genmc-build/bin
-          key: genmc-${{ runner.os }}-llvm19-${{ env.GENMC_VERSION }}
-      - name: Build GenMC
+          path: ${{ runner.temp }}/genmc-install
+          key: genmc-${{ runner.os }}-llvm19-${{ env.GENMC_VERSION }}-install-v1
+      - name: Build and install GenMC
         if: steps.cache-genmc.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch "${GENMC_VERSION}" \
             https://github.com/MPI-SWS/genmc.git "${{ runner.temp }}/genmc-src"
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19/cmake \
+            -DCMAKE_INSTALL_PREFIX="${{ runner.temp }}/genmc-install" \
             -B "${{ runner.temp }}/genmc-build" \
             -S "${{ runner.temp }}/genmc-src"
           cmake --build "${{ runner.temp }}/genmc-build" --target genmc
+          cmake --install "${{ runner.temp }}/genmc-build"
+          rm -rf "${{ runner.temp }}/genmc-src" "${{ runner.temp }}/genmc-build"
       - name: Run GenMC litmus tests via RunModelCheck.py
         run: |
-          export PATH="${{ runner.temp }}/genmc-build/bin:${PATH}"
+          export PATH="${{ runner.temp }}/genmc-install/bin:${PATH}"
+          test -f "${{ runner.temp }}/genmc-install/include/genmc/runtime/pthread.h"
           python3 scripts/RunModelCheck.py \
             --tool genmc \
             --genmc-unroll "${{ inputs.genmc_unroll || '10' }}"

@@ -72,7 +72,7 @@ extern "C" void* mthread_mc_chase_lev_thief(void* arg) {
 #endif
 
 #if defined(MTHREAD_GENMC_SINGLE_SHOT)
-// Namespace-scope storage avoids both @llvm.memset and __cxa_guard_acquire in GenMC v0.19.0.
+// Namespace-scope storage avoids both @llvm.memset and __cxa_guard_acquire in GenMC v0.20.0.
 chase_lev_ctx g_chase_lev_ctx;
 #endif
 
