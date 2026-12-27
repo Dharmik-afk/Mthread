@@ -16,7 +16,7 @@ runs:
   steps:
     - name: Cache pinned toolchain
       id: cache-toolchain
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: ${{ runner.temp }}/mthread-toolchain
         key: mthread-toolchain-${{ runner.os }}-${{ runner.arch }}-cmake-${{ inputs.cmake-version }}-ninja-${{ inputs.ninja-version }}
