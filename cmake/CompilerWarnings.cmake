@@ -11,6 +11,9 @@ function(mthread_apply_warnings target_name)
         target_compile_options(${target_name} PRIVATE
             /W4
             /permissive-
+            /wd4251 # non-DLL-interface member (e.g. 1-byte mthread::error) inside exported error_exception
+            /wd4275 # non-DLL-interface std::exception base for exported error_exception
+            /wd4324 # intentional padding from alignas(cache_line_size) / cache_aligned<T>
             $<$<BOOL:${_use_werror}>:/WX>
         )
     else()

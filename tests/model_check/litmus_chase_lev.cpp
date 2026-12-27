@@ -25,8 +25,8 @@ namespace {
 constexpr int k_num_items = 4;
 
 struct chase_lev_ctx {
-    mthread::exec::chase_lev_deque<int> dq{};
-    std::atomic<int> seen[k_num_items + 1]{};
+    mthread::exec::chase_lev_deque<int> dq;
+    std::atomic<int> seen[k_num_items + 1];
     std::atomic<int> total_taken{0};
     std::atomic<bool> owner_done{false};
 
@@ -64,7 +64,15 @@ extern "C" void* mthread_mc_chase_lev_thief(void* arg) {
 #endif
 
 bool run_once() noexcept {
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+    // Static storage avoids @llvm.memset for aggregate zero-init (unsupported by GenMC LLVM 19).
+    static chase_lev_ctx ctx;
+#else
     chase_lev_ctx ctx;
+#endif
+    for (int id = 0; id <= k_num_items; ++id) {
+        ctx.seen[static_cast<std::size_t>(id)].store(0, std::memory_order_relaxed);
+    }
 
 #if defined(MTHREAD_GENMC_SINGLE_SHOT)
     pthread_t thief1{};

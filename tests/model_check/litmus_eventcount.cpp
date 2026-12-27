@@ -71,7 +71,12 @@ extern "C" void* mthread_mc_eventcount_producer(void* arg) {
 #endif
 
 bool run_once() noexcept {
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+    // Static storage avoids @llvm.memset for aggregate zero-init (unsupported by GenMC LLVM 19).
+    static eventcount_ctx ctx;
+#else
     eventcount_ctx ctx;
+#endif
 
 #if defined(MTHREAD_GENMC_SINGLE_SHOT)
     pthread_t consumer{};

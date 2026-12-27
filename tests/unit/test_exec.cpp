@@ -310,13 +310,17 @@ TEST("worker_pool cleans up workers on RAII drop and handles ~worker_pool from o
 
     // Destroying worker_pool from inside one of its own workers must not deadlock.
     auto owned_pool = std::make_unique<mthread::worker_pool>(2);
+    mthread::event posted;
     mthread::event destroyed;
     EXPECT(owned_pool
                ->post([&] {
+                   // Wait until post() returns on the main thread before resetting owned_pool.
+                   (void)posted.await();
                    owned_pool.reset();
                    destroyed.set();
                })
                .has_value());
+    posted.set();
     EXPECT(destroyed.await().has_value());
     std::this_thread::sleep_for(10ms);
 }

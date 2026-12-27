@@ -93,7 +93,15 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     std::size_t seen = 0;
     int chosen_cpu = -1;
     for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-        if (CPU_ISSET(cpu, &allowed)) {
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#endif
+        const bool is_set = CPU_ISSET(cpu, &allowed) != 0;
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+        if (is_set) {
             if (seen == pick) {
                 chosen_cpu = cpu;
                 break;
@@ -106,7 +114,14 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     }
     cpu_set_t target{};
     CPU_ZERO(&target);
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#endif
     CPU_SET(chosen_cpu, &target);
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
     return pthread_setaffinity_np(pthread_self(), sizeof(target), &target) == 0;
 #else
     (void)worker_index;

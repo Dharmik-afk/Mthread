@@ -13,4 +13,6 @@ FormatStyle: file
 CheckOptions:
   - key: modernize-use-nullptr.NullMacros
     value: 'NULL'
+  - key: bugprone-unused-return-value.AllowCastToVoid
+    value: 'true'
 ...

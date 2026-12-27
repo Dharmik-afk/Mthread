@@ -39,7 +39,7 @@ template <typename T> class chase_lev_deque {
 #if defined(MTHREAD_MODEL_CHECK)
         static constexpr std::int64_t capacity = MTHREAD_CHASE_LEV_STATIC_CAPACITY;
         static constexpr std::int64_t mask = capacity - 1;
-        std::atomic<T> slots[capacity]{};
+        std::atomic<T> slots[capacity];
 
         [[nodiscard]] T load(std::int64_t index) const noexcept {
             return slots[static_cast<std::size_t>(index) & static_cast<std::size_t>(mask)].load(
@@ -114,7 +114,11 @@ public:
                       0,
                   "MTHREAD_CHASE_LEV_STATIC_CAPACITY must be a power of two");
 
-    chase_lev_deque() noexcept : buffer_(&static_buf_) {}
+    chase_lev_deque() noexcept : buffer_(&static_buf_) {
+        for (std::int64_t i = 0; i < ring_buffer::capacity; ++i) {
+            static_buf_.store(i, T{});
+        }
+    }
     ~chase_lev_deque() noexcept = default;
 #else
     explicit chase_lev_deque(std::size_t initial_capacity = 64) noexcept {
@@ -221,7 +225,7 @@ private:
     alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<std::int64_t> bottom_{0};
     alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<ring_buffer*> buffer_{nullptr};
 #if defined(MTHREAD_MODEL_CHECK)
-    ring_buffer static_buf_{};
+    ring_buffer static_buf_;
 #else
     ring_buffer* retired_head_{nullptr};
 #endif
