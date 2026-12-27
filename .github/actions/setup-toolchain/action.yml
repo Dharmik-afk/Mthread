@@ -46,6 +46,8 @@ runs:
           else
             actual="$(shasum -a 256 "${file}" | awk '{print $1}')"
           fi
+          # GNU coreutils prefixes '\' when the path contains backslashes (Windows Git Bash).
+          actual="${actual#\\}"
           if [[ "${actual}" != "${expected}" ]]; then
             echo "::error::SHA-256 mismatch for ${file}: expected ${expected}, got ${actual}"
             exit 1

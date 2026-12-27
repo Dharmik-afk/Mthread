@@ -48,11 +48,56 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
+      - name: Setup MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Setup Linux Clang 19 & libc++ 19
+        if: runner.os == 'Linux' && contains(matrix.name, 'Clang 19')
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
+          mod_json="$(find /usr/lib/llvm-19 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          echo "Found libc++.modules.json: ${mod_json:-none}"
+          echo "CXXFLAGS=-stdlib=libc++" >> "${GITHUB_ENV}"
+          echo "LDFLAGS=-stdlib=libc++" >> "${GITHUB_ENV}"
+          if [[ -n "${mod_json}" ]]; then
+            echo "STDLIB_MODULES_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
+          fi
+      - name: Setup Linux GCC 15
+        if: runner.os == 'Linux' && contains(matrix.name, 'GCC 15')
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          if ! apt-cache show g++-15 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends software-properties-common
+            sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends gcc-15 g++-15
+          g++-15 --version | head -n 1
+      - name: Setup macOS Homebrew LLVM
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install llvm
+          llvm_prefix="$(brew --prefix llvm)"
+          echo "CC=${llvm_prefix}/bin/clang" >> "${GITHUB_ENV}"
+          echo "CXX=${llvm_prefix}/bin/clang++" >> "${GITHUB_ENV}"
+          echo "LDFLAGS=-L${llvm_prefix}/lib/c++ -Wl,-rpath,${llvm_prefix}/lib/c++" >> "${GITHUB_ENV}"
+          echo "CXXFLAGS=-stdlib=libc++" >> "${GITHUB_ENV}"
+          mod_json="$(find "${llvm_prefix}/lib/c++" "${llvm_prefix}/share/libc++" -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          echo "Found libc++.modules.json: ${mod_json:-none}"
+          if [[ -n "${mod_json}" ]]; then
+            echo "STDLIB_MODULES_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
+          fi
       - name: Configure
-        env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
-        run: cmake --preset ${{ matrix.preset }} ${{ matrix.extra_args }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ matrix.cc }}" ]]; then export CC="${{ matrix.cc }}"; fi
+          if [[ -n "${{ matrix.cxx }}" ]]; then export CXX="${{ matrix.cxx }}"; fi
+          cmake --preset "${{ matrix.preset }}" ${{ matrix.extra_args }} ${STDLIB_MODULES_ARGS:-}
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
@@ -60,18 +105,18 @@ jobs:
       - name: Stage install & verify external consumer (Shared)
         if: contains(matrix.name, 'Release Shared')
         shell: bash
-        env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
         run: |
           set -euo pipefail
+          if [[ -n "${{ matrix.cc }}" ]]; then export CC="${{ matrix.cc }}"; fi
+          if [[ -n "${{ matrix.cxx }}" ]]; then export CXX="${{ matrix.cxx }}"; fi
           stage_dir="${{ runner.temp }}/mthread-stage"
           build_dir="${{ runner.temp }}/mthread-install-consumer"
           rm -rf "${stage_dir}" "${build_dir}"
           cmake --install "build/${{ matrix.preset }}" --prefix "${stage_dir}"
           cmake -B "${build_dir}" -S tests/install_consumer -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="${stage_dir}"
+            -DCMAKE_PREFIX_PATH="${stage_dir}" \
+            ${STDLIB_MODULES_ARGS:-}
           cmake --build "${build_dir}"
           case "${RUNNER_OS}" in
             Linux)
@@ -95,21 +140,29 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
-      - name: Ensure clang-tidy-19 is available
+      - name: Install Clang 19, libc++ 19, compiler-rt & clang-tidy-19
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-tidy-19
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 clang-tidy-19 libc++-19-dev libc++abi-19-dev libclang-rt-19-dev
           echo "/usr/lib/llvm-19/bin" >> "${GITHUB_PATH}"
+          mod_json="$(find /usr/lib/llvm-19 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          echo "Found libc++.modules.json: ${mod_json:-none}"
+          if [[ -n "${mod_json}" ]]; then
+            echo "STDLIB_MODULES_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
+          fi
       - name: Build dev, no-except, bench, and fuzz compile databases
         env:
           CC: clang-19
           CXX: clang++-19
+          CXXFLAGS: -stdlib=libc++
+          LDFLAGS: -stdlib=libc++
         run: |
           set -euo pipefail
-          cmake --preset dev && cmake --build --preset dev
-          cmake --preset no-except && cmake --build --preset no-except
-          cmake --preset bench && cmake --build --preset bench
-          cmake --preset fuzz && cmake --build --preset fuzz
+          cmake --preset dev ${STDLIB_MODULES_ARGS:-} && cmake --build --preset dev
+          cmake --preset no-except ${STDLIB_MODULES_ARGS:-} && cmake --build --preset no-except
+          cmake --preset bench ${STDLIB_MODULES_ARGS:-} && cmake --build --preset bench
+          cmake --preset fuzz ${STDLIB_MODULES_ARGS:-} && cmake --build --preset fuzz
       - name: Run scripts/RunTidy.py
         run: python3 scripts/RunTidy.py

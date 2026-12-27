@@ -36,13 +36,27 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
+      - name: Install Clang 19 & libc++ 19
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
+          mod_json="$(find /usr/lib/llvm-19 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          echo "Found libc++.modules.json: ${mod_json:-none}"
+          if [[ -n "${mod_json}" ]]; then
+            echo "EXTRA_CMAKE_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
+          else
+            echo "EXTRA_CMAKE_ARGS=" >> "${GITHUB_ENV}"
+          fi
       - name: Run static cache-line & module hygiene audit
         run: python3 scripts/CheckCacheLines.py
       - name: Configure
         env:
           CC: clang-19
           CXX: clang++-19
-        run: cmake --preset dev
+          CXXFLAGS: -stdlib=libc++
+          LDFLAGS: -stdlib=libc++
+        run: cmake --preset dev ${EXTRA_CMAKE_ARGS}
       - name: Build layout test
         run: cmake --build --preset dev --target mthread_test_layout
       - name: Run layout test

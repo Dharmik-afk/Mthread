@@ -93,7 +93,7 @@ OwnerPopReadTop ==
        ELSE /\ bottom' = popB + 1
             /\ popState' = "idle"
             /\ UNCHANGED <<popT, popItem, taken, takenCount>>
-    /\ UNCHANGED <<top, buf, nextId, thiefState, thiefT, thiefItem>>
+    /\ UNCHANGED <<top, buf, nextId, popB, thiefState, thiefT, thiefItem>>
 
 OwnerPopCAS ==
     /\ popState = "cas"
