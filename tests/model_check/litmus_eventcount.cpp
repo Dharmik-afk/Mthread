@@ -10,16 +10,31 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
+
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+#include <pthread.h>
+#include <sched.h>
+#else
 #include <thread>
+#endif
 
 namespace {
 
-bool run_once() noexcept {
-    mthread::exec::eventcount ec;
+inline void mc_yield() noexcept {
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+    (void)sched_yield();
+#else
+    std::this_thread::yield();
+#endif
+}
+
+struct eventcount_ctx {
+    mthread::exec::eventcount ec{};
     std::atomic<int> work_ready{0};
     std::atomic<bool> observed_wakeup{false};
 
-    std::thread consumer([&] {
+    void run_consumer() noexcept {
         const std::uint64_t epoch = ec.prepare_wait();
         if (work_ready.load(std::memory_order_acquire) != 0) {
             ec.cancel_wait();
@@ -30,21 +45,53 @@ bool run_once() noexcept {
         while (!ec.epoch_changed(epoch)) {
             if (work_ready.load(std::memory_order_acquire) != 0 && !ec.epoch_changed(epoch)) {
                 // Producer has set work_ready and is about to execute notify_signal().
-                std::this_thread::yield();
+                mc_yield();
             }
         }
         ec.finish_wait();
         observed_wakeup.store(true, std::memory_order_release);
-    });
+    }
 
-    std::thread producer([&] {
+    void run_producer() noexcept {
         work_ready.store(1, std::memory_order_release);
         ec.notify_signal();
-    });
+    }
+};
 
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+extern "C" void* mthread_mc_eventcount_consumer(void* arg) {
+    static_cast<eventcount_ctx*>(arg)->run_consumer();
+    return nullptr;
+}
+
+extern "C" void* mthread_mc_eventcount_producer(void* arg) {
+    static_cast<eventcount_ctx*>(arg)->run_producer();
+    return nullptr;
+}
+#endif
+
+bool run_once() noexcept {
+    eventcount_ctx ctx;
+
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+    pthread_t consumer{};
+    pthread_t producer{};
+    if (pthread_create(&consumer, nullptr, mthread_mc_eventcount_consumer, &ctx) != 0) {
+        std::abort();
+    }
+    if (pthread_create(&producer, nullptr, mthread_mc_eventcount_producer, &ctx) != 0) {
+        std::abort();
+    }
+    (void)pthread_join(producer, nullptr);
+    (void)pthread_join(consumer, nullptr);
+#else
+    std::thread consumer([&] { ctx.run_consumer(); });
+    std::thread producer([&] { ctx.run_producer(); });
     producer.join();
     consumer.join();
-    return observed_wakeup.load(std::memory_order_acquire);
+#endif
+
+    return ctx.observed_wakeup.load(std::memory_order_acquire);
 }
 
 } // namespace

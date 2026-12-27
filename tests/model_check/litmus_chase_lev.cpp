@@ -13,18 +13,25 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
+
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+#include <pthread.h>
+#else
 #include <thread>
+#endif
 
 namespace {
 
-bool run_once() noexcept {
-    constexpr int num_items = 4;
-    mthread::exec::chase_lev_deque<int> dq;
-    std::atomic<int> seen[num_items + 1]{};
-    std::atomic<int> total_taken{0};
+constexpr int k_num_items = 4;
 
-    auto record = [&](int item) noexcept {
-        if (item < 1 || item > num_items) {
+struct chase_lev_ctx {
+    mthread::exec::chase_lev_deque<int> dq{};
+    std::atomic<int> seen[k_num_items + 1]{};
+    std::atomic<int> total_taken{0};
+    std::atomic<bool> owner_done{false};
+
+    void record(int item) noexcept {
+        if (item < 1 || item > k_num_items) {
             std::abort();
         }
         const int prev =
@@ -33,12 +40,10 @@ bool run_once() noexcept {
             std::abort(); // double execution
         }
         total_taken.fetch_add(1, std::memory_order_relaxed);
-    };
+    }
 
-    std::atomic<bool> owner_done{false};
-
-    std::thread thief1([&] {
-        for (int i = 0; i < num_items * 2; ++i) {
+    void run_thief() noexcept {
+        for (int i = 0; i < k_num_items * 2; ++i) {
             int val = 0;
             const auto res = dq.steal(val);
             if (res == mthread::exec::steal_result::value) {
@@ -48,52 +53,69 @@ bool run_once() noexcept {
                 break;
             }
         }
-    });
+    }
+};
 
-    std::thread thief2([&] {
-        for (int i = 0; i < num_items * 2; ++i) {
-            int val = 0;
-            const auto res = dq.steal(val);
-            if (res == mthread::exec::steal_result::value) {
-                record(val);
-            } else if (res == mthread::exec::steal_result::empty &&
-                       owner_done.load(std::memory_order_acquire)) {
-                break;
-            }
-        }
-    });
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+extern "C" void* mthread_mc_chase_lev_thief(void* arg) {
+    static_cast<chase_lev_ctx*>(arg)->run_thief();
+    return nullptr;
+}
+#endif
 
-    for (int id = 1; id <= num_items; ++id) {
-        if (!dq.push(id)) {
+bool run_once() noexcept {
+    chase_lev_ctx ctx;
+
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+    pthread_t thief1{};
+    pthread_t thief2{};
+    if (pthread_create(&thief1, nullptr, mthread_mc_chase_lev_thief, &ctx) != 0) {
+        std::abort();
+    }
+    if (pthread_create(&thief2, nullptr, mthread_mc_chase_lev_thief, &ctx) != 0) {
+        std::abort();
+    }
+#else
+    std::thread thief1([&] { ctx.run_thief(); });
+    std::thread thief2([&] { ctx.run_thief(); });
+#endif
+
+    for (int id = 1; id <= k_num_items; ++id) {
+        if (!ctx.dq.push(id)) {
             std::abort();
         }
         if ((id % 2) == 0) {
             int val = 0;
-            if (dq.pop(val)) {
-                record(val);
+            if (ctx.dq.pop(val)) {
+                ctx.record(val);
             }
         }
     }
 
     int val = 0;
-    while (dq.pop(val)) {
-        record(val);
+    while (ctx.dq.pop(val)) {
+        ctx.record(val);
     }
-    owner_done.store(true, std::memory_order_release);
+    ctx.owner_done.store(true, std::memory_order_release);
 
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+    (void)pthread_join(thief1, nullptr);
+    (void)pthread_join(thief2, nullptr);
+#else
     thief1.join();
     thief2.join();
+#endif
 
     // Drain any element left if a thief aborted before owner finished.
-    while (dq.pop(val)) {
-        record(val);
+    while (ctx.dq.pop(val)) {
+        ctx.record(val);
     }
 
-    if (total_taken.load(std::memory_order_relaxed) != num_items) {
+    if (ctx.total_taken.load(std::memory_order_relaxed) != k_num_items) {
         return false; // lost task
     }
-    for (int id = 1; id <= num_items; ++id) {
-        if (seen[static_cast<std::size_t>(id)].load(std::memory_order_relaxed) != 1) {
+    for (int id = 1; id <= k_num_items; ++id) {
+        if (ctx.seen[static_cast<std::size_t>(id)].load(std::memory_order_relaxed) != 1) {
             return false;
         }
     }

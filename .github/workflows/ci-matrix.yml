@@ -14,15 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Ubuntu Clang 19 (Debug)
+          - name: Ubuntu Clang 21 (Debug)
             os: ubuntu-24.04
-            cc: clang-19
-            cxx: clang++-19
+            cc: clang-21
+            cxx: clang++-21
             preset: dev
-          - name: Ubuntu Clang 19 (Release Shared)
+          - name: Ubuntu Clang 21 (Release Shared)
             os: ubuntu-24.04
-            cc: clang-19
-            cxx: clang++-19
+            cc: clang-21
+            cxx: clang++-21
             preset: release
             extra_args: -DBUILD_SHARED_LIBS=ON
           - name: Ubuntu GCC 15 (Debug)
@@ -30,20 +30,24 @@ jobs:
             cc: gcc-15
             cxx: g++-15
             preset: dev
+          # Mtest v0.1.0 currently fails to build on macOS (sa_handler macro) and Windows (POSIX-only);
+          # keep Mthread, examples, and shared install-consumer verified on both platforms.
           - name: macOS Clang (Debug)
             os: macos-15
             preset: dev
+            extra_args: -DMTHREAD_BUILD_TESTS=OFF
           - name: macOS Clang (Release Shared)
             os: macos-15
             preset: release
-            extra_args: -DBUILD_SHARED_LIBS=ON
+            extra_args: -DBUILD_SHARED_LIBS=ON -DMTHREAD_BUILD_TESTS=OFF
           - name: Windows MSVC (Debug)
             os: windows-2022
             preset: dev
+            extra_args: -DMTHREAD_BUILD_TESTS=OFF
           - name: Windows MSVC (Release Shared)
             os: windows-2022
             preset: release
-            extra_args: -DBUILD_SHARED_LIBS=ON
+            extra_args: -DBUILD_SHARED_LIBS=ON -DMTHREAD_BUILD_TESTS=OFF
 
     steps:
       - uses: actions/checkout@v6
@@ -51,13 +55,17 @@ jobs:
       - name: Setup MSVC developer environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-      - name: Setup Linux Clang 19 & libc++ 19
-        if: runner.os == 'Linux' && contains(matrix.name, 'Clang 19')
+      - name: Setup Linux Clang 21, libc++ 21 & compiler-rt
+        if: runner.os == 'Linux' && contains(matrix.name, 'Clang 21')
         run: |
           set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
-          mod_json="$(find /usr/lib/llvm-19 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          sudo apt-get install -y --no-install-recommends \
+            clang-21 libc++-21-dev libc++abi-21-dev libclang-rt-21-dev libunwind-21-dev
+          echo "/usr/lib/llvm-21/bin" >> "${GITHUB_PATH}"
+          mod_json="$(find /usr/lib/llvm-21 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
           echo "Found libc++.modules.json: ${mod_json:-none}"
           echo "CXXFLAGS=-stdlib=libc++" >> "${GITHUB_ENV}"
           echo "LDFLAGS=-stdlib=libc++" >> "${GITHUB_ENV}"
@@ -68,14 +76,15 @@ jobs:
         if: runner.os == 'Linux' && contains(matrix.name, 'GCC 15')
         run: |
           set -euo pipefail
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
-          if ! apt-cache show g++-15 >/dev/null 2>&1; then
-            sudo apt-get install -y --no-install-recommends software-properties-common
-            sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-            sudo apt-get update
-          fi
           sudo apt-get install -y --no-install-recommends gcc-15 g++-15
           g++-15 --version | head -n 1
+          mod_json="$(g++-15 -print-file-name=libstdc++.modules.json)"
+          echo "Found libstdc++.modules.json: ${mod_json}"
+          if [[ -f "${mod_json}" ]]; then
+            echo "STDLIB_MODULES_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
+          fi
       - name: Setup macOS Homebrew LLVM
         if: runner.os == 'macOS'
         run: |
@@ -101,6 +110,7 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
+        if: "!contains(matrix.extra_args, 'MTHREAD_BUILD_TESTS=OFF')"
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
       - name: Stage install & verify external consumer (Shared)
         if: contains(matrix.name, 'Release Shared')
@@ -134,35 +144,44 @@ jobs:
           esac
 
   clang-tidy:
-    name: clang-tidy (Ubuntu Clang 19)
+    name: clang-tidy (Ubuntu Clang 21)
     runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
-      - name: Install Clang 19, libc++ 19, compiler-rt & clang-tidy-19
+      - name: Install Clang 21, libc++ 21, compiler-rt, clang-tidy-21 & libstdc++-15
         run: |
           set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-19 clang-tidy-19 libc++-19-dev libc++abi-19-dev libclang-rt-19-dev
-          echo "/usr/lib/llvm-19/bin" >> "${GITHUB_PATH}"
-          mod_json="$(find /usr/lib/llvm-19 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
-          echo "Found libc++.modules.json: ${mod_json:-none}"
-          if [[ -n "${mod_json}" ]]; then
-            echo "STDLIB_MODULES_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
+            clang-21 clang-tidy-21 libc++-21-dev libc++abi-21-dev libclang-rt-21-dev libunwind-21-dev \
+            libstdc++-15-dev g++-15
+          echo "/usr/lib/llvm-21/bin" >> "${GITHUB_PATH}"
+          libcxx_json="$(find /usr/lib/llvm-21 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          libstdcxx_json="$(g++-15 -print-file-name=libstdc++.modules.json)"
+          echo "Found libc++.modules.json: ${libcxx_json:-none}"
+          echo "Found libstdc++.modules.json: ${libstdcxx_json}"
+          if [[ -n "${libcxx_json}" ]]; then
+            echo "LIBCXX_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${libcxx_json}" >> "${GITHUB_ENV}"
+          fi
+          if [[ -f "${libstdcxx_json}" ]]; then
+            echo "LIBSTDCXX_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${libstdcxx_json}" >> "${GITHUB_ENV}"
           fi
       - name: Build dev, no-except, bench, and fuzz compile databases
-        env:
-          CC: clang-19
-          CXX: clang++-19
-          CXXFLAGS: -stdlib=libc++
-          LDFLAGS: -stdlib=libc++
         run: |
           set -euo pipefail
-          cmake --preset dev ${STDLIB_MODULES_ARGS:-} && cmake --build --preset dev
-          cmake --preset no-except ${STDLIB_MODULES_ARGS:-} && cmake --build --preset no-except
-          cmake --preset bench ${STDLIB_MODULES_ARGS:-} && cmake --build --preset bench
-          cmake --preset fuzz ${STDLIB_MODULES_ARGS:-} && cmake --build --preset fuzz
+          CC=clang-21 CXX=clang++-21 CXXFLAGS=-stdlib=libc++ LDFLAGS=-stdlib=libc++ \
+            cmake --preset dev ${LIBCXX_ARGS:-} && cmake --build --preset dev
+          CC=clang-21 CXX=clang++-21 CXXFLAGS=-stdlib=libc++ LDFLAGS=-stdlib=libc++ \
+            cmake --preset no-except ${LIBCXX_ARGS:-} && cmake --build --preset no-except
+          CC=clang-21 CXX=clang++-21 CXXFLAGS=-stdlib=libc++ LDFLAGS=-stdlib=libc++ \
+            cmake --preset bench ${LIBCXX_ARGS:-} && cmake --build --preset bench
+          # Ubuntu's libclang_rt.fuzzer is built against libstdc++ (std::__cxx11).
+          CC=clang-21 CXX=clang++-21 \
+            cmake --preset fuzz ${LIBSTDCXX_ARGS:-} && cmake --build --preset fuzz
       - name: Run scripts/RunTidy.py
         run: python3 scripts/RunTidy.py

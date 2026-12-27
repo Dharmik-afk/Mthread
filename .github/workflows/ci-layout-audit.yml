@@ -30,18 +30,22 @@ jobs:
         run: python3 scripts/CheckVersionSync.py
 
   layout-audit:
-    name: Cache-Line & Module Hygiene Audit (Ubuntu Clang 19)
+    name: Cache-Line & Module Hygiene Audit (Ubuntu Clang 21)
     runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
-      - name: Install Clang 19 & libc++ 19
+      - name: Install Clang 21, libc++ 21 & compiler-rt
         run: |
           set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
-          mod_json="$(find /usr/lib/llvm-19 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
+          sudo apt-get install -y --no-install-recommends \
+            clang-21 libc++-21-dev libc++abi-21-dev libclang-rt-21-dev libunwind-21-dev
+          echo "/usr/lib/llvm-21/bin" >> "${GITHUB_PATH}"
+          mod_json="$(find /usr/lib/llvm-21 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
           echo "Found libc++.modules.json: ${mod_json:-none}"
           if [[ -n "${mod_json}" ]]; then
             echo "EXTRA_CMAKE_ARGS=-DCMAKE_CXX_STDLIB_MODULES_JSON=${mod_json}" >> "${GITHUB_ENV}"
@@ -52,8 +56,8 @@ jobs:
         run: python3 scripts/CheckCacheLines.py
       - name: Configure
         env:
-          CC: clang-19
-          CXX: clang++-19
+          CC: clang-21
+          CXX: clang++-21
           CXXFLAGS: -stdlib=libc++
           LDFLAGS: -stdlib=libc++
         run: cmake --preset dev ${EXTRA_CMAKE_ARGS}
