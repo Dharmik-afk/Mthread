@@ -52,7 +52,7 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` 
 | `v0.0.2-alpha` | Superseded | Initial Core Foundations Prerelease (superseded by `v0.1.0`) | `v0.0.1` | Prerelease Tag | `v0.0.2-alpha` (`060eec0`) |
 | `v0.1.0` | Done | Reworked Public API, Sync, Worker Pool & Examples | `v0.0.1` | Completed & Verified Locally | `v0.1.0` (`ab50cb2`) |
 | `v0.1.1` | Done | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, move-only handles) | `v0.1.0` | Completed & Released | `v0.1.1` (`2232090`) |
-| `v0.2.0` | Wave 1A *(Current)* | Sync Extensions, Work-Stealing Pool, Affinity, `stacktrace` & `queue::put_in` Normalization | `v0.1.1` | Completed & Tagged Locally (`ci-model-check.yml` wired; first CI run pending) | `v0.2.0` (`c4ebd76` polish, `v0.2.0-alpha.1`: `e09193e`) |
+| `v0.2.0` | Wave 1A *(Current)* | Sync Extensions, Work-Stealing Pool, Affinity, `stacktrace` & `queue::put_in` Normalization | `v0.1.1` | Completed & CI Verified (16/16 jobs green incl. TLC & GenMC `v0.19.0` on `9c108fa`) | `v0.2.0` (`c4ebd76` polish, `9c108fa` CI green) |
 | `v0.3.0` | Wave 1B | API Ergonomics (`#10`–`#14`), Slab Allocator, EBR, Hazard Pointers, `errc::would_block`, Split Channels & Manager M1–M2 (`mthread.manager`) | `v0.2.0` | Planned (API Ergonomics & Charter Decided) | — |
 | `v0.4.0` | Wave 2 | Deterministic Simulation Core, Fault Injection & `sim_manager` (M3) (`mthread.sim`) | `v0.2.0` *(M3: `v0.3.0-beta.2`)* | Planned | — |
 | `v0.5.0` | Wave 3 | Coroutines, Structured Scopes, Async Sync, Strands, Combinators & Manager M4 (`mthread.coro`) | `v0.3.0`, `v0.4.0` | Planned | — |

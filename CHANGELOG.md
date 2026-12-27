@@ -19,7 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CMakeLists.txt` & `CMakePresets.json`: gated `mthread_compile_commands_symlink` behind `MTHREAD_UPDATE_COMPILE_COMMANDS` (default `OFF`, `ON` only in `dev`) so `build/compile_commands.json` stays pinned to `dev`.
 - `tests/CMakeLists.txt`: hoisted `find_package(Threads REQUIRED)` once above all three `mthread_litmus_*` targets.
 - `scripts/CheckHygiene.py`: added `.tla`, `.supp`, `.in`, `.sh`, `.gitattributes`, and `.gitignore` to mirror `.gitattributes`.
-- `scripts/RunModelCheck.py`: switched GenMC invocation flag from `-std=c++20` to `-std=c++23` (GenMC `0.19.0` IR parse verification pending CI run).
+- `scripts/RunModelCheck.py`: switched GenMC invocation flag from `-std=c++20` to `-std=c++23` (verified green on GenMC `v0.19.0` in `ci-model-check.yml`).
+- GitHub Actions CI bring-up (all 4 workflows / 16 jobs green on `main` at `9c108fa`):
+  - Upgraded `actions/checkout` `v4` → `v6` across all 4 workflows for native SHA-256 Git repository support; stripped Git Bash's leading `\` from `sha256sum` in `setup-toolchain/action.yml`.
+  - Moved Ubuntu Clang CI jobs to Clang 21 (`apt.llvm.org`) + `libc++-21-dev` + `libclang-rt-21-dev` + `libunwind-21-dev`, switched `fuzz-smoke` and `clang-tidy`'s `fuzz` build to `libstdc++-15-dev` (matching Ubuntu's `libclang_rt.fuzzer`), moved Linux GCC CI to GCC 16 (`Release`), installed Homebrew LLVM on macOS, and added `ilammy/msvc-dev-cmd@v1` on Windows; passed `-DMTHREAD_BUILD_TESTS=OFF` on macOS, Windows, and GCC 16 until external `Dharmik-afk/Mtest` supports them (keeping shared `tests/install_consumer/` active on all 3 OSes).
+  - `include/mthread/macros.hpp`, `src/mthread/{time/time,fn/unique_fn,mthread}.cpp{,m,.in}`: added `MTHREAD_TIME_API` / `MTHREAD_FN_API` and moved `time_abi_version()`, `fn_abi_version()`, and `umbrella_abi_version()` out of `module :private;` into separate `.cpp` units matching `core`/`sync`/`exec`/`diag` (generating `mthread_time.lib`/`mthread_fn.lib` on Windows shared builds and removing GCC 15's `module :private;` error).
+  - `specs/chase_lev_deque.tla`: added missing `popB` to `UNCHANGED` in `OwnerPopReadTop` (both TLC specs now pass in CI).
+  - `tests/model_check/*.cpp` & `src/mthread/exec/chase_lev.hpp`: used `<pthread.h>`, namespace-scope `ctx`, no-op `mc_yield()`, explicit slot init (no `@llvm.memset`/`__cxa_guard_acquire`/`sched_yield`), and bounded `chase_lev` (2 items × 2 thief attempts) under `MTHREAD_GENMC_SINGLE_SHOT`; set `GENMC_VERSION: "v0.19.0"` and `timeout-minutes: 10` in `ci-model-check.yml`.
+  - `tests/unit/test_exec.cpp`: gated `owned_pool.reset()` behind a `posted` event to fix a real TSan race against `owned_pool->post()` returning.
+  - `src/mthread/os/affinity.cpp`: scoped `-Wsign-conversion` suppression around glibc `CPU_ISSET`/`CPU_SET` macros on Linux.
+  - `cmake/CompilerWarnings.cmake`: suppressed expected MSVC `/W4` warnings `C4251`, `C4275`, and `C4324`.
+  - `.clang-tidy`: enabled `bugprone-unused-return-value.AllowCastToVoid: 'true'` for intentional `(void)` casts under `libstdc++-15`.
 - `scripts/RunTidy.py`: skipped `install_consumer/` and routed `tests/fuzz/` to `build/fuzz`.
 - Renamed `scripts/check_cache_lines.py` to `scripts/CheckCacheLines.py` (matching PascalCase script naming) and updated CI and documentation references.
 - Documented `MSan` and Android/Bionic checks as local-only / not CI-verified in `cmake/Sanitizers.cmake`, `scripts/Verify.py`, `AGENTS.md`, and `plan/implementation-guide.md`.

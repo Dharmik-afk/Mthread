@@ -55,12 +55,15 @@ Mthread/
 │
 ├── src/
 │   └── mthread/
-│       ├── mthread.cppm.in                # Single-TU umbrella module (module :private; for umbrella_abi_version)
+│       ├── mthread.cppm.in                # Umbrella module interface template (declares umbrella_abi_version)
+│       ├── mthread.cpp                    # Umbrella ABI anchor (no module :private;, matches core/sync/exec/diag)
 │       │
 │       ├── time/                          # Private non-re-exported module mthread.time
-│       │   └── time.cppm                  # saturating_duration, saturating_deadline
+│       │   ├── time.cppm                  # saturating_duration, saturating_deadline, time_abi_version decl
+│       │   └── time.cpp                   # time_abi_version() ABI anchor
 │       ├── fn/                            # Private non-re-exported module mthread.fn
-│       │   └── unique_fn.cppm             # RTTI-safe move-only 48B SBO unique_fn
+│       │   ├── unique_fn.cppm             # RTTI-safe move-only 48B SBO unique_fn, fn_abi_version decl
+│       │   └── unique_fn.cpp              # fn_abi_version() ABI anchor
 │       ├── wait/                          # Private non-re-exported module mthread.wait
 │       │   ├── wait.cppm                  # make_wakeup_hook, wait_until (imports mthread.core)
 │       │   └── wait.cpp
@@ -183,7 +186,7 @@ Mthread/
 ## 3. Architectural Micro-Details
 
 ### A. Dotted Sub-Modules & `import std;` Architecture
-- **Named Sub-Modules & Private Support Modules**: Public subsystems (`mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`) are re-exported by the single-TU umbrella `export module mthread;` (which uses `module :private;` for `mthread::abi::umbrella_abi_version()`). Cross-module internal helpers live in flat, non-re-exported modules (`mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`) imported via plain `import` (never `export import`). Single-module helpers stay unexported with module linkage (`[module.reach]`).
+- **Named Sub-Modules & Private Support Modules**: Public subsystems (`mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag`) are re-exported by the umbrella `export module mthread;`. Every module with compiled exports (`time`, `fn`, `core`, `sync`, `exec`, `diag`, `mthread`) defines its `mthread::abi::*_abi_version()` anchor in a separate `.cpp` implementation unit (avoiding `module :private;`, which GCC 15 rejects, and ensuring Windows `BUILD_SHARED_LIBS=ON` emits `.lib` import libraries). Cross-module internal helpers live in flat, non-re-exported modules (`mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`) imported via plain `import` (never `export import`). Single-module helpers stay unexported with module linkage (`[module.reach]`).
 - **Contract Trap**: `MTHREAD_ASSERT` / `MTHREAD_REQUIRE` call `extern "C" mthread_on_assert_fail(...)` declared in `include/mthread/macros.hpp` and defined in `src/mthread/core/core.cpp` (zero C++ internal namespace exposed).
 - **Transitive Core Visibility**: Every sub-module above `mthread.core` does `export import mthread.core;` so consumers importing any sub-module get `result<T>`, `error`, `deadline`, `stop_token`, `MTHREAD_ASSERT`, and `MTHREAD_REQUIRE`.
 - **Acyclic Exec Partitions**: `:scope` imports `:task` and forward-declares pool internals; `:worker_pool` imports `:scope`.
@@ -203,4 +206,4 @@ Mthread/
 - **No Duplicate Public Names:** `queue<T>` remains the single public MPMC channel name (`v0.3.0`); `co_task<T>` remains the single coroutine task type (`v0.5.0`, with an awaiter adapter for `mthread::task<T>`).
 - **Optional Leaf Policy Layer (`mthread.manager`, `v0.3.0+`, Decision #15):** Topmost optional module (gated by `MTHREAD_ENABLE_MANAGER`, default `ON`; never imported by any other Mthread module). Imports public modules only — never `mthread.{time,fn,wait,os}` or private `mthread_exec` headers (`chase_lev.hpp`, `eventcount.hpp`) — contains zero `virtual`s, preserves `-fno-exceptions -fno-rtti` parity, and exposes escape hatches (`compute()`, `blocking()`, `token()`, later `io()` / `timers()`) returning the underlying public objects. Slices that compose optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching `MTHREAD_ENABLE_*` option is also `ON`. See [roadmap.md](roadmap.md#mthreadmanager-design-charter-decision-15) for the Charter and M1–M9 slices.
 - **Backend Quarantine:** Thread affinity (`src/mthread/os/affinity.cpp`), stacktrace unwinding (`src/mthread/diag/stacktrace.cpp`), and future OS I/O backends (`linux_uring.cpp`, `linux_epoll.cpp`, `bsd_kqueue.cpp`, `win_iocp.cpp`) isolate all platform headers inside `.cpp` GMFs; `mthread.io:driver` exposes pure-C++23 completion contracts mirrored by `mthread.sim.io`.
-- **Shared Weak-Memory Harnesses (`v0.2.0` shipped; `ci-model-check.yml` wired, first CI run pending):** Because GenMC does not consume C++23 `import std;` modules directly, Chase-Lev deque and `eventcount` atomic state machines live in `src/mthread/exec/{chase_lev,eventcount}.hpp` with CMake `PRIVATE` visibility (never installed or exported), compiled by both `mthread.exec` and `tests/model_check/` litmus tests (and `scripts/RunModelCheck.py`) so verification cannot drift from production code.
+- **Shared Weak-Memory Harnesses *(CI verified on GenMC `v0.19.0` + TLC)*:** Because GenMC does not consume C++23 `import std;` modules directly, Chase-Lev deque and `eventcount` atomic state machines live in `src/mthread/exec/{chase_lev,eventcount}.hpp` with CMake `PRIVATE` visibility (never installed or exported), compiled by both `mthread.exec` and `tests/model_check/` litmus tests (`<pthread.h>`, namespace-scope `ctx`, no-op `mc_yield()`, explicit slot init under `MTHREAD_GENMC_SINGLE_SHOT`) via `scripts/RunModelCheck.py`.
