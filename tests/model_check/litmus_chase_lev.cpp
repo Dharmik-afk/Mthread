@@ -63,10 +63,14 @@ extern "C" void* mthread_mc_chase_lev_thief(void* arg) {
 }
 #endif
 
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+// Namespace-scope storage avoids both @llvm.memset and __cxa_guard_acquire in GenMC v0.19.0.
+chase_lev_ctx g_chase_lev_ctx;
+#endif
+
 bool run_once() noexcept {
 #if defined(MTHREAD_GENMC_SINGLE_SHOT)
-    // Static storage avoids @llvm.memset for aggregate zero-init (unsupported by GenMC LLVM 19).
-    static chase_lev_ctx ctx;
+    chase_lev_ctx& ctx = g_chase_lev_ctx;
 #else
     chase_lev_ctx ctx;
 #endif

@@ -25,11 +25,13 @@ jobs:
             cxx: clang++-21
             preset: release
             extra_args: -DBUILD_SHARED_LIBS=ON
-          - name: Ubuntu GCC 15 (Debug)
+          # GCC 15 hits an upstream DWARF ICE (gen_enumeration_type_die, dwarf2out.cc:23025)
+          # with -g on exec.cppm re-exporting enums from :worker_pool; run Release here.
+          - name: Ubuntu GCC 15 (Release)
             os: ubuntu-24.04
             cc: gcc-15
             cxx: g++-15
-            preset: dev
+            preset: release
           # Mtest v0.1.0 currently fails to build on macOS (sa_handler macro) and Windows (POSIX-only);
           # keep Mthread, examples, and shared install-consumer verified on both platforms.
           - name: macOS Clang (Debug)

@@ -14,7 +14,6 @@
 
 #if defined(MTHREAD_GENMC_SINGLE_SHOT)
 #include <pthread.h>
-#include <sched.h>
 #else
 #include <thread>
 #endif
@@ -22,9 +21,7 @@
 namespace {
 
 inline void mc_yield() noexcept {
-#if defined(MTHREAD_GENMC_SINGLE_SHOT)
-    (void)sched_yield();
-#else
+#if !defined(MTHREAD_GENMC_SINGLE_SHOT)
     std::this_thread::yield();
 #endif
 }
@@ -68,10 +65,13 @@ extern "C" void* mthread_mc_eventcount_multi_producer(void* arg) {
 }
 #endif
 
+#if defined(MTHREAD_GENMC_SINGLE_SHOT)
+eventcount_multi_ctx g_eventcount_multi_ctx;
+#endif
+
 bool run_once() noexcept {
 #if defined(MTHREAD_GENMC_SINGLE_SHOT)
-    // Static storage avoids @llvm.memset for aggregate zero-init (unsupported by GenMC LLVM 19).
-    static eventcount_multi_ctx ctx;
+    eventcount_multi_ctx& ctx = g_eventcount_multi_ctx;
 #else
     eventcount_multi_ctx ctx;
 #endif
