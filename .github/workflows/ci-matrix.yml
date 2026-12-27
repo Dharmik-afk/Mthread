@@ -46,7 +46,7 @@ jobs:
             extra_args: -DBUILD_SHARED_LIBS=ON
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
       - name: Configure
         env:
@@ -93,7 +93,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-toolchain
       - name: Ensure clang-tidy-19 is available
         run: |
