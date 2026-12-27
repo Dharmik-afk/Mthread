@@ -1,0 +1,82 @@
+name: CI Model Check (TLC & GenMC)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      max_items:
+        description: "MaxItems constant for chase_lev_deque.tla"
+        required: false
+        default: "3"
+      max_thieves:
+        description: "MaxThieves constant for chase_lev_deque.tla"
+        required: false
+        default: "2"
+      genmc_unroll:
+        description: "GenMC loop unroll bound (-unroll=N)"
+        required: false
+        default: "10"
+
+env:
+  GENMC_VERSION: "0.19.0"
+
+jobs:
+  tlc:
+    name: TLC TLA+ Specs
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Download tla2tools.jar
+        run: >
+          curl -fsSL -o "${{ runner.temp }}/tla2tools.jar"
+          https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+      - name: Run TLC specs via RunModelCheck.py
+        run: >
+          python3 scripts/RunModelCheck.py
+          --tool tlc
+          --tlc-jar "${{ runner.temp }}/tla2tools.jar"
+          --max-items "${{ inputs.max_items || '3' }}"
+          --max-thieves "${{ inputs.max_thieves || '2' }}"
+
+  genmc:
+    name: GenMC Weak-Memory Litmus Tests
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM 19 & build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build clang-19 llvm-19 llvm-19-dev libclang-19-dev \
+            libffi-dev zlib1g-dev libedit-dev
+      - name: Cache GenMC binary
+        id: cache-genmc
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/genmc-build/bin
+          key: genmc-${{ runner.os }}-llvm19-${{ env.GENMC_VERSION }}
+      - name: Build GenMC
+        if: steps.cache-genmc.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "${GENMC_VERSION}" \
+            https://github.com/MPI-SWS/genmc.git "${{ runner.temp }}/genmc-src"
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_PREFIX_PATH=/usr/lib/llvm-19/cmake \
+            -B "${{ runner.temp }}/genmc-build" \
+            -S "${{ runner.temp }}/genmc-src"
+          cmake --build "${{ runner.temp }}/genmc-build" --target genmc
+      - name: Run GenMC litmus tests via RunModelCheck.py
+        run: |
+          export PATH="${{ runner.temp }}/genmc-build/bin:${PATH}"
+          python3 scripts/RunModelCheck.py \
+            --tool genmc \
+            --genmc-unroll "${{ inputs.genmc_unroll || '10' }}"

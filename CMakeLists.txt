@@ -245,6 +245,8 @@ target_sources(mthread_exec
     PRIVATE
         src/mthread/exec/exec.cpp
 )
+# Keep chase_lev.hpp / eventcount.hpp private to mthread_exec (never installed or exported).
+target_include_directories(mthread_exec PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/mthread/exec")
 target_link_libraries(mthread_exec
     PUBLIC mthread::core mthread::time mthread::fn mthread::wait mthread::os
 )

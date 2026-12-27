@@ -1,7 +1,7 @@
 --------------------------- MODULE chase_lev_deque ---------------------------
 EXTENDS Integers, Sequences, FiniteSets
 
-\* Split-step model of src/mthread/exec/detail_chase_lev.hpp
+\* Split-step model of src/mthread/exec/chase_lev.hpp
 \* (Le et al., PPoPP 2013) with explicit Owner Pop phases
 \* (DecBottom -> ReadTop -> CAS/Restore) and per-thief Steal phases
 \* (ReadTop -> ReadBottom -> CAS).

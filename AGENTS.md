@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.2.0` (`VERSION` `0.2.0` — Wave 1A: deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, private support modules `mthread.{time,fn,wait,os}`, `specs/*.tla`, `tests/model_check/`, and `benchmarks/bench_pool_scaling.cpp`; TLC/GenMC CI gate pending), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.2.0` (`VERSION` `0.2.0` — Wave 1A: deadline-first `queue::put_in`, `rw_lock`, `latch`, `barrier`, `sharded_counter`, work-stealing `worker_pool` + affinity, `mthread.diag:stacktrace`, private support modules `mthread.{time,fn,wait,os}`, `specs/*.tla`, `tests/model_check/`, `scripts/RunModelCheck.py`, and `benchmarks/bench_pool_scaling.cpp`; `ci-model-check.yml` wired, first TLC/GenMC CI run pending), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.

@@ -1,5 +1,5 @@
-#ifndef MTHREAD_EXEC_DETAIL_EVENTCOUNT_HPP
-#define MTHREAD_EXEC_DETAIL_EVENTCOUNT_HPP
+#ifndef MTHREAD_EXEC_EVENTCOUNT_HPP
+#define MTHREAD_EXEC_EVENTCOUNT_HPP
 
 // Shared lock-free two-phase eventcount state machine.
 // Compiled by both mthread.exec and GenMC litmus tests (-DMTHREAD_MODEL_CHECK=1) so the
@@ -15,15 +15,15 @@
 #include <mutex>
 #endif
 
-#ifndef MTHREAD_DETAIL_CACHE_LINE_SIZE
+#ifndef MTHREAD_EXEC_CACHE_LINE_SIZE
 #if defined(__APPLE__) && defined(__aarch64__)
-#define MTHREAD_DETAIL_CACHE_LINE_SIZE 128
+#define MTHREAD_EXEC_CACHE_LINE_SIZE 128
 #else
-#define MTHREAD_DETAIL_CACHE_LINE_SIZE 64
+#define MTHREAD_EXEC_CACHE_LINE_SIZE 64
 #endif
 #endif
 
-namespace mthread::exec::internal {
+namespace mthread::exec {
 
 class eventcount {
     static constexpr std::uint64_t waiter_inc = 1ULL;
@@ -111,13 +111,13 @@ public:
 #endif
 
 private:
-    alignas(MTHREAD_DETAIL_CACHE_LINE_SIZE) std::atomic<std::uint64_t> state_{0};
+    alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<std::uint64_t> state_{0};
 #if !defined(MTHREAD_MODEL_CHECK)
     std::mutex mtx_{};
     std::condition_variable cv_{};
 #endif
 };
 
-} // namespace mthread::exec::internal
+} // namespace mthread::exec
 
-#endif // MTHREAD_EXEC_DETAIL_EVENTCOUNT_HPP
+#endif // MTHREAD_EXEC_EVENTCOUNT_HPP

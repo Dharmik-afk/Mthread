@@ -1,12 +1,12 @@
 // Shared weak-memory litmus test for two-phase lock-free eventcount.
-// Compiles under both GenMC (genmc -DMTHREAD_MODEL_CHECK=1 -DMTHREAD_GENMC_SINGLE_SHOT=1 -std=c++20
-// litmus_eventcount.cpp) and standard C++ / ASan / CTest using the exact production header.
+// Compiles under both GenMC (via python3 scripts/RunModelCheck.py --tool genmc)
+// and standard C++ / ASan / CTest using the exact production header.
 
 #if !defined(MTHREAD_MODEL_CHECK)
 #define MTHREAD_MODEL_CHECK 1
 #endif
 
-#include "../../src/mthread/exec/internal/eventcount.hpp"
+#include "eventcount.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -15,7 +15,7 @@
 namespace {
 
 bool run_once() noexcept {
-    mthread::exec::internal::eventcount ec;
+    mthread::exec::eventcount ec;
     std::atomic<int> work_ready{0};
     std::atomic<bool> observed_wakeup{false};
 

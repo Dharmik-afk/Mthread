@@ -1,8 +1,8 @@
 module;
 #include <mthread/macros.hpp>
 
-#include "internal/chase_lev.hpp"
-#include "internal/eventcount.hpp"
+#include "chase_lev.hpp"
+#include "eventcount.hpp"
 
 module mthread.exec;
 
@@ -92,7 +92,7 @@ struct alignas(cache_line_size) injection_shard {
 };
 
 struct alignas(cache_line_size) worker_slot {
-    internal::chase_lev_deque<work_item*> deque{64};
+    chase_lev_deque<work_item*> deque{64};
     work_item* lifo_slot{nullptr};
     std::uint32_t lifo_streak{0};
     std::mutex task_mtx;
@@ -169,7 +169,7 @@ struct alignas(cache_line_size) pool_shared {
 
     std::unique_ptr<worker_slot[]> workers;
     std::unique_ptr<injection_shard[]> shards;
-    internal::eventcount park_ec;
+    eventcount park_ec;
 
     cache_aligned<std::atomic<pool_state>> atomic_state{pool_state::open};
     cache_aligned<std::atomic<bool>> atomic_stop_mode{false};
@@ -411,11 +411,11 @@ struct alignas(cache_line_size) pool_shared {
             }
             for (int attempt = 0; attempt < 3; ++attempt) {
                 work_item* stolen = nullptr;
-                const internal::steal_result res = workers[victim].deque.steal(stolen);
-                if (res == internal::steal_result::value) {
+                const steal_result res = workers[victim].deque.steal(stolen);
+                if (res == steal_result::value) {
                     return stolen;
                 }
-                if (res == internal::steal_result::empty) {
+                if (res == steal_result::empty) {
                     break;
                 }
                 cpu_pause();

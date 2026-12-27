@@ -1,7 +1,7 @@
 ----------------------------- MODULE eventcount -----------------------------
 EXTENDS Integers
 
-\* Faithful abstract model of src/mthread/exec/detail_eventcount.hpp
+\* Faithful abstract model of src/mthread/exec/eventcount.hpp
 \* verifying that the seq_cst prepare_wait / notify handshake never loses a wakeup.
 
 VARIABLES

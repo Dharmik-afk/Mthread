@@ -1,5 +1,5 @@
 // Shared weak-memory litmus test for Chase-Lev work-stealing deque.
-// Compiles under both GenMC (genmc -DMTHREAD_MODEL_CHECK=1 -std=c++20 litmus_chase_lev.cpp)
+// Compiles under both GenMC (via python3 scripts/RunModelCheck.py --tool genmc)
 // and standard C++ / ASan / CTest using the exact production header.
 
 #if !defined(MTHREAD_MODEL_CHECK)
@@ -7,7 +7,7 @@
 #endif
 #define MTHREAD_CHASE_LEV_STATIC_CAPACITY 8
 
-#include "../../src/mthread/exec/internal/chase_lev.hpp"
+#include "chase_lev.hpp"
 
 #include <atomic>
 #include <cassert>
@@ -19,7 +19,7 @@ namespace {
 
 bool run_once() noexcept {
     constexpr int num_items = 4;
-    mthread::exec::internal::chase_lev_deque<int> dq;
+    mthread::exec::chase_lev_deque<int> dq;
     std::atomic<int> seen[num_items + 1]{};
     std::atomic<int> total_taken{0};
 
@@ -41,9 +41,9 @@ bool run_once() noexcept {
         for (int i = 0; i < num_items * 2; ++i) {
             int val = 0;
             const auto res = dq.steal(val);
-            if (res == mthread::exec::internal::steal_result::value) {
+            if (res == mthread::exec::steal_result::value) {
                 record(val);
-            } else if (res == mthread::exec::internal::steal_result::empty &&
+            } else if (res == mthread::exec::steal_result::empty &&
                        owner_done.load(std::memory_order_acquire)) {
                 break;
             }
@@ -54,9 +54,9 @@ bool run_once() noexcept {
         for (int i = 0; i < num_items * 2; ++i) {
             int val = 0;
             const auto res = dq.steal(val);
-            if (res == mthread::exec::internal::steal_result::value) {
+            if (res == mthread::exec::steal_result::value) {
                 record(val);
-            } else if (res == mthread::exec::internal::steal_result::empty &&
+            } else if (res == mthread::exec::steal_result::empty &&
                        owner_done.load(std::memory_order_acquire)) {
                 break;
             }

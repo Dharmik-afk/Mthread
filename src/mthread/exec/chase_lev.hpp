@@ -1,5 +1,5 @@
-#ifndef MTHREAD_EXEC_DETAIL_CHASE_LEV_HPP
-#define MTHREAD_EXEC_DETAIL_CHASE_LEV_HPP
+#ifndef MTHREAD_EXEC_CHASE_LEV_HPP
+#define MTHREAD_EXEC_CHASE_LEV_HPP
 
 // Shared Chase-Lev work-stealing deque (Lê et al., PPoPP 2013).
 // Compiled by both mthread.exec (module GMF/implementation) and GenMC litmus tests
@@ -12,11 +12,11 @@
 #include <new>
 #include <type_traits>
 
-#ifndef MTHREAD_DETAIL_CACHE_LINE_SIZE
+#ifndef MTHREAD_EXEC_CACHE_LINE_SIZE
 #if defined(__APPLE__) && defined(__aarch64__)
-#define MTHREAD_DETAIL_CACHE_LINE_SIZE 128
+#define MTHREAD_EXEC_CACHE_LINE_SIZE 128
 #else
-#define MTHREAD_DETAIL_CACHE_LINE_SIZE 64
+#define MTHREAD_EXEC_CACHE_LINE_SIZE 64
 #endif
 #endif
 
@@ -24,7 +24,7 @@
 #define MTHREAD_CHASE_LEV_STATIC_CAPACITY 8
 #endif
 
-namespace mthread::exec::internal {
+namespace mthread::exec {
 
 enum class steal_result : std::uint8_t {
     empty,
@@ -217,9 +217,9 @@ public:
     }
 
 private:
-    alignas(MTHREAD_DETAIL_CACHE_LINE_SIZE) std::atomic<std::int64_t> top_{0};
-    alignas(MTHREAD_DETAIL_CACHE_LINE_SIZE) std::atomic<std::int64_t> bottom_{0};
-    alignas(MTHREAD_DETAIL_CACHE_LINE_SIZE) std::atomic<ring_buffer*> buffer_{nullptr};
+    alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<std::int64_t> top_{0};
+    alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<std::int64_t> bottom_{0};
+    alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<ring_buffer*> buffer_{nullptr};
 #if defined(MTHREAD_MODEL_CHECK)
     ring_buffer static_buf_{};
 #else
@@ -227,6 +227,6 @@ private:
 #endif
 };
 
-} // namespace mthread::exec::internal
+} // namespace mthread::exec
 
-#endif // MTHREAD_EXEC_DETAIL_CHASE_LEV_HPP
+#endif // MTHREAD_EXEC_CHASE_LEV_HPP
