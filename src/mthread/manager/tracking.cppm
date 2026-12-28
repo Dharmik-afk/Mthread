@@ -251,10 +251,13 @@ concept manager_repeating_invocable =
     (std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...> ||
      std::invocable<std::decay_t<Fn>&, std::decay_t<Args>&...>);
 
-template <bool TakesStop, typename Fn, typename... Args> struct lazy_task_return {
+template <bool Valid, bool TakesStop, typename Fn, typename... Args> struct lazy_task_return {
+    using type = void;
+};
+template <typename Fn, typename... Args> struct lazy_task_return<true, false, Fn, Args...> {
     using type = std::invoke_result_t<std::decay_t<Fn>, std::decay_t<Args>...>;
 };
-template <typename Fn, typename... Args> struct lazy_task_return<true, Fn, Args...> {
+template <typename Fn, typename... Args> struct lazy_task_return<true, true, Fn, Args...> {
     using type = std::invoke_result_t<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>;
 };
 
@@ -268,7 +271,9 @@ template <typename Fn, typename... Args> struct lazy_repeating_return<true, Fn, 
 template <typename Fn, typename... Args> struct invoke_meta {
     static constexpr bool takes_stop =
         std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>;
-    using raw_type = typename lazy_task_return<takes_stop, Fn, Args...>::type;
+    static constexpr bool valid =
+        takes_stop || std::invocable<std::decay_t<Fn>, std::decay_t<Args>...>;
+    using raw_type = typename lazy_task_return<valid, takes_stop, Fn, Args...>::type;
     using safe_raw = std::conditional_t<std::is_reference_v<raw_type>, void, raw_type>;
     using value_type = std::remove_cv_t<typename unwrap_mthread_result<safe_raw>::type>;
 };

@@ -421,13 +421,15 @@ public:
 
 #if MTHREAD_ENABLE_CORO
     // M4 Coroutine Runtime (additive, Manual-Equivalence compliant).
-    template <typename T> [[nodiscard]] task<T> run(co_task<T> task) {
-        return run(priority::normal, std::move(task));
-    }
-
     template <typename T> [[nodiscard]] task<T> run(priority prio, co_task<T> task) {
         MTHREAD_REQUIRE(state_ != nullptr);
         return manager_detail::make_manager_coro_task(state_, compute_, prio, std::move(task));
+    }
+
+    template <typename T> [[nodiscard]] task<T> run(co_task<T> task) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return manager_detail::make_manager_coro_task(state_, compute_, priority::normal,
+                                                      std::move(task));
     }
 
     [[nodiscard]] inline ::mthread::strand strand() {

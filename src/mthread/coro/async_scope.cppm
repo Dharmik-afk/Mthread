@@ -75,10 +75,11 @@ struct async_scope_state {
             if (active_count == 0) {
                 became_idle = true;
                 wake = std::exchange(join_waiters, nullptr);
+                // Notify under lock so wait_idle_in cannot destroy `cv` before broadcast finishes.
+                cv.notify_all();
             }
         }
         if (became_idle) {
-            cv.notify_all();
             while (wake != nullptr) {
                 scope_join_waiter* cur = wake;
                 wake = cur->next;

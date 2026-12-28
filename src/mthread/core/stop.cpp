@@ -14,6 +14,10 @@ struct stop_callback_node {
 };
 
 struct stop_state {
+    // mthread-packed-atomics: control-block strong/weak refcounts share one cache line.
+    std::atomic<std::size_t> strong{1};
+    // +1 implicit weak reference held while strong > 0.
+    std::atomic<std::size_t> weak{1};
     std::mutex mtx;
     std::condition_variable cv;
     bool requested{false};
@@ -22,7 +26,7 @@ struct stop_state {
     stop_waiter* waiter_head{nullptr};
     stop_waiter* waiter_tail{nullptr};
     stop_waiter* running_waiter{nullptr};
-    std::vector<std::weak_ptr<stop_state>> linked_children;
+    std::vector<stop_state*> linked_children;
     std::uint64_t running_id{0};
     std::thread::id runner_thread{};
 
@@ -32,7 +36,7 @@ struct stop_state {
     }
 
     bool request_stop() noexcept {
-        std::vector<std::weak_ptr<stop_state>> children;
+        std::vector<stop_state*> children;
         std::unique_lock lk(mtx);
         if (requested) {
             return false;
@@ -86,12 +90,56 @@ struct stop_state {
         cv.notify_all();
         lk.unlock();
 
-        for (const auto& weak : children) {
-            if (auto child = weak.lock()) {
+        for (stop_state* child : children) {
+            if (lock_weak(child)) {
                 (void)child->request_stop();
+                release_strong(child);
             }
+            release_weak(child);
         }
         return true;
+    }
+
+    static void retain_weak(stop_state* state) noexcept {
+        state->weak.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static void release_weak(stop_state* state) noexcept {
+        if (state->weak.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete state;
+        }
+    }
+
+    static void retain_strong(stop_state* state) noexcept {
+        state->strong.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static bool lock_weak(stop_state* state) noexcept {
+        std::size_t cur = state->strong.load(std::memory_order_acquire);
+        while (cur != 0) {
+            if (state->strong.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel,
+                                                    std::memory_order_acquire)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static void release_strong(stop_state* state) noexcept {
+        if (state->strong.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            std::vector<stop_state*> children;
+            std::deque<stop_callback_node> cbs;
+            {
+                std::scoped_lock lk(state->mtx);
+                children.swap(state->linked_children);
+                cbs.swap(state->callbacks);
+            }
+            for (stop_state* child : children) {
+                release_weak(child);
+            }
+            cbs.clear();
+            release_weak(state);
+        }
     }
 
     bool register_waiter(stop_waiter& node) noexcept {
@@ -184,9 +232,20 @@ struct stop_state {
     }
 };
 
-std::uint64_t register_stop_callback(const std::shared_ptr<stop_state>& state,
-                                     fn::unique_fn<void() noexcept> fn) {
-    if (!state) {
+stop_state* make_stop_state() {
+    return new stop_state{};
+}
+
+void retain_stop_state(stop_state* state) noexcept {
+    stop_state::retain_strong(state);
+}
+
+void release_stop_state(stop_state* state) noexcept {
+    stop_state::release_strong(state);
+}
+
+std::uint64_t register_stop_callback(stop_state* state, fn::unique_fn<void() noexcept> fn) {
+    if (state == nullptr) {
         return 0;
     }
     return state->register_callback(std::move(fn));
@@ -200,26 +259,26 @@ bool register_stop_waiter(const stop_token& tok, stop_waiter& node) noexcept {
     if (!tok.state_) {
         return false;
     }
-    return tok.state_->register_waiter(node);
+    return tok.state_.get()->register_waiter(node);
 }
 
 void unregister_stop_waiter(const stop_token& tok, stop_waiter& node) noexcept {
     if (!tok.state_) {
         return;
     }
-    tok.state_->unregister_waiter(node);
+    tok.state_.get()->unregister_waiter(node);
 }
 
 void stop_hook::remove() noexcept {
     if (state_ && id_ != 0) {
         const auto id = std::exchange(id_, 0);
-        const auto state = std::move(state_);
-        state->unregister_callback(id);
+        auto state = std::move(state_);
+        state.get()->unregister_callback(id);
     }
 }
 
 bool stop_token::requested() const noexcept {
-    return state_ ? state_->is_requested() : false;
+    return state_ ? state_.get()->is_requested() : false;
 }
 
 bool stop_token::sleep(deadline d) const noexcept {
@@ -236,42 +295,53 @@ bool stop_token::sleep(deadline d) const noexcept {
         }
         return true;
     }
-    return state_->sleep_until(d.when());
+    return state_.get()->sleep_until(d.when());
 }
 
-stop_source::stop_source() : state_(std::make_shared<core::stop_state>()) {}
+stop_source::stop_source() : state_(core::make_stop_state()) {}
 
 bool stop_source::request_stop() noexcept {
-    return state_ ? state_->request_stop() : false;
+    return state_ ? state_.get()->request_stop() : false;
 }
 
 bool stop_source::stop_requested() const noexcept {
-    return state_ ? state_->is_requested() : false;
+    return state_ ? state_.get()->is_requested() : false;
 }
 
 void stop_source::link(const stop_token& parent) const {
-    if (!state_ || !parent.state_ || state_ == parent.state_ || state_->is_requested()) {
+    if (!state_ || !parent.state_ || state_ == parent.state_ || state_.get()->is_requested()) {
         return;
     }
+    core::stop_state* child = state_.get();
     bool trigger_now = false;
     {
-        std::scoped_lock lk(parent.state_->mtx);
-        if (parent.state_->requested) {
+        std::scoped_lock lk(parent.state_.get()->mtx);
+        if (parent.state_.get()->requested) {
             trigger_now = true;
         } else {
-            std::erase_if(parent.state_->linked_children,
-                          [](const std::weak_ptr<core::stop_state>& w) { return w.expired(); });
-            const bool already_linked = std::ranges::any_of(
-                parent.state_->linked_children, [&](const std::weak_ptr<core::stop_state>& w) {
-                    return !w.owner_before(state_) && !state_.owner_before(w);
-                });
+            auto& vec = parent.state_.get()->linked_children;
+            std::size_t write = 0;
+            bool already_linked = false;
+            for (std::size_t i = 0; i < vec.size(); ++i) {
+                core::stop_state* w = vec[i];
+                if (w->strong.load(std::memory_order_acquire) == 0) {
+                    core::stop_state::release_weak(w);
+                    continue;
+                }
+                if (w == child) {
+                    already_linked = true;
+                }
+                vec[write++] = w;
+            }
+            vec.resize(write);
             if (!already_linked) {
-                parent.state_->linked_children.emplace_back(state_);
+                vec.push_back(child);
+                core::stop_state::retain_weak(child);
             }
         }
     }
     if (trigger_now) {
-        (void)state_->request_stop();
+        (void)child->request_stop();
     }
 }
 

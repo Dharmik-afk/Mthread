@@ -29,8 +29,9 @@ template <typename T> struct sync_wait_state {
             std::scoped_lock lk(self->mtx);
             self->outcome = std::move(res);
             self->done = true;
+            // Notify under lock so the waiter cannot exit and destroy `cv` before broadcast ends.
+            self->cv.notify_all();
         }
-        self->cv.notify_all();
     }
 };
 

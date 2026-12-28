@@ -200,14 +200,19 @@ public:
 
             static inline void on_stop(stop_waiter* w) noexcept {
                 auto* self = static_cast<hold_awaiter*>(w->ctx);
-                if (!self->waiter.try_win(coro_detail::waiter_cancelled)) {
-                    return;
-                }
+                bool do_resume = false;
                 {
                     std::scoped_lock lk(self->state->mtx);
-                    self->state->unlink(&self->waiter);
+                    if (self->waiter.queued) {
+                        self->state->unlink(&self->waiter);
+                        do_resume = self->waiter.try_win(coro_detail::waiter_cancelled);
+                    } else {
+                        (void)self->waiter.try_win(coro_detail::waiter_cancelled);
+                    }
                 }
-                self->waiter.resume_now();
+                if (do_resume) {
+                    self->waiter.resume_now();
+                }
             }
 
             [[nodiscard]] inline bool await_ready() noexcept {
@@ -235,35 +240,52 @@ public:
 
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
-                if (dl.when() != time_point::max()) {
-                    waiter.cell = std::make_shared<coro_detail::timer_cell>();
-                    waiter.cell->handle_addr.store(h.address(), std::memory_order_release);
-                    waiter.cell->sched = waiter.ctx.sched;
-                    waiter.cell->prio = waiter.ctx.prio;
+                const deadline local_dl = dl;
+                std::shared_ptr<coro_detail::timer_cell> local_cell;
+                if (local_dl.when() != time_point::max()) {
+                    local_cell = std::make_shared<coro_detail::timer_cell>();
+                    local_cell->handle_addr.store(h.address(), std::memory_order_release);
+                    local_cell->sched = waiter.ctx.sched;
+                    local_cell->prio = waiter.ctx.prio;
+                    waiter.cell = local_cell;
                 }
+                // Register stop_waiter before publishing `&waiter` so we never touch `this`
+                // after another thread can resume and destroy the coroutine frame.
+                if (tok.valid()) {
+                    sw.ctx = this;
+                    sw.callback = &on_stop;
+                    sw_reg = true;
+                    if (!register_stop_waiter(tok, sw)) {
+                        sw_reg = false;
+                        immediate_done = true;
+                        immediate_err = errc::cancelled;
+                        return false;
+                    }
+                }
+                bool pushed = false;
                 {
                     std::scoped_lock lk(state->mtx);
                     if (!state->locked) {
                         state->locked = true;
                         acquired_fast = true;
                         immediate_done = true;
-                        return false;
+                    } else if (waiter.outcome() != coro_detail::waiter_waiting) {
+                        immediate_done = true;
+                        immediate_err = errc::cancelled;
+                    } else {
+                        state->push(&waiter);
+                        pushed = true;
                     }
-                    state->push(&waiter);
                 }
-                sw.ctx = this;
-                sw.callback = &on_stop;
-                if (tok.valid() && !register_stop_waiter(tok, sw)) {
-                    if (waiter.try_win(coro_detail::waiter_cancelled)) {
-                        std::scoped_lock lk(state->mtx);
-                        state->unlink(&waiter);
-                        return false;
+                if (!pushed) {
+                    if (sw_reg) {
+                        unregister_stop_waiter(tok, sw);
+                        sw_reg = false;
                     }
-                    return true;
+                    return false;
                 }
-                sw_reg = tok.valid();
-                if (waiter.cell) {
-                    coro_detail::arm_timer_cell(waiter.cell, dl);
+                if (local_cell && local_cell->state.load() == coro_detail::waiter_waiting) {
+                    coro_detail::arm_timer_cell(local_cell, local_dl);
                 }
                 return true;
             }

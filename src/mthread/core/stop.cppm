@@ -12,8 +12,58 @@ namespace mthread::core {
 
 struct stop_state;
 
+[[nodiscard]] MTHREAD_CORE_API stop_state* make_stop_state();
+MTHREAD_CORE_API void retain_stop_state(stop_state* state) noexcept;
+MTHREAD_CORE_API void release_stop_state(stop_state* state) noexcept;
 [[nodiscard]] MTHREAD_CORE_API std::uint64_t
-register_stop_callback(const std::shared_ptr<stop_state>& state, fn::unique_fn<void() noexcept> fn);
+register_stop_callback(stop_state* state, fn::unique_fn<void() noexcept> fn);
+
+// Intrusive refcounted owner for stop_state (avoids libc++ __release_weak TSan blind spots).
+class stop_state_ptr {
+public:
+    inline stop_state_ptr() noexcept = default;
+    inline explicit stop_state_ptr(stop_state* ptr) noexcept : ptr_(ptr) {}
+    inline ~stop_state_ptr() noexcept { reset(); }
+
+    inline stop_state_ptr(const stop_state_ptr& other) noexcept : ptr_(other.ptr_) {
+        if (ptr_ != nullptr) {
+            retain_stop_state(ptr_);
+        }
+    }
+
+    inline stop_state_ptr& operator=(const stop_state_ptr& other) noexcept {
+        if (this != &other) {
+            stop_state_ptr copy{other};
+            std::swap(ptr_, copy.ptr_);
+        }
+        return *this;
+    }
+
+    inline stop_state_ptr(stop_state_ptr&& other) noexcept
+        : ptr_(std::exchange(other.ptr_, nullptr)) {}
+
+    inline stop_state_ptr& operator=(stop_state_ptr&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = std::exchange(other.ptr_, nullptr);
+        }
+        return *this;
+    }
+
+    inline void reset() noexcept {
+        if (ptr_ != nullptr) {
+            release_stop_state(std::exchange(ptr_, nullptr));
+        }
+    }
+
+    [[nodiscard]] inline stop_state* get() const noexcept { return ptr_; }
+    [[nodiscard]] inline explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+    friend inline bool operator==(const stop_state_ptr&, const stop_state_ptr&) noexcept = default;
+
+private:
+    stop_state* ptr_{nullptr};
+};
 
 } // namespace mthread::core
 
@@ -75,17 +125,19 @@ public:
         return *this;
     }
 
-    [[nodiscard]] inline bool valid() const noexcept { return state_ != nullptr && id_ != 0; }
+    [[nodiscard]] inline bool valid() const noexcept {
+        return static_cast<bool>(state_) && id_ != 0;
+    }
 
     MTHREAD_CORE_API void remove() noexcept;
 
 private:
     friend class stop_token;
 
-    inline stop_hook(std::shared_ptr<core::stop_state> state, std::uint64_t id) noexcept
+    inline stop_hook(core::stop_state_ptr state, std::uint64_t id) noexcept
         : state_(std::move(state)), id_(id) {}
 
-    std::shared_ptr<core::stop_state> state_;
+    core::stop_state_ptr state_;
     std::uint64_t id_{0};
 };
 
@@ -115,7 +167,7 @@ public:
             return {};
         }
         const auto id = core::register_stop_callback(
-            state_, fn::unique_fn<void() noexcept>{std::forward<Fn>(fn)});
+            state_.get(), fn::unique_fn<void() noexcept>{std::forward<Fn>(fn)});
         if (id == 0) {
             return {};
         }
@@ -141,7 +193,7 @@ public:
         });
     }
 
-    [[nodiscard]] inline bool valid() const noexcept { return state_ != nullptr; }
+    [[nodiscard]] inline bool valid() const noexcept { return static_cast<bool>(state_); }
 
     friend inline bool operator==(const stop_token&, const stop_token&) noexcept = default;
 
@@ -152,10 +204,9 @@ private:
     friend MTHREAD_CORE_API void unregister_stop_waiter(const stop_token& tok,
                                                         stop_waiter& node) noexcept;
 
-    explicit inline stop_token(std::shared_ptr<core::stop_state> state) noexcept
-        : state_(std::move(state)) {}
+    explicit inline stop_token(core::stop_state_ptr state) noexcept : state_(std::move(state)) {}
 
-    std::shared_ptr<core::stop_state> state_;
+    core::stop_state_ptr state_;
 };
 
 class stop_source {
@@ -171,7 +222,7 @@ public:
     MTHREAD_CORE_API void link(const stop_token& parent) const;
 
 private:
-    std::shared_ptr<core::stop_state> state_;
+    core::stop_state_ptr state_;
 };
 
 } // namespace mthread
