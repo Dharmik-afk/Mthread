@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.3.0` (`VERSION` `0.3.0` — Wave 1B complete: `alpha.1` API ergonomics `#10`–`#14`, `alpha.2` public `mthread.memory`, `beta.1` `errc::would_block` + split lock-free channels, `beta.2` Manager M1, `beta.3` Manager M2; prior `v0.2.0` tag `3ff91ca` has all 4 GitHub Actions workflows / 16 jobs including TLC & GenMC `v0.20.0` green on `main`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.3.0` (`VERSION` `0.3.0` — Wave 1B complete: `alpha.1` API ergonomics `#10`–`#14`, `alpha.2` public `mthread.memory`, `beta.1` `errc::would_block` + split lock-free channels, `beta.2` Manager M1, `beta.3` Manager M2; annotated tag `v0.3.0` at `b8ad436` has all 4 GitHub Actions workflows / 16 jobs including TLC, GenMC `v0.20.0`, TSan, and `clang-tidy` green), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -114,10 +114,10 @@ Changes here affect the entire module graph, ABI stability, cancellation semanti
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()`, defines private support targets `mthread_time`/`mthread_fn`/`mthread_wait`/`mthread_os`, public `mthread_core`/`mthread_sync`/`mthread_exec`/optional `mthread_diag`, umbrella `mthread`, wires `tests/`/`examples/`/`benchmarks/`, and exports `MthreadTargets.cmake`. |
+| `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()` (configure-time `*_SHARED`), defines private support targets `mthread_time`/`mthread_fn`/`mthread_wait`/`mthread_os`, public `mthread_core`/`mthread_sync`/`mthread_exec`/optional `mthread_memory`/optional `mthread_diag`/optional leaf `mthread_manager`, umbrella `mthread`, wires `tests/`/`examples/`/`benchmarks/`, and exports `MthreadTargets.cmake`. |
 | `VERSION` | Critical | Single canonical SemVer (`0.3.0`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
-| `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining active-target DLL visibility macros (`MTHREAD_*_API`, including `MTHREAD_TIME_API`, `MTHREAD_FN_API`, `MTHREAD_WAIT_API`, and `MTHREAD_OS_API`), `extern "C" mthread_on_assert_fail`, `MTHREAD_ASSERT`, `MTHREAD_REQUIRE` (always-on), `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
-| `src/mthread/core/result.cppm` | Critical | Module partition `mthread.core:result`: 1-byte lock-free `errc` (`resource_exhausted`) and `error` (`code()`, `operator==(error, errc)`), `result<T>` (`std::expected<T, error>`), `ok`/`fail` helpers (`MTHREAD_REQUIRE` against `errc::ok` when `!consteval`), `std::formatter<errc/error>`, and `#if !MTHREAD_NO_EXCEPTIONS` helpers. |
+| `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining active-target DLL visibility macros (`MTHREAD_*_API`, including `MTHREAD_TIME_API`, `MTHREAD_FN_API`, `MTHREAD_WAIT_API`, `MTHREAD_OS_API`, `MTHREAD_MEMORY_API`, and `MTHREAD_MANAGER_API`), `extern "C" mthread_on_assert_fail`, `MTHREAD_ASSERT`, `MTHREAD_REQUIRE` (always-on), `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
+| `src/mthread/core/result.cppm` | Critical | Module partition `mthread.core:result`: 1-byte lock-free `errc` (incl. `resource_exhausted`, `would_block`) and `error` (`code()`, `operator==(error, errc)`), `result<T>` (`std::expected<T, error>`), `ok`/`fail` helpers (`MTHREAD_REQUIRE` against `errc::ok` when `!consteval`), `std::formatter<errc/error>`, and `#if !MTHREAD_NO_EXCEPTIONS` helpers. |
 | `src/mthread/core/stop.cppm` | Critical | Module partition `mthread.core:stop`: public `stop_source` (`request_stop() -> bool`, `stop_requested()`, cycle-free `link(const stop_token&)`), copyable `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`, `.on_request_weak(weak_ptr<T>, fn(T&))`), and movable RAII `stop_hook` (private module-linkage `stop_state` / `register_stop_callback`). |
 | `src/mthread/core/stop.cpp` | Critical | Out-of-line pimpl `stop_state` state machine (`mtx`/`cv`, serialized callback execution, cycle-free weak `linked_children` forwarding with expired-entry pruning, cross-callback-safe `unregister_callback`, 24h-capped `sleep_until`) and `MTHREAD_CORE_API` methods for `stop_source`, `stop_token`, and `stop_hook`. |
 | `src/mthread/core/core.cppm` | Critical | Primary module interface `export module mthread.core;` exporting `version_info` / `library_version()` and re-exporting `:cache_line`, `:time`, `:result`, and `:stop`. |
@@ -129,28 +129,47 @@ Changes here affect the entire module graph, ABI stability, cancellation semanti
 | `src/mthread/wait/wait.cppm` | Critical | Private non-re-exported module `mthread.wait`: `make_wakeup_hook()` and overflow/24h-cap-safe `wait_until()` (imports `mthread.core`; zero cycle). |
 | `src/mthread/os/os.cppm` | Critical | Private non-re-exported module `mthread.os`: `os_thread`, `set_current_thread_affinity()`, and `set_spawn_failure_countdown_for_test()` (GMF backends in `thread.cpp` and `affinity.cpp`). |
 | `src/mthread/core/time.cppm` | Critical | Module partition `mthread.core:time`: defines `mthread::clock`, `duration`, `time_point`, count-up `stopwatch`, and saturating `deadline` (`remaining<Dur = duration>()`; privately imports `mthread.time`). |
-| `src/mthread/exec/task.cppm` | Critical | Module partition `mthread.exec:task`: defines `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only single-consume `task<T>` (`get()`, `get_in()`, `done()`, `cancel()`), `mthread::spawn()`, and module-private `task_shared*` runtime helpers. |
+| `src/mthread/exec/task.cppm` | Critical | Module partition `mthread.exec:task`: defines `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only single-consume `task<T>` (`failed(error)`, `get()`, `get_in()`, `done()`, `cancel()`), `mthread::spawn()`, and module-private `task_shared*` runtime helpers. |
 | `src/mthread/exec/scope.cppm` | Critical | Module partition `mthread.exec:scope`: defines non-cancelling shared handle `scoped_task<R>`, `task_scope` (`run()`, `token()`, `cancel_all()`), and `mthread::thread_scope()`. |
-| `src/mthread/exec/worker_pool.cppm` | Critical | Module partition `mthread.exec:worker_pool`: defines `pool_state`, `priority`, `affinity_policy`, `pool_options`, and move-only `worker_pool` (`in_worker()`, `stop() -> result<void>`, `close() -> result<void>`). |
+| `src/mthread/exec/worker_pool.cppm` | Critical | Module partition `mthread.exec:worker_pool`: defines `pool_state`, `priority`, `affinity_policy`, `pool_options` (incl. `affinity_offset`, `affinity_count`), and move-only `worker_pool` (`in_worker()`, `stop() -> result<void>`, `close() -> result<void>`). |
 | `src/mthread/os/thread.cpp` | Critical | GMF-quarantined OS thread implementation (`pthread_create` on POSIX, `_beginthreadex` on Windows) supporting `errc::resource_exhausted` under `-fno-exceptions` plus atomic spawn-failure test seam. |
+| `src/mthread/exec/chase_lev.hpp` | Critical | Private shared Chase-Lev work-stealing deque harness (`mthread.exec`, GenMC, LibFuzzer); keeps `fence(release)` alongside `bottom_.store(..., release)` for GenMC `v0.20.0` and TSan. |
+| `src/mthread/exec/eventcount.hpp` | Critical | Private shared two-phase `eventcount` harness (`mthread.exec` and GenMC) with 3-stage spin/yield/park and `<= 24h` Android Bionic park cap. |
 | `src/mthread/exec/exec.cpp` | Critical | `mthread.exec` execution engine: work-stealing `pool_shared`, `scope_state`, min-heap timer queue, priority aging (`100ms`/`250ms`), non-final `run_every` rescheduling, immutable `worker_ids` misuse detection, off-lock task disposal, and `mthread::abi::exec_abi_version()`. |
 | `src/mthread/exec/exec.cppm` | Critical | Public module `export module mthread.exec;` transitively exporting `mthread.core`, `:task`, `:scope`, `:worker_pool`, and `mthread::abi::exec_abi_version()`. |
-| `src/mthread/mthread.cppm.in` | Critical | Template configured into `generated/src/mthread/mthread.cppm` (`export module mthread;`) re-exporting public modules (`core`, `sync`, `exec`, optional `diag`) and declaring `mthread::abi::umbrella_abi_version()`. |
-| `src/mthread/mthread.cpp` | Critical | Umbrella `mthread` implementation unit defining `umbrella_abi_version()` (no `module :private;`, matching `time`, `fn`, `core`, `sync`, `exec`, and `diag`). |
+| `src/mthread/mthread.cppm.in` | Critical | Template configured into `generated/src/mthread/mthread.cppm` (`export module mthread;`) re-exporting public modules (`core`, `sync`, `exec`, optional `memory`/`diag`/`manager`) and declaring `mthread::abi::umbrella_abi_version()`. |
+| `src/mthread/mthread.cpp` | Critical | Umbrella `mthread` implementation unit defining `umbrella_abi_version()` (no `module :private;`, matching sub-modules). |
 
-### Tier 2 — Public Synchronization Primitives, Hardware Layout & Diagnostics
+### Tier 2 — Public Synchronization, Memory, Manager & Diagnostics
 
-Core user-facing synchronization modules, hardware alignment primitives, and optional `std::formatter` diagnostics.
+Core user-facing synchronization primitives, lock-free memory reclamation, optional leaf runtime manager, hardware alignment primitives, and optional `std::formatter` diagnostics.
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `src/mthread/sync/sync.cppm` | High | Public module `export module mthread.sync;` transitively exporting `mthread.core`, `:lock`, `:rw_lock`, `:guarded`, `:limit`, `:latch`, `:barrier`, `:sharded_counter`, `:queue`, `:event`, and `mthread::abi::sync_abi_version()`. |
-| `src/mthread/sync/sync.cpp` | High | `mthread.sync` implementation defining `sync_abi_version()` and opaque pimpl states (`lock_state`, `limit_state`, `event_state`) with `wait_until` / `stop_hook` coordination and lock/limit RAII release helpers. |
+| `src/mthread/sync/sync.cppm` | High | Public module `export module mthread.sync;` transitively exporting `mthread.core`, `:lock`, `:rw_lock`, `:guarded`, `:limit`, `:latch`, `:barrier`, `:sharded_counter`, `:queue`, `:spsc_queue`, `:oneshot`, `:watch`, `:event`, and `mthread::abi::sync_abi_version()`. |
+| `src/mthread/sync/sync.cpp` | High | `mthread.sync` implementation defining `sync_abi_version()` and opaque pimpl states (`lock_state`, `limit_state`, `event_state`, channel waiters) with `wait_until` / `stop_hook` coordination. |
 | `src/mthread/sync/lock.cppm` | High | Module partition `mthread.sync:lock`: move-only non-reentrant `lock` (`hold()`, `hold(tok)`, `hold_in()`, `try_hold()`) and movable RAII `lock_guard`. |
+| `src/mthread/sync/rw_lock.cppm` | High | Module partition `mthread.sync:rw_lock`: move-only writer-preferring `rw_lock` with `read_guard`/`write_guard` and owner tracking. |
 | `src/mthread/sync/guarded.cppm` | High | Module partition `mthread.sync:guarded`: move-only `guarded<T>` (`with`, `with(tok, fn)`, `with_in`, `load`, `store`) with `result<U>` flattening and reference-return rejection. |
 | `src/mthread/sync/limit.cppm` | High | Module partition `mthread.sync:limit`: move-only counting semaphore `limit` (`limit(n)`, `create(n)`, `hold*`, `try_hold()`) and movable RAII `limit_guard`. |
+| `src/mthread/sync/latch.cppm` | High | Module partition `mthread.sync:latch`: move-only single-use `latch` (`is_ready()`, `count_down()`, `await*()`, `arrive_and_await*()`). |
+| `src/mthread/sync/barrier.cppm` | High | Module partition `mthread.sync:barrier`: move-only reusable multi-phase `barrier` (`arrive_and_drop()`, `arrive_and_await*()`). |
+| `src/mthread/sync/sharded_counter.cppm` | High | Module partition `mthread.sync:sharded_counter`: hardware-sized cache-aligned atomic counter (`add()`, `load()`, `take()`). |
 | `src/mthread/sync/queue.cppm` | High | Module partition `mthread.sync:queue`: move-only bounded MPMC `queue<T>` (`queue(cap)`, `create(cap)`, `put*`, `get*`, `close`, `closed`, `size`, `capacity`) supporting move-only / non-default-constructible types. |
+| `src/mthread/sync/spsc_queue.cppm` | High | Module partition `mthread.sync:spsc_queue`: move-only `(spsc_sender<T>, spsc_receiver<T>)` bounded lock-free channel with drain-on-close. |
+| `src/mthread/sync/spsc_ring.hpp` | High | Private shared SPSC ring buffer harness compiled by `sync.cpp` and `tests/model_check/litmus_spsc.cpp`. |
+| `src/mthread/sync/oneshot.cppm` | High | Module partition `mthread.sync:oneshot`: move-only `(oneshot_sender<T>, oneshot_receiver<T>)` single-value channel (completion wins over close). |
+| `src/mthread/sync/oneshot_ctrl.hpp` | High | Private shared oneshot state machine harness compiled by `sync.cpp` and `tests/model_check/litmus_oneshot.cpp`. |
+| `src/mthread/sync/watch.cppm` | High | Module partition `mthread.sync:watch`: move-only `(watch_sender<T>, watch_receiver<T>)` latest-value channel with explicit `seen_version`. |
 | `src/mthread/sync/event.cppm` | High | Module partition `mthread.sync:event`: move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`) and weak-ref `notify_on_stop(tok, ev)`. |
+| `src/mthread/memory/memory.cppm` | High | Optional public module `export module mthread.memory;` (`MTHREAD_ENABLE_MEMORY=ON`) exporting `mthread.core`, `:slab`, `:ebr`, `:hazard_ptr`, and `mthread::abi::memory_abi_version()`. |
+| `src/mthread/memory/memory.cpp` | High | `mthread.memory` implementation defining `memory_abi_version()`. |
+| `src/mthread/memory/slab.{cppm,cpp}` | High | Module partition `mthread.memory:slab`: move-only `slab_allocator` (64B–1024B classes, thread-local freelists, MPSC remote-free inbox, orphan cleanup). |
+| `src/mthread/memory/ebr.{cppm,cpp}` | High | Module partition `mthread.memory:ebr`: move-only `ebr_domain` and `ebr_guard` (3-epoch reclamation, monotonic stamps, off-lock deletion). |
+| `src/mthread/memory/hazard_ptr.{cppm,cpp}` | High | Module partition `mthread.memory:hazard_ptr`: move-only `hazard_domain` and `hazard_guard<T>` (Michael 2004 protocol, `seq_cst` handshake, off-lock deletion). |
+| `src/mthread/manager/manager.cppm` | High | Optional leaf module `export module mthread.manager;` (`MTHREAD_ENABLE_MANAGER=ON`) exporting public M1–M2 partitions (`:topology`, `:options`, `:tracking`, `:admission`, `:shutdown`, `:runtime`). |
+| `src/mthread/manager/manager.cpp` | High | `mthread.manager` implementation defining `manager_abi_version()` and `next_manager_owner_id()`. |
+| `src/mthread/manager/{topology,options,tracking,admission,shutdown,runtime}.cppm` | High | `mthread.manager` M1–M2 partitions: core-range partitioning, options, tracked in-flight work & `wait_idle*()`, `task_class` concurrency caps (`errc::would_block`), `close()`/`stop()`/`shutdown_in()`, pool adoption, blocking pool, and escape hatches. |
 | `src/mthread/core/cache_line.cppm` | High | Module partition `mthread.core:cache_line`: defines `cache_line_size` (128B on Apple Silicon, 64B elsewhere), aggregate `cache_aligned<T>` (`value`, `operator->`, `operator*`, `get()`), `cpu_pause()`, and `cpu_yield()`. |
 | `src/mthread/core/arch.cpp` | High | Private GMF unit implementing `mthread::cpu_pause()` using architecture intrinsics (`_mm_pause`, `__builtin_ia32_pause`, ARM `yield`). |
 | `src/mthread/diag/diag.cppm` | High | Optional module `export module mthread.diag;` (`MTHREAD_ENABLE_DIAG=ON`) exporting `mthread.core`, `mthread.exec`, `:stacktrace`, `:formatters`, and `mthread::abi::diag_abi_version()`. |
@@ -185,6 +204,10 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `tests/unit/test_core.cpp` | High | Unit suite covering `error`/`errc`/`result`, `stopwatch`, `deadline::remaining<Dur>()`, coroutine `MTHREAD_CO_TRY` macros, `error_exception`, inline/heap `unique_fn`, `cache_aligned<T>` accessors, `stop_source::link`, `stop_token::on_request_weak`, `stop_hook` edge cases, stop-vs-wait stress, and formatters. |
 | `tests/unit/test_sync.cpp` | High | Unit suite covering `lock` (`hold*`, `try_hold`, re-entry `misuse`), `rw_lock`, `guarded<T>`, `limit` (`create`, `try_hold`), `latch` (`is_ready()`), `barrier`, `sharded_counter`, `queue<T>`, `event`, and `notify_on_stop`. |
 | `tests/unit/test_exec.cpp` | High | Unit suite covering `mthread::spawn`, `task<T>` single-consume `get*`, immediate pending drop cancel, `worker_pool` (`create`, `post`, `scope`, timers, aging, `in_worker()`, `stop() -> result<void>`, `~worker_pool()` from own worker), spawn-failure test seam, and `mthread::thread_scope`. |
+| `tests/unit/test_memory.cpp` | High | Unit suite covering `slab_allocator` (incl. MPSC remote-free, orphan cleanup), `ebr_domain`/`ebr_guard`, and `hazard_domain`/`hazard_guard<T>` (incl. delayed reclamation and ABA stress). |
+| `tests/unit/test_manager.cpp` | High | Unit suite covering `mthread.manager` M1–M2 lifecycle, pool adoption, `wait_idle*()`, `stop()`/`shutdown_in()`, blocking pool, core partitioning, and `task_class` admission/misuse. |
+| `tests/unit/test_manager_parity.cpp` | High | Pure-Mthread `-fno-exceptions -fno-rtti` parity suite for `mthread.manager` M1–M2. |
+| `tests/model_check/litmus_{chase_lev,eventcount,eventcount_multi,spsc,oneshot}.cpp` | High | Shared-header weak-memory litmus tests run in CTest and GenMC `v0.20.0` via `scripts/RunModelCheck.py`. |
 | `tests/unit/test_death.cpp` | High | Pure-Mthread death test harness (driven by `tests/unit/run_death_test.cmake`) verifying always-on `MTHREAD_REQUIRE` terminations in all build modes (`lock::hold()`, `guarded::with()`, `limit(0)`, `queue(0)`, moved-from handles). |
 | `tests/unit/test_update_example.cpp` | High | Standalone test compiling and verifying the complete Section 5 example from `plan/archive/v0.1.1-api-update.md`. |
 | `tests/unit/test_bootstrap.cpp` | Medium | Smoke test validating `library_version()` against `VERSION` macros, `umbrella_abi_version()`, `MTHREAD_ASSERT`, and `import std;` integration. |
@@ -196,10 +219,11 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `scripts/RunTidy.py` | High | Parallel `clang-tidy` runner with auto-discovery (excludes `compile_fail/`, `install_consumer/`, and `.cppm`), `build/{dev,no-except,bench,fuzz}` routing, BMI presence check, RAM-aware `-j`, noise filtering, `--warnings-as-errors='*'`, and `--changed`. |
 | `scripts/CheckHygiene.py` | Medium | Read-only-by-default UTF-8/BOM, LF, final-newline, trailing-whitespace, and chunked `clang-format` checker/fixer (`--check`, `--fix`, `--dry-run`, `--skip-clang-format`). |
 | `scripts/CheckVersionSync.py` | Medium | Read-only validator checking canonical `VERSION` against `AGENTS.md`, `README.md`, `CHANGELOG.md`, `plan/README.md`, and `plan/roadmap.md` (`*(Current)*` marker and API-compat target). |
+| `scripts/check_manager_imports.py` | High | Static boundary audit enforcing public-module-only imports, header allowlist, zero internal namespaces, and zero `virtual` inside `mthread.manager`. |
 | `.github/actions/setup-toolchain/action.yml` | Medium | Composite action installing SHA-256-verified pinned CMake `4.5.2` and Ninja `1.13.2` across Linux, macOS, and Windows. |
 | `.github/workflows/ci-matrix.yml` | Medium | GitHub Actions matrix (`actions/checkout@v6` for SHA-256 repo): Ubuntu Clang 21 (`Debug`, `Release Shared`), Ubuntu GCC 16 (`Release`), macOS Homebrew LLVM (`Debug`, `Release Shared`), Windows MSVC (`Debug`, `Release Shared`), cross-OS `tests/install_consumer/`, and parallel `clang-tidy` (`scripts/RunTidy.py`, `fuzz` on `libstdc++-15`). |
-| `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running `asan` (ASan+UBSan+LSan), `tsan`, `no-except` on Ubuntu Clang 21 + `libc++-21`, and bounded `fuzz-smoke` on Clang 21 + `libstdc++-15`. |
-| `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running fast PR-blocking `hygiene-and-sync` (`clang-format-21` + `CheckHygiene.py` + `CheckVersionSync.py`), `scripts/CheckCacheLines.py`, and `mthread_test_layout` (Clang 21). |
+| `.github/workflows/ci-sanitizers.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running `asan` (ASan+UBSan+LSan), `tsan` (with `llvm-symbolizer-21`), `no-except` on Ubuntu Clang 21 + `libc++-21`, and bounded `fuzz-smoke` on Clang 21 + `libstdc++-15`. |
+| `.github/workflows/ci-layout-audit.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`) running fast PR-blocking `hygiene-and-sync` (`clang-format-21` + `CheckHygiene.py` + `CheckVersionSync.py`), `scripts/CheckCacheLines.py`, `scripts/check_manager_imports.py`, and `mthread_test_layout` (Clang 21). |
 | `.github/workflows/ci-model-check.yml` | Medium | GitHub Actions workflow (`actions/checkout@v6`, `actions/cache@v5`) running TLC (`specs/*.tla`) and GenMC `v0.20.0` (`-std=c++23`, `Release`, cached install prefix, `timeout-minutes: 10`, `<pthread.h>` under `MTHREAD_GENMC_SINGLE_SHOT`) via `scripts/RunModelCheck.py`. |
 | `tsan.supp` | Low | ThreadSanitizer suppression file placeholder scoped for verified OS/driver false positives (`TSAN_OPTIONS`). |
 
@@ -209,11 +233,12 @@ Self-contained C++23 module (`import std; import mthread;`) programs compiled wi
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `examples/CMakeLists.txt` | Medium | Configures all four example executables with `mthread::mthread`, feature options, strict warnings, and active sanitizers. |
+| `examples/CMakeLists.txt` | Medium | Configures all five example executables with `mthread::mthread`, feature options, strict warnings, and active sanitizers. |
 | `examples/01_tasks_and_cancellation.cpp` | Medium | Demonstrates `mthread::spawn()`, cooperative `stop_token::sleep()`/`.check()`, `get_in()`, move-only payloads, and `stop_source`/`stop_hook` + `task::cancel()`. |
 | `examples/02_worker_pool.cpp` | Medium | Demonstrates `mthread::worker_pool::create()`, priority tasks, `post()`, `run_after()`, `run_at()`, `run_every()`, pool-thread `close()` misuse detection, and closed-pool tasks. |
 | `examples/03_sync_primitives.cpp` | Medium | Demonstrates `lock` + `try_hold()` + `hold(tok)` `misuse`, `guarded<T>`, `limit::create()`, and `event::await()`/`await_in()`. |
 | `examples/04_producer_consumer_queue.cpp` | Medium | Demonstrates a `mthread::thread_scope` producer/consumer pipeline over bounded `queue<job_item>::create()` with shared `deadline`, `guarded<int>`, move-only payloads, and `close()` draining. |
+| `examples/05_manager_and_channels.cpp` | Medium | Demonstrates split channels (`spsc_queue`, `oneshot`, `watch`) and `mthread.manager` M1–M2 (`task_class`, `run_blocking()`, `wait_idle()`, `shutdown_in()`). |
 
 ### Tier 6 — Planning, Governance, Formatting & Repo Hygiene
 
@@ -247,18 +272,20 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
   mthread.core (mthread::core)
    ├── mthread.sync (mthread::sync)
    ├── mthread.exec (mthread::exec)
-   └── mthread.diag (mthread::diag, optional)
+   ├── mthread.memory (mthread::memory, optional)
+   ├── mthread.diag (mthread::diag, optional)
+   └── mthread.manager (mthread::manager, optional leaf; imports public modules only)
         └── re-exported by umbrella `mthread` (mthread::mthread)
 
 [Planned Sub-Modules & Extensions (see plan/architecture.md & plan/roadmap.md)]
   mthread.core
-   ├── mthread.diag      (extensions: stacktrace v0.2.0; deadlock & metrics v0.8.0)
-   ├── mthread.memory    (v0.3.0)
+   ├── mthread.diag      (extensions: deadlock & metrics v0.8.0)
    ├── mthread.sim       (v0.4.0)
    ├── mthread.coro      (v0.5.0)
    ├── mthread.io        (v0.6.0)
    ├── mthread.sim.io    (v0.6.0, built when MTHREAD_ENABLE_IO=ON)
-   └── mthread.par       (v0.7.0)
+   ├── mthread.par       (v0.7.0)
+   └── mthread.manager   (extensions: M4 coro v0.5.0, M5 io v0.6.0, M6 par v0.7.0, M7 diag v0.8.0)
 ```
 
 ---
@@ -281,7 +308,7 @@ Do **not** break these rules when adding or modifying code:
    - Never use `CXX_MODULE_STD`; CMake 4.5 activates `import std;` from `cxx_std_23` + `CXX_SCAN_FOR_MODULES ON`.
    - Configure every sub-module target via `mthread_configure_submodule(target_name export_name macro_prefix)`. Never hardcode `STATIC` or `SHARED`; annotate exported symbols with the target's `MTHREAD_<MOD>_API` macro (`macros.hpp` keeps active-target macros only; add future ones when their targets land).
    - Include generated output roots (`${MTHREAD_GENERATED_INCLUDE_DIR}`, `${MTHREAD_GENERATED_SRC_DIR}`) in `FILE_SET` `BASE_DIRS` for CMake 4.5 and `install(EXPORT ...)` compatibility.
-   - Keep an exported ABI symbol in every module implementation `.cpp` unit (`time_abi_version()`, `fn_abi_version()`, `sync_abi_version()`, `exec_abi_version()`, `diag_abi_version()`, `umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate valid import libraries without `module :private;` (which GCC 15 rejects).
+   - Keep an exported ABI symbol in every module implementation `.cpp` unit (`time_abi_version()`, `fn_abi_version()`, `sync_abi_version()`, `exec_abi_version()`, `memory_abi_version()`, `diag_abi_version()`, `manager_abi_version()`, `umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate valid import libraries without `module :private;` (which GCC 15 rejects).
    - Never hardcode Mthread's version literal outside `VERSION`.
 4. **Exception-Free Parity, RTTI Boundary & Test Hygiene:**
    - Keep `MTHREAD_NO_EXCEPTIONS` (`-fno-exceptions -fno-rtti` / `/EHs-c- /GR-`) target-scoped (`PRIVATE` on `mthread_*`, `mthread_test_no_except_parity`, and `tests/compile_fail/`), never global, so `mtest` stays unaffected.
