@@ -56,6 +56,11 @@ CUSTOM_CONFIGS: dict[str, tuple[str, ...]] = {
         "-DMTHREAD_ENABLE_DIAG=OFF",
         "-DMTHREAD_WERROR=ON",
     ),
+    "no-coro": (
+        "-DCMAKE_BUILD_TYPE=Debug",
+        "-DMTHREAD_ENABLE_CORO=OFF",
+        "-DMTHREAD_WERROR=ON",
+    ),
 }
 TSAN_PRESET = "tsan"
 

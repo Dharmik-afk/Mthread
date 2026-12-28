@@ -657,12 +657,88 @@ struct sim_scheduler_state {
     }
 };
 
+struct sim_coro_drop_thunk {
+    void (*fn)(void*, bool) noexcept {nullptr};
+    void* arg{nullptr};
+
+    inline sim_coro_drop_thunk(void (*f)(void*, bool) noexcept, void* a) noexcept : fn(f), arg(a) {}
+
+    inline ~sim_coro_drop_thunk() noexcept {
+        if (fn != nullptr) {
+            const auto f = std::exchange(fn, nullptr);
+            f(arg, true);
+        }
+    }
+
+    sim_coro_drop_thunk(const sim_coro_drop_thunk&) = delete;
+    sim_coro_drop_thunk& operator=(const sim_coro_drop_thunk&) = delete;
+
+    inline sim_coro_drop_thunk(sim_coro_drop_thunk&& other) noexcept
+        : fn(std::exchange(other.fn, nullptr)), arg(std::exchange(other.arg, nullptr)) {}
+
+    inline sim_coro_drop_thunk& operator=(sim_coro_drop_thunk&& other) noexcept {
+        if (this != &other) {
+            if (fn != nullptr) {
+                const auto f = std::exchange(fn, nullptr);
+                f(arg, true);
+            }
+            fn = std::exchange(other.fn, nullptr);
+            arg = std::exchange(other.arg, nullptr);
+        }
+        return *this;
+    }
+
+    inline void operator()() noexcept {
+        if (fn != nullptr) {
+            const auto f = std::exchange(fn, nullptr);
+            f(arg, false);
+        }
+    }
+};
+
+[[nodiscard]] inline result<void> enqueue_sim_coro_thunk(sim_scheduler_state& sched_st,
+                                                         priority prio, time_point when,
+                                                         void (*fn)(void*, bool) noexcept,
+                                                         void* arg) noexcept {
+    if (sched_st.phase != sim_phase::open) {
+        return fail(errc::closed);
+    }
+#if !MTHREAD_NO_EXCEPTIONS
+    try {
+        auto task_sh = std::make_shared<sim_task_shared<void>>();
+        task_sh->id = sched_st.next_task_id++;
+        fn::unique_fn<bool() noexcept> run_once{
+            [task_sh, thunk = sim_coro_drop_thunk{fn, arg}]() mutable noexcept {
+                thunk();
+                task_sh->finish_void();
+                return false;
+            }};
+        sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once));
+        return ok();
+    } catch (...) {
+        return fail(errc::resource_exhausted);
+    }
+#else
+    auto task_sh = std::make_shared<sim_task_shared<void>>();
+    task_sh->id = sched_st.next_task_id++;
+    fn::unique_fn<bool() noexcept> run_once{
+        [task_sh, thunk = sim_coro_drop_thunk{fn, arg}]() mutable noexcept {
+            thunk();
+            task_sh->finish_void();
+            return false;
+        }};
+    sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once));
+    return ok();
+#endif
+}
+
 } // namespace mthread::sim_detail
 
 export namespace mthread {
 
 template <typename T> class sim_task {
     friend class sim_scheduler;
+    friend class sim_manager;
 
     inline sim_task(std::shared_ptr<sim_detail::sim_task_shared<T>> shared,
                     std::weak_ptr<sim_detail::sim_scheduler_state> sched) noexcept
@@ -927,8 +1003,15 @@ public:
     }
 
     template <typename Fn, typename... Args>
-        requires sim_detail::sim_invocable<Fn, Args...>
+        requires(!std::same_as<std::remove_cvref_t<Fn>, priority>) &&
+                sim_detail::sim_invocable<Fn, Args...>
     [[nodiscard]] result<void> post(Fn&& fn, Args&&... args) {
+        return post(priority::normal, std::forward<Fn>(fn), std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
+        requires sim_detail::sim_invocable<Fn, Args...>
+    [[nodiscard]] result<void> post(priority prio, Fn&& fn, Args&&... args) {
         static_assert(std::is_void_v<typename sim_detail::lazy_sim_return<Fn, Args...>::raw_type>,
                       "sim_scheduler::post requires a callable returning void");
         MTHREAD_REQUIRE(state_ != nullptr);
@@ -944,8 +1027,31 @@ public:
                 sim_detail::execute_sim_task<void>(shared, f, a);
                 return false;
             }};
-        state_->enqueue(priority::normal, state_->clk.now(), duration::zero(), false, shared,
+        state_->enqueue(prio, state_->clk.now(), duration::zero(), false, shared,
                         std::move(run_once));
+        return ok();
+    }
+
+    // Fire-and-forget scheduled post (no sim_task handle returned so discarding never cancels).
+    template <typename Fn, typename... Args>
+        requires sim_detail::sim_invocable<Fn, Args...>
+    [[nodiscard]] result<void> post_at(time_point when, priority prio, Fn&& fn, Args&&... args) {
+        static_assert(std::is_void_v<typename sim_detail::lazy_sim_return<Fn, Args...>::raw_type>,
+                      "sim_scheduler::post_at requires a callable returning void");
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (state_->phase != sim_detail::sim_phase::open) {
+            return fail(errc::closed);
+        }
+        auto shared = std::make_shared<sim_detail::sim_task_shared<void>>();
+        shared->id = state_->next_task_id++;
+        auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
+        auto bound_args = std::make_tuple(std::forward<Args>(args)...);
+        fn::unique_fn<bool() noexcept> run_once{
+            [shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
+                sim_detail::execute_sim_task<void>(shared, f, a);
+                return false;
+            }};
+        state_->enqueue(prio, when, duration::zero(), false, shared, std::move(run_once));
         return ok();
     }
 
@@ -1090,6 +1196,8 @@ public:
     }
 
 private:
+    friend class sim_manager;
+
     std::shared_ptr<sim_detail::sim_scheduler_state> state_;
 };
 

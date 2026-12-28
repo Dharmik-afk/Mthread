@@ -21,7 +21,10 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MANAGER_DIR = ROOT / "src" / "mthread" / "manager"
-SIM_MANAGER_FILE = ROOT / "src" / "mthread" / "sim" / "manager.cppm"
+SIM_MANAGER_FILES = (
+    ROOT / "src" / "mthread" / "sim" / "sim.cppm.in",
+    ROOT / "src" / "mthread" / "sim" / "manager.cppm",
+)
 
 ALLOWED_PUBLIC_MODULES = {
     "std",
@@ -107,10 +110,13 @@ def main() -> int:
         return 2
 
     files = sorted(
-        p for p in MANAGER_DIR.iterdir() if p.is_file() and p.suffix in {".cppm", ".cpp"}
+        p
+        for p in MANAGER_DIR.iterdir()
+        if p.is_file() and (p.suffix in {".cppm", ".cpp"} or p.name.endswith(".cppm.in"))
     )
-    if SIM_MANAGER_FILE.is_file():
-        files.append(SIM_MANAGER_FILE)
+    for sim_file in SIM_MANAGER_FILES:
+        if sim_file.is_file():
+            files.append(sim_file)
     if not files:
         print(f"ERROR: no source files found in {MANAGER_DIR.relative_to(ROOT)}", file=sys.stderr)
         return 2

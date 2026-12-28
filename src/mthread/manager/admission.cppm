@@ -43,19 +43,21 @@ private:
 
 namespace mthread::manager_detail {
 
-[[nodiscard]] inline result<limit_guard> acquire_class_permit(manager_state& state,
-                                                              const std::shared_ptr<limit>& sem,
-                                                              std::uint64_t cls_id, deadline d,
-                                                              bool try_only, bool in_worker) {
+[[nodiscard]] inline result<limit_guard>
+acquire_class_permit(manager_state& state, const std::shared_ptr<limit>& sem, std::uint64_t cls_id,
+                     deadline d, bool try_only, bool in_worker, const stop_token& caller_tok = {}) {
     if (!sem || cls_id == 0 || cls_id != state.owner_id) {
         return fail(errc::misuse);
     }
     if (!try_only && in_worker) {
         return fail(errc::misuse);
     }
+    if (!try_only && (caller_tok.requested() || state.root_stop.stop_requested())) {
+        return fail(errc::cancelled);
+    }
     const bool is_open = state.counts.with(
         [](const tracking_counts& c) { return c.phase == lifecycle_phase::open; });
-    if (!is_open) {
+    if (!is_open || state.close_stop.stop_requested()) {
         return fail(errc::closed);
     }
     if (try_only) {
@@ -65,7 +67,27 @@ namespace mthread::manager_detail {
         }
         return ok(std::move(*g));
     }
-    return sem->hold_in(d, state.root_stop.token());
+
+    stop_source merged;
+    merged.link(state.root_stop.token());
+    merged.link(state.close_stop.token());
+    if (caller_tok.valid()) {
+        merged.link(caller_tok);
+    }
+    auto res = sem->hold_in(d, merged.token());
+    if (!res) {
+        // Strict failure precedence: cancelled > closed > timed_out.
+        if (caller_tok.requested() || state.root_stop.stop_requested()) {
+            return fail(errc::cancelled);
+        }
+        const bool still_open = state.counts.with(
+            [](const tracking_counts& c) { return c.phase == lifecycle_phase::open; });
+        if (!still_open || state.close_stop.stop_requested()) {
+            return fail(errc::closed);
+        }
+        return fail(res.error());
+    }
+    return res;
 }
 
 template <typename Fn, typename... Args>

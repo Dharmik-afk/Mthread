@@ -13,6 +13,13 @@ mthread_add_example(mthread_example_queue 04_producer_consumer_queue.cpp)
 if(MTHREAD_ENABLE_MANAGER)
     mthread_add_example(mthread_example_manager 05_manager_and_channels.cpp)
 endif()
+if(MTHREAD_ENABLE_CORO)
+    mthread_add_example(mthread_example_coro 07_coroutines_and_scopes.cpp)
+    target_compile_definitions(mthread_example_coro PRIVATE
+        "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
+        "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
+    )
+endif()
 if(MTHREAD_ENABLE_SIM)
     mthread_add_example(mthread_example_sim 06_deterministic_sim.cpp)
     target_compile_definitions(mthread_example_sim PRIVATE

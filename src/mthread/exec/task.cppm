@@ -24,9 +24,28 @@ enum class task_state : std::uint8_t {
 }
 
 template <typename T> class task;
+template <typename T> class task_completer;
 template <typename R> class scoped_task;
 class task_scope;
 class worker_pool;
+
+// Intrusive zero-allocation completion waiter node for awaiter/coroutine frames.
+// Must remain alive and belong to at most one task until unregistered or fired.
+struct task_waiter {
+    using callback_t = void (*)(task_waiter*) noexcept;
+
+    callback_t on_done{nullptr};
+    void* ctx{nullptr};
+    task_waiter* prev{nullptr};
+    task_waiter* next{nullptr};
+    bool registered{false};
+
+    inline task_waiter() noexcept = default;
+    task_waiter(const task_waiter&) = delete;
+    task_waiter& operator=(const task_waiter&) = delete;
+    task_waiter(task_waiter&&) = delete;
+    task_waiter& operator=(task_waiter&&) = delete;
+};
 
 } // namespace mthread
 
@@ -91,8 +110,13 @@ struct task_shared_base {
     std::thread::id running_thread{};
     os::os_thread owned_thread{};
     std::weak_ptr<scope_state> scope_ref{};
+    task_waiter* waiter_head{nullptr};
+    task_waiter* waiter_tail{nullptr};
+    task_waiter* running_waiter{nullptr};
+    std::thread::id waiter_runner_thread{};
     bool is_repeating{false};
     bool value_consumed{false};
+    bool detach_on_release{false};
     error err{};
 
     task_shared_base() = default;
@@ -104,10 +128,16 @@ struct task_shared_base {
     task_shared_base& operator=(task_shared_base&&) = delete;
 
     [[nodiscard]] MTHREAD_EXEC_API task_state snapshot_state() noexcept;
+    [[nodiscard]] MTHREAD_EXEC_API bool begin_from_pending() noexcept;
+    [[nodiscard]] MTHREAD_EXEC_API bool register_done_waiter(task_waiter& node) noexcept;
+    MTHREAD_EXEC_API void unregister_done_waiter(task_waiter& node) noexcept;
+    MTHREAD_EXEC_API void notify_done_waiters() noexcept;
     MTHREAD_EXEC_API void request_stop() noexcept;
     MTHREAD_EXEC_API void stop_and_wait_on_release() noexcept;
+    MTHREAD_EXEC_API void release_nonblocking() noexcept;
     MTHREAD_EXEC_API void finish_void() noexcept;
     MTHREAD_EXEC_API void finish_error(error e) noexcept;
+    MTHREAD_EXEC_API void finish_value_notify() noexcept;
 };
 
 template <typename T> struct task_shared final : task_shared_base {
@@ -115,6 +145,38 @@ template <typename T> struct task_shared final : task_shared_base {
 };
 
 template <> struct task_shared<void> final : task_shared_base {};
+
+template <typename T>
+[[nodiscard]] result<T> consume_final_task_locked(const std::shared_ptr<task_shared<T>>& s) {
+    if (s->value_consumed) {
+        return fail(errc::misuse);
+    }
+    s->value_consumed = true;
+    if (s->state == task_state::cancelled) {
+        return fail(errc::cancelled);
+    }
+    if (s->state == task_state::failed) {
+        return fail(s->err);
+    }
+    if constexpr (std::is_void_v<T>) {
+        return ok();
+    } else {
+        if (!s->value.has_value()) {
+            return fail(errc::misuse);
+        }
+        return ok(std::move(*s->value));
+    }
+}
+
+template <typename T>
+[[nodiscard]] result<T> try_consume_task(const std::shared_ptr<task_shared<T>>& s) {
+    MTHREAD_REQUIRE(s != nullptr);
+    std::unique_lock lk(s->mtx);
+    if (!is_final(s->state)) {
+        return fail(errc::would_block);
+    }
+    return consume_final_task_locked(s);
+}
 
 template <typename T>
 [[nodiscard]] result<T> wait_and_consume_task(const std::shared_ptr<task_shared<T>>& s, deadline d,
@@ -130,24 +192,7 @@ template <typename T>
         if (!waited) {
             return fail(waited.error());
         }
-        if (s->value_consumed) {
-            return fail(errc::misuse);
-        }
-        s->value_consumed = true;
-        if (s->state == task_state::cancelled) {
-            return fail(errc::cancelled);
-        }
-        if (s->state == task_state::failed) {
-            return fail(s->err);
-        }
-        if constexpr (std::is_void_v<T>) {
-            return ok();
-        } else {
-            if (!s->value.has_value()) {
-                return fail(errc::misuse);
-            }
-            return ok(std::move(*s->value));
-        }
+        return consume_final_task_locked(s);
     }
 }
 
@@ -220,7 +265,7 @@ void execute_task_body(const std::shared_ptr<task_shared<T>>& shared, Fn& fn,
                     shared->state = task_state::completed;
                     shared->running_thread = {};
                 }
-                shared->cv.notify_all();
+                shared->finish_value_notify();
             }
         }
 #if !MTHREAD_NO_EXCEPTIONS
@@ -319,6 +364,32 @@ public:
         return exec::wait_and_consume_task(shared_, d, st);
     }
 
+    // Non-blocking consume: returns errc::would_block while not final; otherwise consumes once.
+    [[nodiscard]] inline result<T> try_get() {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return exec::try_consume_task(shared_);
+    }
+
+    // Returns false without invoking node.on_done if this task is already in a final state.
+    [[nodiscard]] inline bool register_waiter(task_waiter& node) noexcept {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return shared_->register_done_waiter(node);
+    }
+
+    inline void unregister_waiter(task_waiter& node) noexcept {
+        if (shared_) {
+            shared_->unregister_done_waiter(node);
+        }
+    }
+
+    // Non-blocking stop + detach for coroutine awaiters destroyed before task completion.
+    inline void cancel_and_detach() noexcept {
+        if (shared_) {
+            auto s = std::move(shared_);
+            s->release_nonblocking();
+        }
+    }
+
     // Constructs an already-failed task (useful for policy layers and short-circuit paths).
     [[nodiscard]] static inline task<T> failed(error err) {
         MTHREAD_REQUIRE(err.is_error());
@@ -329,6 +400,9 @@ public:
 
 private:
     friend class worker_pool;
+    friend class task_completer<T>;
+
+    template <typename U> friend std::pair<task<U>, task_completer<U>> make_task_pair();
 
     template <typename Fn, typename... Args>
         requires exec::task_invocable<Fn, Args...> &&
@@ -341,6 +415,118 @@ private:
 
     std::shared_ptr<exec::task_shared<T>> shared_;
 };
+
+// Move-only non-virtual async completion bridge producing a public task<T>.
+// Double-call rule: FIRST CALL WINS; subsequent set_* calls are no-ops.
+// Dropping an unfulfilled task_completer<T> completes the task with errc::cancelled so awaiters
+// never hang. Tasks created via make_task_pair() detach on handle drop (non-blocking cancel).
+template <typename T = void> class task_completer {
+public:
+    inline task_completer() noexcept = default;
+
+    inline ~task_completer() noexcept {
+        if (shared_) {
+            shared_->finish_error(errc::cancelled);
+        }
+    }
+
+    task_completer(const task_completer&) = delete;
+    task_completer& operator=(const task_completer&) = delete;
+
+    inline task_completer(task_completer&&) noexcept = default;
+
+    inline task_completer& operator=(task_completer&& other) noexcept {
+        if (this != &other) {
+            if (shared_) {
+                shared_->finish_error(errc::cancelled);
+            }
+            shared_ = std::move(other.shared_);
+        }
+        return *this;
+    }
+
+    [[nodiscard]] inline bool valid() const noexcept { return shared_ != nullptr; }
+
+    [[nodiscard]] inline stop_token token() const noexcept {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return shared_->stop_src.token();
+    }
+
+    // Transitions pending -> running; returns false if the paired task was cancelled while pending.
+    [[nodiscard]] inline bool begin() noexcept {
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        return shared_->begin_from_pending();
+    }
+
+    inline void set_error(error err) noexcept {
+        if (!shared_) {
+            return;
+        }
+        MTHREAD_REQUIRE(err.is_error());
+        auto s = std::move(shared_);
+        s->finish_error(err);
+    }
+
+    inline void set_value() noexcept
+        requires std::is_void_v<T>
+    {
+        if (!shared_) {
+            return;
+        }
+        auto s = std::move(shared_);
+        s->finish_void();
+    }
+
+    template <typename U = T>
+        requires(!std::is_void_v<T>) && std::constructible_from<T, U&&>
+    inline void set_value(U&& value) noexcept {
+        if (!shared_) {
+            return;
+        }
+        auto s = std::move(shared_);
+        bool notify = false;
+        {
+            std::scoped_lock lk(s->mtx);
+            if (!is_final(s->state)) {
+                s->value.emplace(std::forward<U>(value));
+                s->state = task_state::completed;
+                s->running_thread = {};
+                notify = true;
+            }
+        }
+        if (notify) {
+            s->finish_value_notify();
+        }
+    }
+
+    inline void set_result(result<T> res) noexcept {
+        if (!res) {
+            set_error(res.error());
+            return;
+        }
+        if constexpr (std::is_void_v<T>) {
+            set_value();
+        } else {
+            set_value(std::move(*res));
+        }
+    }
+
+private:
+    template <typename U> friend std::pair<task<U>, task_completer<U>> make_task_pair();
+
+    explicit inline task_completer(std::shared_ptr<exec::task_shared<T>> shared) noexcept
+        : shared_(std::move(shared)) {}
+
+    std::shared_ptr<exec::task_shared<T>> shared_;
+};
+
+template <typename T = void>
+[[nodiscard]] inline std::pair<task<T>, task_completer<T>> make_task_pair() {
+    auto shared = std::make_shared<exec::task_shared<T>>();
+    shared->state = task_state::pending;
+    shared->detach_on_release = true;
+    return {task<T>{shared}, task_completer<T>{std::move(shared)}};
+}
 
 // Starts `fn(args...)` (or `fn(stop_token, args...)` if `fn` accepts a `stop_token`)
 // on its own dedicated thread.

@@ -252,8 +252,15 @@ public:
     }
 
     template <typename Fn, typename... Args>
-        requires exec::task_invocable<Fn, Args...>
+        requires(!std::same_as<std::remove_cvref_t<Fn>, priority>) &&
+                exec::task_invocable<Fn, Args...>
     [[nodiscard]] result<void> post(Fn&& fn, Args&&... args) {
+        return post(priority::normal, std::forward<Fn>(fn), std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
+        requires exec::task_invocable<Fn, Args...>
+    [[nodiscard]] result<void> post(priority prio, Fn&& fn, Args&&... args) {
         static_assert(std::is_void_v<exec::task_raw_return_t<Fn, Args...>>,
                       "worker_pool::post requires a callable returning void");
         MTHREAD_REQUIRE(shared_ != nullptr);
@@ -273,8 +280,38 @@ public:
                 return false;
             }};
 
-        return exec::enqueue_ready(shared_, priority::normal, clock::now(), t_shared,
-                                   std::move(run_once));
+        return exec::enqueue_ready(shared_, prio, clock::now(), t_shared, std::move(run_once));
+    }
+
+    // Fire-and-forget scheduled post: unlike run_at(), no task handle is returned, so callers do
+    // not cancel the timer by discarding a handle. Used by coroutine timers (coro_scheduler).
+    template <typename Fn, typename... Args>
+        requires exec::task_invocable<Fn, Args...>
+    [[nodiscard]] result<void> post_at(time_point when, priority prio, Fn&& fn, Args&&... args) {
+        static_assert(std::is_void_v<exec::task_raw_return_t<Fn, Args...>>,
+                      "worker_pool::post_at requires a callable returning void");
+        MTHREAD_REQUIRE(shared_ != nullptr);
+        if (!exec::is_pool_open(*shared_)) {
+            return fail(exec::pool_closed_error(*shared_));
+        }
+        const auto now = clock::now();
+        if (when <= now) {
+            return post(prio, std::forward<Fn>(fn), std::forward<Args>(args)...);
+        }
+
+        auto t_shared = std::make_shared<exec::task_shared<void>>();
+        t_shared->state = task_state::pending;
+
+        auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
+        auto bound_args = std::make_tuple(std::forward<Args>(args)...);
+
+        fn::unique_fn<bool() noexcept> run_once{
+            [t_shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
+                exec::execute_task_body<void>(t_shared, f, a);
+                return false;
+            }};
+
+        return exec::enqueue_scheduled(shared_, when, now, t_shared, std::move(run_once));
     }
 
     // Runs a structured scope on this pool's workers. Returns `errc::misuse` if called from one of

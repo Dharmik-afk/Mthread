@@ -58,6 +58,20 @@ TLA_SPECS: dict[str, TlaSpec] = {
         # Single-shot handshake terminates once wState = "done" and workReady = TRUE.
         disable_deadlock=True,
     ),
+    "async_scope_teardown": TlaSpec(
+        name="async_scope_teardown",
+        path=SPECS_DIR / "async_scope_teardown.tla",
+        specification="Spec",
+        invariants=(
+            "TypeOK",
+            "ActiveCountExact",
+            "NoLeakedFrames",
+            "NoUseAfterDestroy",
+            "CancelPropagates",
+        ),
+        # Terminating protocol: stops once mgrPhase = "stopped" and all frames destroyed.
+        disable_deadlock=True,
+    ),
 }
 
 @dataclasses.dataclass(frozen=True)
@@ -99,6 +113,15 @@ def render_tlc_config(spec: TlaSpec, *, max_items: int, max_thieves: int) -> str
                 "CONSTANTS",
                 f"    MaxItems = {max_items}",
                 f"    MaxThieves = {max_thieves}",
+            ]
+        )
+    elif spec.name == "async_scope_teardown":
+        lines.extend(
+            [
+                "",
+                "CONSTANTS",
+                "    MaxScopes = 2",
+                "    MaxTasks = 2",
             ]
         )
     lines.extend(["", "INVARIANTS"])

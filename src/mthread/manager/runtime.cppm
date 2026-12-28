@@ -7,11 +7,17 @@ import std;
 import mthread.core;
 import mthread.sync;
 import mthread.exec;
+#if MTHREAD_ENABLE_CORO
+import mthread.coro;
+#endif
 import :topology;
 import :options;
 import :tracking;
 import :admission;
 import :shutdown;
+#if MTHREAD_ENABLE_CORO
+import :coro;
+#endif
 
 export namespace mthread {
 
@@ -29,9 +35,34 @@ class manager {
         return {c, hw};
     }
 
+    struct init_plan {
+        std::size_t compute_count;
+        pool_options compute_opts;
+        pool_options blocking_opts;
+    };
+
+    [[nodiscard]] static inline init_plan build_init_plan(const manager_options& opts) noexcept {
+        const auto [compute_count, hw] = resolved_compute_count(opts);
+        const auto [comp_opts, block_opts] = resolve_topology_options(opts, hw);
+        return init_plan{
+            .compute_count = compute_count,
+            .compute_opts = comp_opts,
+            .blocking_opts = block_opts,
+        };
+    }
+
+    inline manager(const manager_options& opts, init_plan plan)
+        : state_(std::make_shared<manager_detail::manager_state>(
+              manager_detail::next_manager_owner_id())),
+          compute_(plan.compute_count, plan.compute_opts) {
+        if (opts.blocking_threads > 0) {
+            blocking_.emplace(opts.blocking_threads, plan.blocking_opts);
+        }
+    }
+
     template <typename Fn, typename... Args>
-    [[nodiscard]] auto admit_and_run(const task_class& cls, deadline d, bool try_only, Fn&& fn,
-                                     Args&&... args)
+    [[nodiscard]] auto admit_and_run(const task_class& cls, deadline d, bool try_only,
+                                     const stop_token& caller_tok, Fn&& fn, Args&&... args)
         -> result<task<typename manager_detail::invoke_meta<Fn, Args...>::value_type>> {
         static_assert(
             !std::is_reference_v<typename manager_detail::invoke_meta<Fn, Args...>::raw_type>,
@@ -39,14 +70,13 @@ class manager {
         MTHREAD_REQUIRE(state_ != nullptr);
         auto permit = manager_detail::acquire_class_permit(
             *state_, cls.sem_, cls.owner_id_, d, try_only,
-            manager_detail::in_any_worker(compute_, blocking_));
+            manager_detail::in_any_worker(compute_, blocking_), caller_tok);
         if (!permit) {
             return fail(permit.error());
         }
         if (!state_->try_enter_submit()) {
-            // If manager::stop() cancelled the holder and released the permit while we waited,
-            // report errc::cancelled consistently instead of errc::closed.
-            if (!try_only && state_->root_stop.stop_requested()) {
+            // Strict precedence: cancelled > closed.
+            if (!try_only && (caller_tok.requested() || state_->root_stop.stop_requested())) {
                 return fail(errc::cancelled);
             }
             return fail(errc::closed);
@@ -59,16 +89,7 @@ class manager {
 public:
     inline manager() : manager(manager_options{}) {}
 
-    explicit inline manager(manager_options opts)
-        : state_(std::make_shared<manager_detail::manager_state>(
-              manager_detail::next_manager_owner_id())),
-          compute_(resolved_compute_count(opts).first,
-                   resolve_topology_options(opts, resolved_compute_count(opts).second).first) {
-        if (opts.blocking_threads > 0) {
-            const auto hw = resolved_compute_count(opts).second;
-            blocking_.emplace(opts.blocking_threads, resolve_topology_options(opts, hw).second);
-        }
-    }
+    explicit inline manager(manager_options opts) : manager(opts, build_init_plan(opts)) {}
 
     // Move-in pool adoption (Decision #18): the manager owns shutdown.
     explicit inline manager(worker_pool&& adopted)
@@ -195,12 +216,13 @@ public:
 
     // Admission-controlled submission (M2): blocks at submit time until a permit is available.
     template <typename Fn, typename... Args>
-        requires manager_detail::manager_invocable<Fn, Args...> &&
-                 (std::is_void_v<typename manager_detail::invoke_meta<Fn, Args...>::value_type> ||
-                  std::move_constructible<
-                      typename manager_detail::invoke_meta<Fn, Args...>::value_type>)
+        requires(!std::same_as<std::remove_cvref_t<Fn>, stop_token>) &&
+                manager_detail::manager_invocable<Fn, Args...> &&
+                (std::is_void_v<typename manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                 std::move_constructible<
+                     typename manager_detail::invoke_meta<Fn, Args...>::value_type>)
     [[nodiscard]] auto run(const task_class& cls, Fn&& fn, Args&&... args) {
-        return admit_and_run(cls, deadline::never(), false, std::forward<Fn>(fn),
+        return admit_and_run(cls, deadline::never(), false, {}, std::forward<Fn>(fn),
                              std::forward<Args>(args)...);
     }
 
@@ -209,8 +231,29 @@ public:
                  (std::is_void_v<typename manager_detail::invoke_meta<Fn, Args...>::value_type> ||
                   std::move_constructible<
                       typename manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run(const task_class& cls, const stop_token& tok, Fn&& fn, Args&&... args) {
+        return admit_and_run(cls, deadline::never(), false, tok, std::forward<Fn>(fn),
+                             std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
+        requires(!std::same_as<std::remove_cvref_t<Fn>, stop_token>) &&
+                manager_detail::manager_invocable<Fn, Args...> &&
+                (std::is_void_v<typename manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                 std::move_constructible<
+                     typename manager_detail::invoke_meta<Fn, Args...>::value_type>)
     [[nodiscard]] auto run_in(deadline d, const task_class& cls, Fn&& fn, Args&&... args) {
-        return admit_and_run(cls, d, false, std::forward<Fn>(fn), std::forward<Args>(args)...);
+        return admit_and_run(cls, d, false, {}, std::forward<Fn>(fn), std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
+        requires manager_detail::manager_invocable<Fn, Args...> &&
+                 (std::is_void_v<typename manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run_in(deadline d, const task_class& cls, const stop_token& tok, Fn&& fn,
+                              Args&&... args) {
+        return admit_and_run(cls, d, false, tok, std::forward<Fn>(fn), std::forward<Args>(args)...);
     }
 
     template <typename Fn, typename... Args>
@@ -219,7 +262,7 @@ public:
                   std::move_constructible<
                       typename manager_detail::invoke_meta<Fn, Args...>::value_type>)
     [[nodiscard]] auto try_run(const task_class& cls, Fn&& fn, Args&&... args) {
-        return admit_and_run(cls, deadline::never(), true, std::forward<Fn>(fn),
+        return admit_and_run(cls, deadline::never(), true, {}, std::forward<Fn>(fn),
                              std::forward<Args>(args)...);
     }
 
@@ -375,6 +418,31 @@ public:
         MTHREAD_REQUIRE(state_ != nullptr);
         return manager_detail::shutdown_manager_in(*state_, compute_, blocking_, d);
     }
+
+#if MTHREAD_ENABLE_CORO
+    // M4 Coroutine Runtime (additive, Manual-Equivalence compliant).
+    template <typename T> [[nodiscard]] task<T> run(co_task<T> task) {
+        return run(priority::normal, std::move(task));
+    }
+
+    template <typename T> [[nodiscard]] task<T> run(priority prio, co_task<T> task) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return manager_detail::make_manager_coro_task(state_, compute_, prio, std::move(task));
+    }
+
+    [[nodiscard]] inline ::mthread::strand strand() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return manager_detail::make_manager_strand(compute_);
+    }
+
+    // Returns an async_scope linked to token(); pre-closed if shutdown has already begun.
+    // Note: scope coroutines are NOT counted in in_flight()/wait_idle(), but close()/stop()/
+    // shutdown_in() always drain or cancel-and-join live scopes before pools stop.
+    [[nodiscard]] inline ::mthread::async_scope async_scope() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return manager_detail::make_manager_async_scope(state_, compute_);
+    }
+#endif
 
 private:
     std::shared_ptr<manager_detail::manager_state> state_;

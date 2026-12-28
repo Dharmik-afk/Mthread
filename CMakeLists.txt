@@ -52,6 +52,11 @@ if(MTHREAD_ENABLE_MEMORY)
 else()
     set(MTHREAD_MEMORY_EXPORTS "// mthread.memory disabled (MTHREAD_ENABLE_MEMORY=OFF)")
 endif()
+if(MTHREAD_ENABLE_CORO)
+    set(MTHREAD_CORO_EXPORTS "export import mthread.coro;")
+else()
+    set(MTHREAD_CORO_EXPORTS "// mthread.coro disabled (MTHREAD_ENABLE_CORO=OFF)")
+endif()
 if(MTHREAD_ENABLE_SIM)
     set(MTHREAD_SIM_EXPORTS "export import mthread.sim;")
 else()
@@ -307,8 +312,42 @@ if(MTHREAD_ENABLE_MEMORY)
     list(APPEND _mthread_install_targets mthread_memory)
 endif()
 
+# --- mthread.coro (optional coroutines, async sync, strands & combinators) ---
+if(MTHREAD_ENABLE_CORO)
+    add_library(mthread_coro)
+    add_library(mthread::coro ALIAS mthread_coro)
+
+    target_sources(mthread_coro
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS src
+            FILES
+                src/mthread/coro/coro.cppm
+                src/mthread/coro/co_task.cppm
+                src/mthread/coro/async_scope.cppm
+                src/mthread/coro/sync_wait.cppm
+                src/mthread/coro/stream.cppm
+                src/mthread/coro/async_lock.cppm
+                src/mthread/coro/async_limit.cppm
+                src/mthread/coro/async_event.cppm
+                src/mthread/coro/strand.cppm
+                src/mthread/coro/combinators.cppm
+        PRIVATE
+            src/mthread/coro/coro.cpp
+            src/mthread/coro/coro_timer.cpp
+    )
+    target_link_libraries(mthread_coro PUBLIC mthread::core mthread::exec)
+    mthread_configure_submodule(mthread_coro coro MTHREAD_CORO)
+    list(APPEND _mthread_install_targets mthread_coro)
+endif()
+
 # --- mthread.sim (optional deterministic simulation module) ---
 if(MTHREAD_ENABLE_SIM)
+    if(MTHREAD_ENABLE_CORO)
+        set(MTHREAD_SIM_CORO_EXPORTS "export import mthread.coro;")
+    else()
+        set(MTHREAD_SIM_CORO_EXPORTS "// mthread.coro disabled (MTHREAD_ENABLE_CORO=OFF)")
+    endif()
     if(MTHREAD_ENABLE_MANAGER)
         set(MTHREAD_SIM_MANAGER_EXPORTS "export import :manager;")
     else()
@@ -343,6 +382,12 @@ if(MTHREAD_ENABLE_SIM)
             src/mthread/sim/sim.cpp
     )
     target_link_libraries(mthread_sim PUBLIC mthread::core mthread::time mthread::fn mthread::exec)
+    if(MTHREAD_ENABLE_CORO)
+        target_link_libraries(mthread_sim PUBLIC mthread::coro)
+    endif()
+    target_compile_definitions(mthread_sim PUBLIC
+        "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
+    )
     mthread_configure_submodule(mthread_sim sim MTHREAD_SIM)
     list(APPEND _mthread_install_targets mthread_sim)
 endif()
@@ -381,25 +426,49 @@ endif()
 
 # --- mthread.manager (optional leaf runtime policy layer; public modules only) ---
 if(MTHREAD_ENABLE_MANAGER)
+    if(MTHREAD_ENABLE_CORO)
+        set(MTHREAD_MANAGER_CORO_EXPORTS "export import :coro;")
+    else()
+        set(MTHREAD_MANAGER_CORO_EXPORTS "// mthread.manager:coro disabled (MTHREAD_ENABLE_CORO=OFF)")
+    endif()
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/mthread/manager/manager.cppm.in"
+        "${MTHREAD_GENERATED_SRC_DIR}/mthread/manager/manager.cppm"
+        @ONLY
+    )
+
+    set(_mthread_manager_modules
+        "${MTHREAD_GENERATED_SRC_DIR}/mthread/manager/manager.cppm"
+        src/mthread/manager/topology.cppm
+        src/mthread/manager/options.cppm
+        src/mthread/manager/tracking.cppm
+        src/mthread/manager/admission.cppm
+        src/mthread/manager/shutdown.cppm
+        src/mthread/manager/runtime.cppm
+    )
+    if(MTHREAD_ENABLE_CORO)
+        list(APPEND _mthread_manager_modules src/mthread/manager/coro.cppm)
+    endif()
+
     add_library(mthread_manager)
     add_library(mthread::manager ALIAS mthread_manager)
 
     target_sources(mthread_manager
         PUBLIC
             FILE_SET CXX_MODULES
-            BASE_DIRS src
+            BASE_DIRS src "${MTHREAD_GENERATED_SRC_DIR}"
             FILES
-                src/mthread/manager/manager.cppm
-                src/mthread/manager/topology.cppm
-                src/mthread/manager/options.cppm
-                src/mthread/manager/tracking.cppm
-                src/mthread/manager/admission.cppm
-                src/mthread/manager/shutdown.cppm
-                src/mthread/manager/runtime.cppm
+                ${_mthread_manager_modules}
         PRIVATE
             src/mthread/manager/manager.cpp
     )
     target_link_libraries(mthread_manager PUBLIC mthread::core mthread::sync mthread::exec)
+    if(MTHREAD_ENABLE_CORO)
+        target_link_libraries(mthread_manager PUBLIC mthread::coro)
+    endif()
+    target_compile_definitions(mthread_manager PUBLIC
+        "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
+    )
     mthread_configure_submodule(mthread_manager manager MTHREAD_MANAGER)
     list(APPEND _mthread_install_targets mthread_manager)
 endif()
@@ -420,6 +489,9 @@ target_sources(mthread
 target_link_libraries(mthread PUBLIC mthread::core mthread::sync mthread::exec)
 if(MTHREAD_ENABLE_MEMORY)
     target_link_libraries(mthread PUBLIC mthread::memory)
+endif()
+if(MTHREAD_ENABLE_CORO)
+    target_link_libraries(mthread PUBLIC mthread::coro)
 endif()
 if(MTHREAD_ENABLE_SIM)
     target_link_libraries(mthread PUBLIC mthread::sim)

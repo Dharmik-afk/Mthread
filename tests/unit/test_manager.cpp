@@ -267,6 +267,121 @@ TEST("manager M2 supports blocking pool, topology policy partitioning, and task_
     EXPECT(held->get().has_value());
 }
 
+TEST("manager partition_cores preserves explicit per-pool affinity") {
+    const mthread::manager_options opts{
+        .compute_threads = 2,
+        .compute =
+            {
+                .affinity = mthread::affinity_policy::round_robin,
+                .affinity_offset = 1,
+                .affinity_count = 2,
+            },
+        .blocking_threads = 2,
+        .topology = mthread::topology_policy::partition_cores,
+    };
+    const auto [comp, block] = mthread::resolve_topology_options(opts, 8);
+    // Compute keeps explicit user configuration; blocking still gets partitioned.
+    EXPECT_EQ(comp.affinity, mthread::affinity_policy::round_robin);
+    EXPECT_EQ(comp.affinity_offset, std::size_t{1});
+    EXPECT_EQ(comp.affinity_count, std::size_t{2});
+    EXPECT_EQ(block.affinity, mthread::affinity_policy::round_robin);
+    EXPECT_EQ(block.affinity_offset, std::size_t{2});
+    EXPECT_EQ(block.affinity_count, std::size_t{6});
+}
+
+#if MTHREAD_ENABLE_CORO
+TEST("manager M4 supports run(co_task), priority, strand, async_scope, and deferred worker stop") {
+    auto wait_ev = [](mthread::async_event& e) -> mthread::co_task<void> {
+        co_return co_await e.await();
+    };
+    auto mgr = mthread::manager::create({.compute_threads = 2}).value();
+    auto high = mgr.run(mthread::priority::high,
+                        []() -> mthread::co_task<int> { co_return mthread::ok(42); }());
+    EXPECT_EQ(high.get().value(), 42);
+
+    // task<T>::cancel() propagates into ambient this_coro::stop_token().
+    // Pass references as parameters (avoid temporary capturing coroutine lambda UB).
+    mthread::async_event cancel_started;
+    std::atomic<bool> saw_cancel{false};
+    auto cancel_coro = [](mthread::async_event& started,
+                          std::atomic<bool>& flag) -> mthread::co_task<void> {
+        auto tok = co_await mthread::this_coro::stop_token();
+        started.set();
+        mthread::async_event never;
+        auto r = co_await never.await(tok);
+        if (!r && r.error() == mthread::errc::cancelled) {
+            flag.store(true, std::memory_order_release);
+        }
+        co_return mthread::ok();
+    };
+    auto cancellable = mgr.run(cancel_coro(cancel_started, saw_cancel));
+    EXPECT(mthread::sync_wait(wait_ev(cancel_started)).has_value());
+    cancellable.cancel();
+    EXPECT(cancellable.get().has_value());
+    EXPECT(saw_cancel.load(std::memory_order_acquire));
+
+    // strand() serializes work on compute pool.
+    auto st = mgr.strand();
+    int total = 0;
+    auto st_t = st.run([&] { total += 11; });
+    EXPECT(st_t.get().has_value());
+    EXPECT_EQ(total, 11);
+
+    // Amortized pruning across many short-lived scopes.
+    for (int i = 0; i < 32; ++i) {
+        auto tmp_sc = mgr.async_scope();
+        (void)tmp_sc;
+    }
+
+    // Worker-initiated stop() with live coroutine work defers pool stop until external stop().
+    mthread::async_event worker_started;
+    mthread::async_event let_coro_finish;
+    auto live_coro = [](mthread::async_event& started,
+                        mthread::async_event& finish_ev) -> mthread::co_task<void> {
+        auto tok = co_await mthread::this_coro::stop_token();
+        started.set();
+        (void)co_await finish_ev.await(tok);
+        co_return mthread::ok();
+    };
+    auto live = mgr.run(live_coro(worker_started, let_coro_finish));
+    EXPECT(mthread::sync_wait(wait_ev(worker_started)).has_value());
+    auto trigger = mgr.run([&] { EXPECT(mgr.stop().has_value()); });
+    EXPECT(trigger.get().has_value());
+    EXPECT(mgr.token().requested());
+    EXPECT(mgr.stop().has_value());
+    EXPECT(live.done());
+    (void)live.get();
+    EXPECT_EQ(mgr.in_flight(), std::size_t{0});
+}
+
+TEST("manager M4 concurrent async_scope() racing stop() leaves zero unjoined scopes") {
+    for (int iter = 0; iter < 5; ++iter) {
+        auto mgr = mthread::manager::create({.compute_threads = 2}).value();
+        std::atomic<bool> go{false};
+        std::thread creator([&] {
+            while (!go.load(std::memory_order_acquire)) {
+                mthread::cpu_yield();
+            }
+            for (int k = 0; k < 20; ++k) {
+                auto sc = mgr.async_scope();
+                (void)sc.run([]() -> mthread::co_task<void> {
+                    auto tok = co_await mthread::this_coro::stop_token();
+                    if (!tok.requested()) {
+                        mthread::async_event ev;
+                        (void)co_await ev.await(tok);
+                    }
+                    co_return mthread::ok();
+                }());
+            }
+        });
+        go.store(true, std::memory_order_release);
+        std::this_thread::sleep_for(1ms);
+        EXPECT(mgr.stop().has_value());
+        creator.join();
+    }
+}
+#endif
+
 SUITE_END()
 
 #else

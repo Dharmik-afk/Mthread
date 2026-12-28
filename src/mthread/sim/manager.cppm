@@ -6,6 +6,9 @@ export module mthread.sim:manager;
 import std;
 import mthread.core;
 import mthread.exec;
+#if MTHREAD_ENABLE_CORO
+import mthread.coro;
+#endif
 import :clock;
 import :faults;
 import :scheduler;
@@ -15,6 +18,7 @@ namespace mthread::sim_manager_detail {
 enum class sim_lifecycle_phase : std::uint8_t {
     open,
     closing,
+    stopping,
     closed,
 };
 
@@ -23,13 +27,46 @@ struct sim_class_state {
     std::size_t in_use{0};
 };
 
+#if MTHREAD_ENABLE_CORO
+struct sim_scope_registry {
+    bool accepting{true};
+    std::vector<async_scope_ref> scopes;
+    std::size_t next_prune_size{8};
+
+    [[nodiscard]] inline bool try_add_and_maybe_prune(async_scope_ref ref) {
+        if (!accepting) {
+            return false;
+        }
+        if (scopes.size() >= next_prune_size) {
+            std::erase_if(scopes, [](const async_scope_ref& r) { return r.expired(); });
+            next_prune_size = std::max<std::size_t>(8, scopes.size() * 2);
+        }
+        scopes.push_back(std::move(ref));
+        return true;
+    }
+
+    // Once accepting becomes false, scopes is never mutated again, so the span remains valid and
+    // zero-allocation across repeated stop()/close()/shutdown_in() calls.
+    [[nodiscard]] inline std::span<const async_scope_ref> close_and_view() noexcept {
+        accepting = false;
+        return scopes;
+    }
+};
+#endif
+
 struct sim_manager_state {
     explicit inline sim_manager_state(std::uint64_t id) noexcept : owner_id(id) {}
 
     std::uint64_t owner_id{0};
     std::size_t in_flight{0};
+#if MTHREAD_ENABLE_CORO
+    std::size_t coro_runs{0};
+    sim_scope_registry scopes{};
+    std::weak_ptr<sim_detail::sim_scheduler_state> sched_ref{};
+#endif
     sim_lifecycle_phase phase{sim_lifecycle_phase::open};
     stop_source root_stop{};
+    stop_source close_stop{};
 };
 
 [[nodiscard]] inline time_point saturating_add_now(time_point now, duration delta) noexcept {
@@ -276,7 +313,158 @@ public:
 class sim_manager {
     inline sim_manager(std::shared_ptr<sim_manager_detail::sim_manager_state> state,
                        sim_scheduler sched) noexcept
-        : state_(std::move(state)), sched_(std::move(sched)) {}
+        : state_(std::move(state)), sched_(std::move(sched)) {
+#if MTHREAD_ENABLE_CORO
+        if (state_) {
+            state_->sched_ref = sched_.state_;
+        }
+#endif
+    }
+
+#if MTHREAD_ENABLE_CORO
+    [[nodiscard]] inline coro_scheduler make_coro_scheduler() const noexcept {
+        auto sched_fn = [](void* ctx, priority prio, coro_scheduler::thunk_t fn,
+                           void* arg) noexcept -> result<void> {
+            auto* st = static_cast<sim_manager_detail::sim_manager_state*>(ctx);
+            auto sched_st = st->sched_ref.lock();
+            if (!sched_st) {
+                return fail(errc::closed);
+            }
+            return sim_detail::enqueue_sim_coro_thunk(*sched_st, prio, sched_st->clk.now(), fn,
+                                                      arg);
+        };
+        auto sched_at_fn = [](void* ctx, time_point when, priority prio, coro_scheduler::thunk_t fn,
+                              void* arg) noexcept -> result<void> {
+            auto* st = static_cast<sim_manager_detail::sim_manager_state*>(ctx);
+            auto sched_st = st->sched_ref.lock();
+            if (!sched_st) {
+                return fail(errc::closed);
+            }
+            return sim_detail::enqueue_sim_coro_thunk(*sched_st, prio, when, fn, arg);
+        };
+        auto in_fn = [](void* ctx) noexcept -> bool {
+            auto* st = static_cast<sim_manager_detail::sim_manager_state*>(ctx);
+            auto sched_st = st->sched_ref.lock();
+            return sched_st && sched_st->current_task_id != 0;
+        };
+        return coro_scheduler{
+            .ctx = state_.get(),
+            .schedule = sched_fn,
+            .schedule_at = sched_at_fn,
+            .in_scheduler = in_fn,
+        };
+    }
+
+    template <typename T> struct sim_coro_driver {
+        std::shared_ptr<sim_manager_detail::sim_manager_state> mgr_state;
+        std::shared_ptr<sim_detail::sim_task_shared<T>> task_sh;
+        stop_source merged_stop{};
+        typename co_task<T>::handle_type handle{nullptr};
+
+        static inline void
+        finish_counters(const std::shared_ptr<sim_manager_detail::sim_manager_state>& st) noexcept {
+            if (st) {
+                MTHREAD_REQUIRE(st->coro_runs > 0);
+                MTHREAD_REQUIRE(st->in_flight > 0);
+                --st->coro_runs;
+                --st->in_flight;
+            }
+        }
+
+        static inline void on_complete(void* raw) noexcept {
+            auto* self = static_cast<sim_coro_driver*>(raw);
+            auto mst = std::move(self->mgr_state);
+            auto tsh = std::move(self->task_sh);
+            auto h = std::exchange(self->handle, nullptr);
+            result<T> res = fail(errc::cancelled);
+            if (h) {
+                res = std::move(h.promise().outcome);
+                h.destroy();
+            }
+            delete self;
+            if (tsh) {
+                if (!res) {
+                    tsh->finish_error(res.error());
+                } else if constexpr (std::is_void_v<T>) {
+                    tsh->finish_void();
+                } else {
+                    tsh->value.emplace(std::move(*res));
+                    tsh->finish_void();
+                }
+            }
+            finish_counters(mst);
+        }
+
+        static inline void start_thunk(void* raw, bool dropped) noexcept {
+            auto* self = static_cast<sim_coro_driver*>(raw);
+            if (dropped || !self->task_sh || self->task_sh->cancel_requested ||
+                self->task_sh->stop_src.stop_requested()) {
+                auto mst = std::move(self->mgr_state);
+                auto tsh = std::move(self->task_sh);
+                auto h = std::exchange(self->handle, nullptr);
+                if (h) {
+                    h.destroy();
+                }
+                delete self;
+                if (tsh) {
+                    tsh->finish_cancelled();
+                }
+                finish_counters(mst);
+                return;
+            }
+            self->task_sh->state = task_state::running;
+            self->handle.resume();
+        }
+    };
+
+    [[nodiscard]] inline bool any_live_coro_work() const noexcept {
+        if (state_->coro_runs > 0) {
+            return true;
+        }
+        return std::ranges::any_of(state_->scopes.scopes,
+                                   [](const async_scope_ref& sc) { return !sc.is_idle(); });
+    }
+
+    [[nodiscard]] inline result<void>
+    pump_coro_work(std::span<const async_scope_ref> live_scopes) noexcept {
+        auto is_done = [&]() noexcept {
+            if (state_->coro_runs > 0) {
+                return false;
+            }
+            return std::ranges::all_of(live_scopes,
+                                       [](const async_scope_ref& sc) { return sc.is_idle(); });
+        };
+#if !MTHREAD_NO_EXCEPTIONS
+        try {
+            while (!is_done()) {
+                if (sched_.step_now()) {
+                    continue;
+                }
+                const auto next = sched_.next_timer_at();
+                if (!next.has_value()) {
+                    break;
+                }
+                sched_.clock().advance_to(*next);
+            }
+            return ok();
+        } catch (...) {
+            return fail(errc::resource_exhausted);
+        }
+#else
+        while (!is_done()) {
+            if (sched_.step_now()) {
+                continue;
+            }
+            const auto next = sched_.next_timer_at();
+            if (!next.has_value()) {
+                break;
+            }
+            sched_.clock().advance_to(*next);
+        }
+        return ok();
+#endif
+    }
+#endif
 
     [[nodiscard]] inline result<sim_manager_detail::class_permit_guard>
     acquire_permit(const sim_task_class& cls, duration timeout, bool try_only,
@@ -287,10 +475,11 @@ class sim_manager {
         if (!try_only && sched_.in_task()) {
             return fail(errc::misuse);
         }
-        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
-            if (!try_only && state_->root_stop.stop_requested()) {
-                return fail(errc::cancelled);
-            }
+        if (!try_only && (tok.requested() || state_->root_stop.stop_requested())) {
+            return fail(errc::cancelled);
+        }
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open ||
+            state_->close_stop.stop_requested()) {
             return fail(errc::closed);
         }
         const time_point limit =
@@ -302,7 +491,8 @@ class sim_manager {
             if (tok.requested() || state_->root_stop.stop_requested()) {
                 return fail(errc::cancelled);
             }
-            if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open ||
+                state_->close_stop.stop_requested()) {
                 return fail(errc::closed);
             }
             if (sched_.step_now()) {
@@ -322,10 +512,11 @@ class sim_manager {
             }
             sched_.clock().advance_to(*next);
         }
-        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
-            if (!try_only && state_->root_stop.stop_requested()) {
-                return fail(errc::cancelled);
-            }
+        if (!try_only && (tok.requested() || state_->root_stop.stop_requested())) {
+            return fail(errc::cancelled);
+        }
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open ||
+            state_->close_stop.stop_requested()) {
             return fail(errc::closed);
         }
         ++cls.state_->in_use;
@@ -350,8 +541,7 @@ class sim_manager {
     }
 
     [[nodiscard]] static inline std::uint64_t next_owner_id() noexcept {
-        static std::atomic<std::uint64_t> counter{0};
-        return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+        return sim_detail::next_sim_manager_owner_id();
     }
 
 public:
@@ -359,16 +549,16 @@ public:
         : sim_manager(sim_manager_options{.seed = seed}) {}
 
     explicit inline sim_manager(sim_manager_options opts)
-        : state_(std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id())),
-          sched_(opts.seed, sim_scheduler_options{
-                                .faults = opts.faults,
-                                .trace_enabled = opts.trace_enabled,
-                                .max_trace_events = opts.max_trace_events,
-                            }) {}
+        : sim_manager(std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id()),
+                      sim_scheduler{opts.seed, sim_scheduler_options{
+                                                   .faults = opts.faults,
+                                                   .trace_enabled = opts.trace_enabled,
+                                                   .max_trace_events = opts.max_trace_events,
+                                               }}) {}
 
     explicit inline sim_manager(sim_scheduler&& adopted)
-        : state_(std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id())),
-          sched_(std::move(adopted)) {}
+        : sim_manager(std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id()),
+                      std::move(adopted)) {}
 
     inline ~sim_manager() noexcept {
         if (state_) {
@@ -504,13 +694,42 @@ public:
     }
 
     template <typename Fn, typename... Args>
+        requires(!std::same_as<std::remove_cvref_t<Fn>, stop_token>) &&
+                sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                (std::is_void_v<
+                     typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                 std::move_constructible<
+                     typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run(const sim_task_class& cls, Fn&& fn, Args&&... args) {
+        return admit_and_run(cls, duration::max(), false, {}, std::forward<Fn>(fn),
+                             std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
         requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
                  (std::is_void_v<
                       typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
                   std::move_constructible<
                       typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
-    [[nodiscard]] auto run(const sim_task_class& cls, Fn&& fn, Args&&... args) {
-        return admit_and_run(cls, duration::max(), false, {}, std::forward<Fn>(fn),
+    [[nodiscard]] auto run(const sim_task_class& cls, const stop_token& tok, Fn&& fn,
+                           Args&&... args) {
+        return admit_and_run(cls, duration::max(), false, tok, std::forward<Fn>(fn),
+                             std::forward<Args>(args)...);
+    }
+
+    template <typename Rep, typename Period, typename Fn, typename... Args>
+        requires(!std::same_as<std::remove_cvref_t<Fn>, stop_token>) &&
+                sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                (std::is_void_v<
+                     typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                 std::move_constructible<
+                     typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run_in(std::chrono::duration<Rep, Period> timeout, const sim_task_class& cls,
+                              Fn&& fn, Args&&... args) {
+        const duration dur = (timeout <= std::chrono::duration<Rep, Period>::zero())
+                                 ? duration::zero()
+                                 : std::chrono::duration_cast<duration>(timeout);
+        return admit_and_run(cls, dur, false, {}, std::forward<Fn>(fn),
                              std::forward<Args>(args)...);
     }
 
@@ -521,11 +740,11 @@ public:
                   std::move_constructible<
                       typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
     [[nodiscard]] auto run_in(std::chrono::duration<Rep, Period> timeout, const sim_task_class& cls,
-                              Fn&& fn, Args&&... args) {
+                              const stop_token& tok, Fn&& fn, Args&&... args) {
         const duration dur = (timeout <= std::chrono::duration<Rep, Period>::zero())
                                  ? duration::zero()
                                  : std::chrono::duration_cast<duration>(timeout);
-        return admit_and_run(cls, dur, false, {}, std::forward<Fn>(fn),
+        return admit_and_run(cls, dur, false, tok, std::forward<Fn>(fn),
                              std::forward<Args>(args)...);
     }
 
@@ -626,7 +845,8 @@ public:
         }
         const time_point limit =
             sim_manager_detail::saturating_add_now(sched_.clock().now(), timeout);
-        while (state_->in_flight > 0 || sched_.pending_count() > 0) {
+        // Decision #16: wait_idle_in tracks only sim_manager submissions, not escape-hatch work.
+        while (state_->in_flight > 0) {
             if (tok.requested()) {
                 return fail(errc::cancelled);
             }
@@ -647,6 +867,38 @@ public:
     }
 
     // Lifecycle mirroring mthread::manager (Decisions #13 and #19).
+    [[nodiscard]] inline result<void> stop() noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::closed) {
+            state_->phase = sim_manager_detail::sim_lifecycle_phase::stopping;
+        }
+        (void)state_->close_stop.request_stop();
+        (void)state_->root_stop.request_stop();
+#if MTHREAD_ENABLE_CORO
+        const auto live_scopes = state_->scopes.close_and_view();
+        for (const auto& sc : live_scopes) {
+            sc.cancel_all();
+        }
+        if (sched_.in_task()) {
+            if (any_live_coro_work()) {
+                // Defer sched_.stop() while live coroutine work needs the scheduler to unwind.
+                return ok();
+            }
+            return sched_.stop();
+        }
+        // Join-Before-Stop: drain cancelled scopes and direct coro_runs before sched_.stop().
+        const auto drain_res = pump_coro_work(live_scopes);
+#endif
+        state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
+        auto stop_res = sched_.stop();
+#if MTHREAD_ENABLE_CORO
+        if (stop_res && !drain_res) {
+            return drain_res;
+        }
+#endif
+        return stop_res;
+    }
+
     [[nodiscard]] inline result<void> close() {
         MTHREAD_REQUIRE(state_ != nullptr);
         if (sched_.in_task()) {
@@ -655,17 +907,26 @@ public:
         if (state_->phase == sim_manager_detail::sim_lifecycle_phase::closed) {
             return ok();
         }
+        if (state_->phase == sim_manager_detail::sim_lifecycle_phase::stopping) {
+            return stop();
+        }
         state_->phase = sim_manager_detail::sim_lifecycle_phase::closing;
+        (void)state_->close_stop.request_stop();
+#if MTHREAD_ENABLE_CORO
+        const auto live_scopes = state_->scopes.close_and_view();
+        for (const auto& sc : live_scopes) {
+            sc.close();
+        }
+        const auto drain_res = pump_coro_work(live_scopes);
+#endif
         auto res = sched_.close();
         state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
+#if MTHREAD_ENABLE_CORO
+        if (res && !drain_res) {
+            return drain_res;
+        }
+#endif
         return res;
-    }
-
-    [[nodiscard]] inline result<void> stop() noexcept {
-        MTHREAD_REQUIRE(state_ != nullptr);
-        state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
-        (void)state_->root_stop.request_stop();
-        return sched_.stop();
     }
 
     [[nodiscard]] inline result<void> shutdown_in(duration timeout) {
@@ -676,10 +937,38 @@ public:
         if (state_->phase == sim_manager_detail::sim_lifecycle_phase::closed) {
             return ok();
         }
+        if (state_->phase == sim_manager_detail::sim_lifecycle_phase::stopping) {
+            return stop();
+        }
         state_->phase = sim_manager_detail::sim_lifecycle_phase::closing;
+        (void)state_->close_stop.request_stop();
+#if MTHREAD_ENABLE_CORO
+        const auto live_scopes = state_->scopes.close_and_view();
+        for (const auto& sc : live_scopes) {
+            sc.close();
+        }
+#endif
         const time_point limit =
             sim_manager_detail::saturating_add_now(sched_.clock().now(), timeout);
-        while (state_->in_flight > 0 || sched_.pending_count() > 0) {
+        auto all_drained = [&]() noexcept {
+            if (state_->in_flight > 0) {
+                return false;
+            }
+#if MTHREAD_ENABLE_CORO
+            if (state_->coro_runs > 0) {
+                return false;
+            }
+            for (const auto& sc : live_scopes) {
+                if (!sc.is_idle()) {
+                    return false;
+                }
+            }
+#endif
+            return true;
+        };
+        // Decision #16: drain tracked in_flight (and live scopes/coro_runs) before closing;
+        // sched_.close() drains escape-hatch work afterward.
+        while (!all_drained()) {
             if (sched_.step_now()) {
                 continue;
             }
@@ -689,9 +978,7 @@ public:
             }
             if (*next > limit) {
                 sched_.clock().advance_to(limit);
-                (void)state_->root_stop.request_stop();
-                state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
-                (void)sched_.stop();
+                (void)stop();
                 return fail(errc::timed_out);
             }
             sched_.clock().advance_to(*next);
@@ -700,6 +987,76 @@ public:
         (void)sched_.close();
         return ok();
     }
+
+#if MTHREAD_ENABLE_CORO
+    template <typename T> [[nodiscard]] sim_task<T> run(co_task<T> task) {
+        return run(priority::normal, std::move(task));
+    }
+
+    template <typename T> [[nodiscard]] sim_task<T> run(priority prio, co_task<T> task) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (task.allocation_failed()) {
+            return sim_task<T>::failed(errc::resource_exhausted);
+        }
+        MTHREAD_REQUIRE(task.valid());
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            return sim_task<T>::failed(errc::closed);
+        }
+
+        auto task_sh = std::make_shared<sim_detail::sim_task_shared<T>>();
+        task_sh->id = sched_.state_->next_task_id++;
+        ++state_->in_flight;
+        ++state_->coro_runs;
+
+        auto* driver = new (std::nothrow) sim_coro_driver<T>{
+            .mgr_state = state_,
+            .task_sh = task_sh,
+            .handle = task.release_handle(),
+        };
+        if (driver == nullptr) {
+            --state_->coro_runs;
+            --state_->in_flight;
+            return sim_task<T>::failed(errc::resource_exhausted);
+        }
+        driver->merged_stop.link(task_sh->stop_src.token());
+        driver->merged_stop.link(state_->root_stop.token());
+
+        auto sched = make_coro_scheduler();
+        auto& p = driver->handle.promise();
+        p.ctx.tok = driver->merged_stop.token();
+        p.ctx.sched = sched;
+        p.ctx.prio = prio;
+        p.on_complete = &sim_coro_driver<T>::on_complete;
+        p.on_complete_arg = driver;
+
+        auto res = sched.post(prio, &sim_coro_driver<T>::start_thunk, driver);
+        if (!res) {
+            auto h = std::exchange(driver->handle, nullptr);
+            delete driver;
+            if (h) {
+                h.destroy();
+            }
+            --state_->coro_runs;
+            --state_->in_flight;
+            task_sh->finish_error(res.error());
+        }
+        return sim_task<T>{std::move(task_sh), sched_.state_};
+    }
+
+    [[nodiscard]] inline ::mthread::strand strand() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return ::mthread::strand{make_coro_scheduler()};
+    }
+
+    [[nodiscard]] inline ::mthread::async_scope async_scope() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        ::mthread::async_scope sc{make_coro_scheduler(), state_->root_stop.token()};
+        if (!state_->scopes.try_add_and_maybe_prune(sc.ref())) {
+            sc.close();
+        }
+        return sc;
+    }
+#endif
 
 private:
     std::shared_ptr<sim_manager_detail::sim_manager_state> state_;

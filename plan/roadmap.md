@@ -125,6 +125,9 @@ Visibility macros in [macros.hpp](../include/mthread/macros.hpp) are kept strict
 | 18 | `v0.3.0` | Pool adoption in `manager` (M1) | **Decided:** **(a)** Move-in only: `manager(worker_pool&&)` / `manager::create(worker_pool&&)`; manager owns shutdown. |
 | 19 | `v0.3.0` | Manager lifecycle verb surface (M1) | **Decided:** **(a)** Mirror the pool: `close()` (drain + join), `stop()` (cancel + join), plus `shutdown_in(deadline)` (drain until `deadline`, returning `ok()` after `close()`, or forcing `root_stop` + `stop()` + join and returning `fail(errc::timed_out)`). |
 | 17 | `v0.4.0` | Simulation executor shape for the manager (M3) | **Decided:** **(a)** Separate `sim_manager` type in `mthread.sim:manager` (compiled when `MTHREAD_ENABLE_SIM && MTHREAD_ENABLE_MANAGER`, without importing `mthread.manager`) mirroring the manager's surface over `sim_scheduler` so both `sim_manager` and users compose the same public tools. |
+| 5 | `v0.5.0` | Return shape of `when_all`, `when_any`, `then`, `transfer` | **Decided:** **(a)** Always return lazy `co_task<...>` for coroutine composition (single coroutine task type, zero handle-duplication matrix). |
+| 6 | `v0.5.0` | `strand` construction | **Decided:** **(a)** `strand(worker_pool&)` / `strand::create(worker_pool&)` (plus `strand(coro_scheduler)` for deterministic sim), keeping `mthread.exec` free of `MTHREAD_ENABLE_CORO`; `manager::strand()` forwards directly. |
+| 21 | `v0.5.0` | Intrusive boundary hooks & async completion bridge for `mthread.coro` | **Decided:** Minimal additive non-virtual hooks in `mthread.core:stop` (`stop_waiter`, non-synchronous return when already stopped, reusing `runner_thread`) and `mthread.exec:task` (`task_waiter` with `running_waiter`, `task::try_get()`, `cancel_and_detach()`, `task_completer<T>` / `make_task_pair<T>()`, `worker_pool::post(priority, ...)` / `post_at(...)`), plus drop-safe `coro_scheduler` (`void (*)(void*, bool dropped) noexcept`). |
 
 ### Open Decisions
 
@@ -132,8 +135,6 @@ Resolve each open decision before starting its owning milestone:
 
 | # | Target Version | Decision | Options |
 | :--- | :--- | :--- | :--- |
-| 5 | `v0.5.0` | Return shape of `when_all`, `when_any`, `then`, `transfer` | **(a)** Return lazy `co_task<...>` for coroutine composition, or **(b)** overload on input handle (`task<T>` -> `task<...>`, `co_task<T>` -> `co_task<...>`). |
-| 6 | `v0.5.0` | `strand` construction | **(a)** `strand(worker_pool&)` / `strand::create(worker_pool&)`, or **(b)** `worker_pool::strand()` member factory. `manager::strand()` (M4) forwards to whichever is chosen. |
 | 7 | `v0.6.0` | `io_driver` threading model & OS error preservation | **(a)** Thread-per-core driver vs. shared driver, and **(b)** pure `errc` vs. `errc` + optional OS error detail inside `mthread.io`. The manager's defaults (M5) pick a model, but users can still construct `io_driver` by hand. |
 | 20 | `v0.8.0` | Typed shared-state slots on the manager (M8) | **(a)** Ship `mthread.manager:state` from the earlier slot/handle draft, with prerequisites: a cross-slot nested-access guard (callback holding slot A must not acquire slot B outside `lock_all`), `slot_handle` layout independent of `NDEBUG`, and `lock_all` shipping first in `mthread.sync`, or **(b)** defer to a post-`1.0` additive `MINOR`. **Non-blocking for GA either way.** |
 
@@ -370,7 +371,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **Constraints:** `slab`, `ebr`, and `hazard_ptr` support `-fno-exceptions -fno-rtti` with zero virtual calls across module boundaries; ring indices aligned to `cache_line_size`. `mthread.manager` imports public modules only, contains zero `virtual`, and supports `-fno-exceptions -fno-rtti`.
 - **Exit Gate:** GenMC model checks verify lock-free channels; ABA stress tests and retired hazard-pointer node checks pass with zero leaks under ASan/LSan; `compile_fail` verifies non-copyable `(sender, receiver)` halves. **Manager:** Manual Parity gate green (every M1/M2 capability has a passing by-hand equivalent test); TSan shutdown stress with concurrent submitters racing `close()` / `stop()` / `shutdown_in()` shows no data race, no lost task, and no use-after-destroy; `compile_fail` verifies `manager` is non-copyable and that private support modules cannot be reached through it; `-DMTHREAD_ENABLE_MANAGER=OFF` build passes the full suite.
 
-### `v0.4.0` — Wave 2: Deterministic Simulation Core & Fault Injection (`mthread.sim`) *(Current)* (implemented locally; CI pending push)
+### `v0.4.0` — Wave 2: Deterministic Simulation Core & Fault Injection (`mthread.sim`) *(Tagged — `67aa3e8`)*
 - **Depends On:** `v0.2.0` *(can progress in parallel with `v0.3.0`; the manager slice M3 additionally needs `v0.3.0-beta.2`)*
 - **API Impact:** Additive.
 - **Checkpoints:** `v0.4.0-alpha.1` (`scheduler`, `clock`), `v0.4.0-beta.1` (`faults`, `tests/sim/` CI sweep), `v0.4.0-beta.2` (**Manager M3: `sim_manager`**).
@@ -401,7 +402,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **Constraints:** Zero hidden global RNG or wall-clock calls inside `mthread.sim`.
 - **Exit Gate:** Identical 64-bit `--seed` produces bit-identical scheduling traces; 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI; the same sweep includes randomized `close` / `stop` / `shutdown_in` races on `sim_manager` (**Manager Shutdown Determinism** gate).
 
-### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`)
+### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`) *(Current)* (implemented locally)
 - **Depends On:** `v0.3.0`, `v0.4.0`
 - **API Impact:** Additive.
 - **Checkpoints:** `v0.5.0-alpha.1` (`co_task`, `async_scope`, `sync_wait`, `stream`), `v0.5.0-alpha.2` (`async_lock`, `async_limit`, `async_event`, `strand`, cooperative budgeting), `v0.5.0-beta.1` (`combinators`), `v0.5.0-beta.2` (**Manager M4: Coroutine Runtime**).

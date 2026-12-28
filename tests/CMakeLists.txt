@@ -41,6 +41,7 @@ function(mthread_configure_mtest_target target_name source_file)
     target_compile_definitions("${target_name}" PRIVATE
         "MTHREAD_ENABLE_DIAG=$<BOOL:${MTHREAD_ENABLE_DIAG}>"
         "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
+        "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
         "MTHREAD_ENABLE_SIM=$<BOOL:${MTHREAD_ENABLE_SIM}>"
         "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
     )
@@ -55,11 +56,26 @@ mthread_configure_mtest_target(mthread_test_sync unit/test_sync.cpp)
 mthread_configure_mtest_target(mthread_test_exec unit/test_exec.cpp)
 target_link_libraries(mthread_test_exec PRIVATE mthread::os)
 mthread_configure_mtest_target(mthread_test_memory unit/test_memory.cpp)
+mthread_configure_mtest_target(mthread_test_coro unit/test_coro.cpp)
 mthread_configure_mtest_target(mthread_test_sim unit/test_sim.cpp)
 mthread_configure_mtest_target(mthread_test_sim_manager_parity unit/test_sim_manager_parity.cpp)
 mthread_configure_mtest_target(mthread_test_manager unit/test_manager.cpp)
 target_link_libraries(mthread_test_manager PRIVATE mthread::os)
 mthread_configure_mtest_target(mthread_test_manager_parity unit/test_manager_parity.cpp)
+mthread_configure_mtest_target(mthread_test_manager_shared_scenarios unit/test_manager_shared_scenarios.cpp)
+
+add_executable(mthread_test_coro_alloc unit/test_coro_alloc.cpp)
+target_link_libraries(mthread_test_coro_alloc PRIVATE mthread::mthread)
+target_compile_definitions(mthread_test_coro_alloc PRIVATE
+    "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
+)
+mthread_apply_feature_options(mthread_test_coro_alloc)
+mthread_apply_warnings(mthread_test_coro_alloc)
+mthread_apply_sanitizers(mthread_test_coro_alloc)
+add_test(NAME mthread.coro.alloc COMMAND mthread_test_coro_alloc)
+if(MTHREAD_TEST_ENV)
+    set_tests_properties(mthread.coro.alloc PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
+endif()
 
 add_executable(mthread_test_update_example unit/test_update_example.cpp)
 target_link_libraries(mthread_test_update_example PRIVATE mthread::mthread)
@@ -75,6 +91,7 @@ add_executable(mthread_test_death unit/test_death.cpp)
 target_link_libraries(mthread_test_death PRIVATE mthread::mthread)
 target_compile_definitions(mthread_test_death PRIVATE
     "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
+    "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
     "MTHREAD_ENABLE_SIM=$<BOOL:${MTHREAD_ENABLE_SIM}>"
     "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
 )
@@ -122,6 +139,18 @@ if(MTHREAD_ENABLE_SIM)
         list(APPEND _death_cases moved_from_sim_manager)
     endif()
 endif()
+if(MTHREAD_ENABLE_CORO)
+    list(APPEND _death_cases
+        moved_from_async_scope
+        moved_from_stream
+        moved_from_async_lock
+        moved_from_async_limit
+        moved_from_async_event
+        moved_from_strand
+        async_limit_zero
+        stream_zero
+    )
+endif()
 if(MTHREAD_ENABLE_MANAGER)
     list(APPEND _death_cases manager_blocking_when_absent)
 endif()
@@ -160,6 +189,7 @@ if(MTHREAD_NO_EXCEPTIONS)
     target_compile_definitions(mthread_test_no_except_parity PRIVATE
         "MTHREAD_ENABLE_DIAG=$<BOOL:${MTHREAD_ENABLE_DIAG}>"
         "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
+        "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
         "MTHREAD_ENABLE_SIM=$<BOOL:${MTHREAD_ENABLE_SIM}>"
         "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
     )

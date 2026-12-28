@@ -6,6 +6,7 @@ export module mthread.manager;
 export import mthread.core;
 export import mthread.sync;
 export import mthread.exec;
+@MTHREAD_MANAGER_CORO_EXPORTS@
 export import :topology;
 export import :options;
 export import :tracking;

@@ -205,6 +205,59 @@ TEST("M2 blocking pool, topology options, and task_class match manual compositio
     EXPECT(raw_block.close().has_value());
 }
 
+#if MTHREAD_ENABLE_CORO
+TEST("M4 manager run(co_task), strand, and async_scope match manual public composition") {
+    auto mgr = mthread::manager::create({.compute_threads = 2}).value();
+    auto raw_pool = mthread::worker_pool::create(2).value();
+    mthread::stop_source raw_root;
+
+    auto make_job = [](int x) -> mthread::co_task<int> { co_return mthread::ok(x * 2); };
+
+    // 1. manager::run(co_task<T>) vs manual make_task_pair + worker_pool.
+    auto mgr_t = mgr.run(mthread::priority::high, make_job(21));
+    auto [raw_t, completer] = mthread::make_task_pair<int>();
+    EXPECT(raw_pool
+               .post(mthread::priority::high,
+                     [c = std::move(completer), make_job]() mutable {
+                         if (c.begin()) {
+                             c.set_result(mthread::sync_wait(make_job(21)));
+                         }
+                     })
+               .has_value());
+    EXPECT_EQ(mgr_t.get().value(), raw_t.get().value());
+
+    // 2. manager::strand() vs manual strand(raw_pool).
+    auto m_strand = mgr.strand();
+    mthread::strand r_strand{raw_pool};
+    int m_val = 0;
+    int r_val = 0;
+    EXPECT(m_strand.run([&] { m_val = 9; }).get().has_value());
+    EXPECT(r_strand.run([&] { r_val = 9; }).get().has_value());
+    EXPECT_EQ(m_val, r_val);
+
+    // 3. manager::async_scope() shutdown vs manual close/cancel_all/cancel_and_wait -> pool.stop().
+    auto m_sc = mgr.async_scope();
+    mthread::async_scope r_sc{raw_pool, raw_root.token()};
+    auto sleeper = []() -> mthread::co_task<void> {
+        auto tok = co_await mthread::this_coro::stop_token();
+        mthread::async_event ev;
+        (void)co_await ev.await(tok);
+        co_return mthread::ok();
+    };
+    EXPECT(m_sc.run(sleeper()).has_value());
+    EXPECT(r_sc.run(sleeper()).has_value());
+
+    EXPECT(mgr.stop().has_value());
+    (void)raw_root.request_stop();
+    r_sc.close();
+    r_sc.cancel_all();
+    EXPECT(r_sc.cancel_and_wait().has_value());
+    EXPECT(raw_pool.stop().has_value());
+
+    EXPECT_EQ(m_sc.active(), r_sc.active());
+}
+#endif
+
 SUITE_END()
 
 #else

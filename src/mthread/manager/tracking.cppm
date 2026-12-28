@@ -7,6 +7,9 @@ import std;
 import mthread.core;
 import mthread.sync;
 import mthread.exec;
+#if MTHREAD_ENABLE_CORO
+import mthread.coro;
+#endif
 
 namespace mthread::manager_detail {
 
@@ -20,18 +23,61 @@ enum class lifecycle_phase : std::uint8_t {
 struct tracking_counts {
     lifecycle_phase phase{lifecycle_phase::open};
     std::size_t in_flight{0};
+#if MTHREAD_ENABLE_CORO
+    std::size_t coro_runs{0};
+#endif
 };
 
+#if MTHREAD_ENABLE_CORO
+// Single-mutex scope registry guaranteeing linearizable registration vs. shutdown snapshot
+// (prevents ARM64 Store-Buffering / Dekker TOCTOU between phase and scopes).
+struct scope_registry {
+    bool accepting{true};
+    std::vector<async_scope_ref> scopes;
+    std::size_t next_prune_size{8};
+
+    [[nodiscard]] inline bool try_add_and_maybe_prune(async_scope_ref ref) {
+        if (!accepting) {
+            return false;
+        }
+        if (scopes.size() >= next_prune_size) {
+            std::erase_if(scopes, [](const async_scope_ref& r) { return r.expired(); });
+            next_prune_size = std::max<std::size_t>(8, scopes.size() * 2);
+        }
+        scopes.push_back(std::move(ref));
+        return true;
+    }
+
+    // Once accepting becomes false under the registry mutex, scopes is never mutated again, so
+    // callers may safely iterate the returned span without holding the lock or allocating.
+    [[nodiscard]] inline std::span<const async_scope_ref> close_and_view() noexcept {
+        accepting = false;
+        return scopes;
+    }
+};
+#endif
+
 // Built strictly from public primitives (guarded, event, stop_source) to satisfy
-// the Manual-Equivalence Rule. Lock ordering: counts -> idle_event (never reversed).
+// the Manual-Equivalence Rule. Lock ordering: counts -> idle_event, counts -> coro_idle
+// (never reversed, never nested with each other).
 struct manager_state {
     std::uint64_t owner_id{0};
     mutable guarded<tracking_counts> counts{};
     event idle_event{};
+#if MTHREAD_ENABLE_CORO
+    event coro_idle{};
+    mutable guarded<scope_registry> scopes{};
+#endif
     stop_source root_stop{};
+    stop_source close_stop{};
     stop_source repeating_stop{};
 
-    explicit inline manager_state(std::uint64_t id = 0) : owner_id(id) { idle_event.set(); }
+    explicit inline manager_state(std::uint64_t id = 0) : owner_id(id) {
+        idle_event.set();
+#if MTHREAD_ENABLE_CORO
+        coro_idle.set();
+#endif
+    }
 
     [[nodiscard]] inline bool try_enter_submit() noexcept {
         return counts.with([this](tracking_counts& c) {
@@ -45,6 +91,62 @@ struct manager_state {
             return true;
         });
     }
+
+#if MTHREAD_ENABLE_CORO
+    [[nodiscard]] inline bool try_enter_coro_submit() noexcept {
+        return counts.with([this](tracking_counts& c) {
+            if (c.phase != lifecycle_phase::open) {
+                return false;
+            }
+            if (c.in_flight == 0) {
+                idle_event.reset();
+            }
+            if (c.coro_runs == 0) {
+                coro_idle.reset();
+            }
+            ++c.in_flight;
+            ++c.coro_runs;
+            return true;
+        });
+    }
+
+    inline void leave_coro_run() noexcept {
+        const bool ok_dec = counts.with([this](tracking_counts& c) {
+            if (c.in_flight == 0 || c.coro_runs == 0) {
+                return false;
+            }
+            --c.coro_runs;
+            if (c.coro_runs == 0) {
+                coro_idle.set();
+            }
+            --c.in_flight;
+            if (c.in_flight == 0) {
+                idle_event.set();
+            }
+            return true;
+        });
+        MTHREAD_REQUIRE(ok_dec);
+    }
+
+    [[nodiscard]] inline std::size_t snapshot_coro_runs() const noexcept {
+        return counts.with([](const tracking_counts& c) { return c.coro_runs; });
+    }
+
+    [[nodiscard]] inline result<void> wait_coro_idle_in(deadline d, const stop_token& tok = {}) {
+        for (;;) {
+            if (counts.with([](const tracking_counts& c) { return c.coro_runs == 0; })) {
+                return ok();
+            }
+            auto waited = coro_idle.await_in(d, tok);
+            if (!waited) {
+                if (counts.with([](const tracking_counts& c) { return c.coro_runs == 0; })) {
+                    return ok();
+                }
+                return fail(waited.error());
+            }
+        }
+    }
+#endif
 
     [[nodiscard]] inline bool try_enter_repeating_tick() noexcept {
         if (repeating_stop.stop_requested()) {

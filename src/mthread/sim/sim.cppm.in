@@ -5,13 +5,14 @@ export module mthread.sim;
 
 export import mthread.core;
 export import mthread.exec;
+@MTHREAD_SIM_CORO_EXPORTS@
 export import :clock;
 export import :faults;
 export import :scheduler;
 @MTHREAD_SIM_MANAGER_EXPORTS@
 
-    export namespace mthread::abi {
+export namespace mthread::abi {
 
-    [[nodiscard]] MTHREAD_SIM_API int sim_abi_version() noexcept;
+[[nodiscard]] MTHREAD_SIM_API int sim_abi_version() noexcept;
 
 } // namespace mthread::abi

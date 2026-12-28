@@ -426,6 +426,90 @@ void cf_run() {
     [[maybe_unused]] mthread::os::os_thread t{};
 }
 
+#elif defined(MTHREAD_CF_COPY_CO_TASK)
+void cf_run() {
+    auto a = []() -> mthread::co_task<int> { co_return mthread::ok(1); }();
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_IGNORED_CO_TASK)
+mthread::co_task<int> cf_coro() {
+    co_return mthread::ok(1);
+}
+void cf_run() {
+    cf_coro();
+}
+
+#elif defined(MTHREAD_CF_COPY_ASYNC_SCOPE)
+void cf_run() {
+    mthread::async_scope a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_STREAM)
+void cf_run() {
+    mthread::stream<int> a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_ASYNC_LOCK)
+void cf_run() {
+    mthread::async_lock a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_ASYNC_LOCK_GUARD)
+void cf_run() {
+    mthread::async_lock a;
+    auto g1 = a.try_hold().value();
+    [[maybe_unused]] auto g2 = g1;
+}
+
+#elif defined(MTHREAD_CF_COPY_ASYNC_LIMIT)
+void cf_run() {
+    mthread::async_limit a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_ASYNC_LIMIT_GUARD)
+void cf_run() {
+    mthread::async_limit a{1};
+    auto g1 = a.try_hold().value();
+    [[maybe_unused]] auto g2 = g1;
+}
+
+#elif defined(MTHREAD_CF_COPY_ASYNC_EVENT)
+void cf_run() {
+    mthread::async_event a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_STRAND)
+void cf_run() {
+    mthread::worker_pool pool{1};
+    mthread::strand a{pool};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_IGNORED_STREAM_TRY_PUT)
+void cf_run() {
+    mthread::stream<int> st{1};
+    st.try_put(1);
+}
+
+#elif defined(MTHREAD_CF_IGNORED_STREAM_TRY_GET)
+void cf_run() {
+    mthread::stream<int> st{1};
+    st.try_get();
+}
+
+#elif defined(MTHREAD_CF_REF_RETURN_THEN)
+void cf_run() {
+    auto a = []() -> mthread::co_task<int> { co_return mthread::ok(1); }();
+    auto b = mthread::then(std::move(a), [](int&& x) -> int& { return x; });
+    (void)b;
+}
+
 #elif defined(MTHREAD_CF_MANAGER_PRIVATE_EXEC_INTERNAL)
 void cf_run() {
     mthread::manager a{{.compute_threads = 1}};

@@ -60,6 +60,13 @@ static_assert((offsetof(padded_counters, first) % mthread::cache_line_size) == 0
 static_assert((offsetof(padded_counters, second) - offsetof(padded_counters, first)) >=
               mthread::cache_line_size);
 static_assert((offsetof(padded_counters, second) % mthread::cache_line_size) == 0);
+static_assert(!std::is_copy_constructible_v<mthread::stop_waiter>);
+static_assert(!std::is_move_constructible_v<mthread::stop_waiter>);
+static_assert(!std::is_copy_constructible_v<mthread::task_waiter>);
+static_assert(!std::is_move_constructible_v<mthread::task_waiter>);
+#if MTHREAD_ENABLE_CORO
+static_assert(std::is_trivially_copyable_v<mthread::coro_scheduler>);
+#endif
 
 } // namespace
 

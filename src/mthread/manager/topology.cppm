@@ -17,8 +17,14 @@ enum class topology_policy : std::uint8_t {
 
 namespace mthread::manager_detail {
 
+[[nodiscard]] inline bool has_explicit_affinity(const pool_options& opts) noexcept {
+    return opts.affinity != affinity_policy::none || opts.affinity_offset != 0 ||
+           opts.affinity_count != 0;
+}
+
 // Derives disjoint core ranges strictly through public pool_options fields
 // (affinity_policy, affinity_offset, affinity_count) per the Manual-Equivalence Rule.
+// Explicit user affinity options win independently per pool.
 [[nodiscard]] inline std::pair<pool_options, pool_options>
 resolve_pool_options(topology_policy policy, std::size_t compute_threads,
                      const pool_options& compute_opts, std::size_t blocking_threads,
@@ -33,13 +39,16 @@ resolve_pool_options(topology_policy policy, std::size_t compute_threads,
     const std::size_t compute_share =
         std::clamp<std::size_t>(desired_compute, 1, hardware_cpus - 1);
 
-    comp.affinity = affinity_policy::round_robin;
-    comp.affinity_offset = 0;
-    comp.affinity_count = compute_share;
-
-    block.affinity = affinity_policy::round_robin;
-    block.affinity_offset = compute_share;
-    block.affinity_count = hardware_cpus - compute_share;
+    if (!has_explicit_affinity(comp)) {
+        comp.affinity = affinity_policy::round_robin;
+        comp.affinity_offset = 0;
+        comp.affinity_count = compute_share;
+    }
+    if (!has_explicit_affinity(block)) {
+        block.affinity = affinity_policy::round_robin;
+        block.affinity_offset = compute_share;
+        block.affinity_count = hardware_cpus - compute_share;
+    }
     return {comp, block};
 }
 

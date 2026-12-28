@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.4.0** (`VERSION` `0.4.0`, Wave 2 — `mthread.sim` deterministic simulation core, fault injection, and `sim_manager` M3; implemented locally, latest published release is `v0.3.0`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.5.0** (`VERSION` `0.5.0`, Wave 3 — `mthread.coro` coroutines, async sync, strands, combinators, Manager M4, and `sim_manager` M4; implemented locally, prior `v0.4.0` tagged at `67aa3e8`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 
@@ -40,9 +40,13 @@ Currently at **v0.4.0** (`VERSION` `0.4.0`, Wave 2 — `mthread.sim` determinist
 - **`mthread.diag`** (`mthread::diag`, enabled when `MTHREAD_ENABLE_DIAG=ON`):
   - **Stacktrace (`:stacktrace`)**: `stack_frame` (`address`, `offset`, `symbol`, `module`), `stacktrace::is_supported()`, zero-alloc `stacktrace::capture_addresses()`, `stacktrace::capture(skip, max_depth)` with `std::stacktrace`, `_Unwind_Backtrace` + `dladdr()` + optional `__cxa_demangle`, `CaptureStackBackTrace`, or empty stub fallback.
   - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`, `stack_frame`, and `stacktrace`.
+- **`mthread.coro`** (`mthread::coro`, enabled when `MTHREAD_ENABLE_CORO=ON`):
+  - **Coroutines (`:co_task`, `:async_scope`, `:sync_wait`)**: Move-only lazy `co_task<T>` (symmetric transfer, `this_coro::stop_token()`, `MTHREAD_CO_TRY_VOID`, non-blocking `co_await task<T>`), drop-safe `coro_scheduler`, structured `async_scope` + `async_scope_ref`, and ASan-safe `sync_wait` / `sync_wait_in`.
+  - **Async Sync & Channels (`:stream`, `:async_lock`, `:async_limit`, `:async_event`)**: Zero-alloc intrusive FIFO waiters with `stop_waiter` cancellation and drain-on-close `stream<T>`.
+  - **Strands & Combinators (`:strand`, `:combinators`)**: Move-only `strand(worker_pool&)` / `strand::create(worker_pool&)` with cooperative budgeting and iterative inline drain on failed re-post, plus lazy `when_all`, `when_any`, `then`, and `transfer`.
 - **`mthread.manager`** (`mthread::manager`, enabled when `MTHREAD_ENABLE_MANAGER=ON`):
-  - Optional leaf policy layer (`:topology`, `:options`, `:tracking`, `:admission`, `:shutdown`, `:runtime`) built solely on public modules (`worker_pool`, `guarded`, `event`, `limit`, `stop_source::link`), providing `compute()`/`blocking()`/`token()` escape hatches, move-in pool adoption, tracked `run*`/`post`/`scope`, non-blocking `run_every`, `in_flight()`/`wait_idle*()`, `close()`/`stop()`/`shutdown_in(deadline)`, `topology_policy::partition_cores`, `run_blocking()`, and `task_class` admission (`add_class()`, `run()`, `run_in()`, `try_run()`).
-- **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.memory`, `mthread.sim`, `mthread.diag`, and `mthread.manager`.
+  - Optional leaf policy layer (`:topology`, `:options`, `:tracking`, `:admission`, `:shutdown`, `:runtime`, plus `:coro` M4 when `MTHREAD_ENABLE_CORO=ON`) built solely on public modules (`worker_pool`, `guarded`, `event`, `limit`, `stop_source::link`, `make_task_pair`), providing `compute()`/`blocking()`/`token()` escape hatches, move-in pool adoption, tracked `run*`/`post`/`scope`, non-blocking `run_every`, `in_flight()`/`wait_idle*()`, `close()`/`stop()`/`shutdown_in(deadline)`, `topology_policy::partition_cores` (preserving explicit affinity), `run_blocking()`, `task_class` admission (with caller `stop_token` overloads and `close()` wake), and M4 `run([priority,] co_task<T>)`, `strand()`, and `async_scope()` (Join-Before-Stop; note `close()` waits on endless scopes, so servers should use `shutdown_in(deadline)`).
+- **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.diag`, and `mthread.manager`.
 
 ## Requirements
 
@@ -108,7 +112,7 @@ cmake -B build/no-diag -G Ninja -DMTHREAD_ENABLE_DIAG=OFF -DMTHREAD_WERROR=ON
 cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failure
 
 # Optional modules (all default ON) can also be toggled independently:
-#   -DMTHREAD_ENABLE_MEMORY=OFF  -DMTHREAD_ENABLE_SIM=OFF  -DMTHREAD_ENABLE_MANAGER=OFF
+#   -DMTHREAD_ENABLE_MEMORY=OFF  -DMTHREAD_ENABLE_CORO=OFF  -DMTHREAD_ENABLE_SIM=OFF  -DMTHREAD_ENABLE_MANAGER=OFF
 
 # Run built examples
 ./build/dev/examples/mthread_example_tasks
@@ -117,6 +121,7 @@ cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failur
 ./build/dev/examples/mthread_example_queue
 ./build/dev/examples/mthread_example_manager
 ./build/dev/examples/mthread_example_sim
+./build/dev/examples/mthread_example_coro
 
 # Verification & hygiene scripts (Python 3.10+, read-only by default)
 python3 scripts/Verify.py --quick         # dev configure/build/test (logs in build/.verify-logs/)

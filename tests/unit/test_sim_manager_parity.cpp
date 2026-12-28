@@ -50,8 +50,11 @@ TEST("sim_manager M3 matches manual sim_scheduler tracking, admission, and shutd
     EXPECT((foreign.error() == mthread::errc::misuse));
 
     // Escape hatch submission shares the same sim_scheduler and sim_clock.
+    // Decision #16: wait_idle() tracks only sim_manager submissions, not escape-hatch work;
+    // close() drains escape-hatch tasks afterward.
     EXPECT(mgr.scheduler().post([&] { mgr_values.push_back(3); }).has_value());
     EXPECT(mgr.wait_idle().has_value());
+    EXPECT_EQ(mgr_values.size(), std::size_t{2});
 
     // 2. Manual equivalent using public sim_scheduler + stop_source + counter/permit.
     std::vector<int> manual_values;
@@ -79,8 +82,8 @@ TEST("sim_manager M3 matches manual sim_scheduler tracking, admission, and shutd
     EXPECT(sched.post([&] { manual_values.push_back(3); }).has_value());
     EXPECT(sched.run_until_idle().has_value());
 
-    EXPECT((mgr_values == manual_values));
     EXPECT(mgr.close().has_value());
+    EXPECT((mgr_values == manual_values));
     EXPECT((mgr.post([] {}).error() == mthread::errc::closed));
 }
 

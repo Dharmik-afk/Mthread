@@ -103,7 +103,29 @@ void run_manager_shutdown_race(std::uint64_t seed) {
         }
     }
 
+#if MTHREAD_ENABLE_CORO
+    auto sc = mgr.async_scope();
     const auto mode = seed % 3U;
+    if (mode == 0U) {
+        // close() drains scopes without requesting root_stop, so use a terminating coroutine.
+        auto sc_res = sc.run([]() -> mthread::co_task<void> { co_return mthread::ok(); }());
+        (void)sc_res;
+    } else {
+        auto sc_res = sc.run([]() -> mthread::co_task<void> {
+            auto tok = co_await mthread::this_coro::stop_token();
+            if (!tok.requested()) {
+                mthread::async_event ev;
+                (void)co_await ev.await(tok);
+            }
+            co_return mthread::ok();
+        }());
+        (void)sc_res;
+    }
+    auto coro_task = mgr.run([]() -> mthread::co_task<int> { co_return mthread::ok(7); }());
+    tasks.push_back(std::move(coro_task));
+#else
+    const auto mode = seed % 3U;
+#endif
     if (mode == 0U) {
         MTHREAD_REQUIRE(mgr.close().has_value());
         MTHREAD_REQUIRE(mgr.in_flight() == 0);

@@ -136,19 +136,33 @@ Mthread/
 │       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
 │       │   └── [Planned]                  # v0.8.0: deadlock, metrics
 │       │
-│       ├── manager/                       # mthread.manager (optional leaf, MTHREAD_ENABLE_MANAGER=ON; M1-M2)
-│       │   ├── manager.cppm               # export module mthread.manager;
+│       ├── manager/                       # mthread.manager (optional leaf, MTHREAD_ENABLE_MANAGER=ON; M1-M2, M4)
+│       │   ├── manager.cppm.in            # Template gating :coro via @MTHREAD_MANAGER_CORO_EXPORTS@
 │       │   ├── manager.cpp                # manager_abi_version() & owner id generator
 │       │   ├── topology.cppm              # topology_policy::partition_cores, resolve_topology_options()
 │       │   ├── options.cppm               # manager_options & validation
-│       │   ├── tracking.cppm              # In-flight tracking & wait_idle*
-│       │   ├── admission.cppm             # task_class concurrency-cap admission tokens
-│       │   ├── shutdown.cppm              # close(), stop(), shutdown_in(deadline)
-│       │   └── runtime.cppm               # manager runtime, pool adoption, run_blocking(), escape hatches
+│       │   ├── tracking.cppm              # In-flight tracking, coro_runs/coro_idle, scope_registry & wait_idle*
+│       │   ├── admission.cppm             # task_class concurrency-cap admission tokens (incl. stop_token & close_stop)
+│       │   ├── shutdown.cppm              # Join-Before-Stop close(), stop(), shutdown_in(deadline)
+│       │   ├── coro.cppm                  # mthread.manager:coro (M4; enabled when MTHREAD_ENABLE_CORO=ON)
+│       │   └── runtime.cppm               # manager runtime, pool adoption, run_blocking(), M4 helpers & escape hatches
+│       │
+│       ├── coro/                          # mthread.coro (optional coroutines, MTHREAD_ENABLE_CORO=ON)
+│       │   ├── coro.cppm                  # export module mthread.coro;
+│       │   ├── coro.cpp                   # coro_abi_version()
+│       │   ├── coro_timer.cpp             # Lazy standalone timer thread (<= 24h Bionic cap, Win32 DLL-safe detach)
+│       │   ├── co_task.cppm               # co_task<T>, this_coro::stop_token(), drop-safe coro_scheduler, task<T> awaiter
+│       │   ├── async_scope.cppm           # async_scope, async_scope_ref
+│       │   ├── sync_wait.cppm             # sync_wait / sync_wait_in
+│       │   ├── stream.cppm                # bounded drain-on-close stream<T>
+│       │   ├── async_lock.cppm            # intrusive async_lock / async_lock_guard
+│       │   ├── async_limit.cppm           # intrusive async_limit / async_limit_guard
+│       │   ├── async_event.cppm           # intrusive manual-reset async_event
+│       │   ├── strand.cppm                # FIFO strand with cooperative budget & inline drain
+│       │   └── combinators.cppm           # lazy when_all, when_any, then, transfer
 │       │
 │       └── [Planned Sub-Modules]
-│           ├── manager/ [extensions]      # v0.5.0 M4: coro; v0.6.0 M5: io; v0.7.0 M6: par; v0.8.0 M7: diag, opt. M8: state
-│           ├── coro/                      # mthread.coro (v0.5.0: co_task, async_scope, sync_wait, stream, async_lock/limit/event, strand, combinators)
+│           ├── manager/ [extensions]      # v0.6.0 M5: io; v0.7.0 M6: par; v0.8.0 M7: diag, opt. M8: state
 │           ├── par/                       # mthread.par (v0.7.0: partitioner, algorithms, mdspan, task_graph)
 │           └── io/                        # mthread.io (v0.6.0: timer, buffer, driver, linux_uring/epoll, bsd_kqueue, win_iocp, tcp, udp, dns, signal, file, ipc, process) + mthread.sim.io (v0.6.0)
 │

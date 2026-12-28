@@ -22,6 +22,35 @@ export namespace mthread {
 class stop_token;
 class stop_source;
 
+// Intrusive zero-allocation cancellation waiter node for awaiter/coroutine frames.
+// Must remain alive and belong to at most one stop_token until unregistered or fired.
+struct stop_waiter {
+    using callback_t = void (*)(stop_waiter*) noexcept;
+
+    callback_t callback{nullptr};
+    void* ctx{nullptr};
+    stop_waiter* prev{nullptr};
+    stop_waiter* next{nullptr};
+    bool registered{false};
+
+    inline stop_waiter() noexcept = default;
+    stop_waiter(const stop_waiter&) = delete;
+    stop_waiter& operator=(const stop_waiter&) = delete;
+    stop_waiter(stop_waiter&&) = delete;
+    stop_waiter& operator=(stop_waiter&&) = delete;
+};
+
+// Returns true if queued on tok's stop_state.
+// If tok is invalid OR stop is already requested, does NOTHING (never invokes
+// node.callback synchronously) and returns false so await_suspend can return false
+// without re-entrancy or double-resumption hazards.
+[[nodiscard]] MTHREAD_CORE_API bool register_stop_waiter(const stop_token& tok,
+                                                         stop_waiter& node) noexcept;
+
+// Unlinks node under stop_state::mtx; if node.callback is currently running on another
+// thread, waits until it returns (identical guarantee to stop_hook::remove()).
+MTHREAD_CORE_API void unregister_stop_waiter(const stop_token& tok, stop_waiter& node) noexcept;
+
 // Movable RAII registration for a stop callback.
 // Declare `stop_hook` AFTER any state referenced by its callback (so reverse member destruction
 // unregisters and waits for in-flight execution before that state is destroyed), or call
@@ -118,6 +147,10 @@ public:
 
 private:
     friend class stop_source;
+    friend MTHREAD_CORE_API bool register_stop_waiter(const stop_token& tok,
+                                                      stop_waiter& node) noexcept;
+    friend MTHREAD_CORE_API void unregister_stop_waiter(const stop_token& tok,
+                                                        stop_waiter& node) noexcept;
 
     explicit inline stop_token(std::shared_ptr<core::stop_state> state) noexcept
         : state_(std::move(state)) {}

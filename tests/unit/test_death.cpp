@@ -203,6 +203,65 @@ int main(int argc, char** argv) {
     }
 #endif
 #endif
+#if MTHREAD_ENABLE_CORO
+    if (test_case == "moved_from_async_scope") {
+        mthread::async_scope a;
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto n = a.active();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_stream") {
+        mthread::stream<int> a{1};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto r = a.try_get();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_async_lock") {
+        mthread::async_lock a;
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto g = a.try_hold();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_async_limit") {
+        mthread::async_limit a{1};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto g = a.try_hold();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_async_event") {
+        mthread::async_event a;
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] bool s = a.is_set();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_strand") {
+        mthread::worker_pool pool{1};
+        mthread::strand a{pool};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto r = a.post([] {});
+        (void)b;
+        return 0;
+    }
+    if (test_case == "async_limit_zero") {
+        [[maybe_unused]] mthread::async_limit lim{0};
+        return 0;
+    }
+    if (test_case == "stream_zero") {
+        [[maybe_unused]] mthread::stream<int> st{0};
+        return 0;
+    }
+#endif
 #if MTHREAD_ENABLE_MANAGER
     if (test_case == "manager_blocking_when_absent") {
         mthread::manager mgr{{.compute_threads = 1}};

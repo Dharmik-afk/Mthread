@@ -358,6 +358,55 @@ int main() {
     MTHREAD_ASSERT(mthread::stacktrace::capture(0, 0).empty());
 #endif
 
+#if MTHREAD_ENABLE_CORO
+    {
+        MTHREAD_ASSERT(mthread::abi::coro_abi_version() > 0);
+        auto make_val = [](int x) -> mthread::co_task<int> {
+            auto tok = co_await mthread::this_coro::stop_token();
+            if (tok.requested()) {
+                co_return mthread::fail(mthread::errc::cancelled);
+            }
+            co_return mthread::ok(x);
+        };
+        auto chained = mthread::then(make_val(20), [](int x) { return x + 22; });
+        MTHREAD_ASSERT(mthread::sync_wait(std::move(chained)).value() == 42);
+
+        mthread::async_lock alk;
+        mthread::async_limit alim{1};
+        mthread::async_event aev;
+        auto ast = mthread::stream<non_default_val>::create(2).value();
+        aev.set();
+        auto sync_coro = [&]() -> mthread::co_task<int> {
+            MTHREAD_CO_TRY(lg, co_await alk.hold());
+            MTHREAD_CO_TRY(sg, co_await alim.hold());
+            MTHREAD_CO_TRY_VOID(co_await aev.await());
+            MTHREAD_CO_TRY_VOID(co_await ast.put(non_default_val{19}));
+            MTHREAD_CO_TRY(item, co_await ast.get());
+            (void)lg;
+            (void)sg;
+            co_return mthread::ok(item.v);
+        };
+        MTHREAD_ASSERT(mthread::sync_wait(sync_coro()).value() == 19);
+
+        auto [pt, pc] = mthread::make_task_pair<int>();
+        MTHREAD_ASSERT(pc.begin());
+        pc.set_value(55);
+        MTHREAD_ASSERT(pt.try_get().value() == 55);
+
+#if MTHREAD_ENABLE_MANAGER
+        auto cmgr = mthread::manager::create({.compute_threads = 2}).value();
+        auto ct = cmgr.run(mthread::priority::high, make_val(12));
+        MTHREAD_ASSERT(ct.get().value() == 12);
+        auto cst = cmgr.strand();
+        MTHREAD_ASSERT(cst.run([] { return 8; }).get().value() == 8);
+        auto csc = cmgr.async_scope();
+        MTHREAD_ASSERT(
+            csc.run([]() -> mthread::co_task<void> { co_return mthread::ok(); }()).has_value());
+        MTHREAD_ASSERT(cmgr.close().has_value());
+#endif
+    }
+#endif
+
 #if MTHREAD_ENABLE_SIM
     {
         auto sched_res = mthread::sim_scheduler::create(77);

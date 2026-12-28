@@ -5,6 +5,36 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
+## [0.5.0] - 2026-12-28
+
+Wave 3 **`v0.5.0`** (`VERSION` `0.5.0`): adds **`mthread.coro`**, pre-M4 `mthread.manager`/`sim_manager` fixes, intrusive zero-allocation cancellation/task boundary hooks, **`mthread.manager:coro` (M4)**, the matching `sim_manager` M4 scope-teardown slice, `specs/async_scope_teardown.tla`, and `examples/07_coroutines_and_scopes.cpp`. Additive on top of `v0.4.0` (with tighter `partition_cores` behavior preserving explicit per-pool affinity).
+
+### Added
+- **Core & Exec boundary hooks (Decision `#21`):**
+  - `mthread.core:stop`: intrusive zero-allocation `stop_waiter` (`callback`, `ctx`), `register_stop_waiter()` (returns `false` without synchronous callback if already requested), and `unregister_stop_waiter()` (reusing `stop_state::runner_thread`).
+  - `mthread.exec:task`: intrusive `task_waiter` (`on_done`, `ctx`) with `running_waiter` / `waiter_runner_thread` synchronization, `task<T>::try_get()`, `task<T>::register_waiter()` / `unregister_waiter()`, non-blocking `task<T>::cancel_and_detach()`, and public non-virtual `task_completer<T>` / `make_task_pair<T>()` (first call wins; unfulfilled destructor resolves with `errc::cancelled`).
+  - `mthread.exec:worker_pool` & `mthread.sim:scheduler`: additive `post(priority, ...)` and fire-and-forget `post_at(time_point, priority, ...)`.
+- **`mthread.coro`** (`MTHREAD_CORO_API`, gated by `MTHREAD_ENABLE_CORO=ON`, re-exported by umbrella `mthread` and by `mthread.sim` when enabled):
+  - `mthread.coro:co_task`: move-only lazy `co_task<T>` (`return_value(result<void>)` for `MTHREAD_CO_TRY_VOID`, symmetric transfer, `this_coro::stop_token()`, `-fno-exceptions` `operator new(std::size_t) noexcept` + `get_return_object_on_allocation_failure()`), drop-safe `coro_scheduler` (`void (*)(void*, bool dropped) noexcept` carrying `priority`), and non-blocking `operator co_await(task<T>&)` / `operator co_await(task<T>&&)` (early destroy calls `cancel_and_detach()`).
+  - `mthread.coro:async_scope`: move-only `async_scope` + minimal opaque `async_scope_ref` (`expired()`, `is_idle()`, `close()`, `cancel_all()`, `cancel_and_wait()`, `wait_idle_in(deadline)`), `make_closed()`, `final_suspend` frame-destroy-before-decrement ordering, and `in_scheduler()` `errc::misuse` guards.
+  - `mthread.coro:sync_wait`: `sync_wait()` / `sync_wait_in()` with `in_scheduler()` `errc::misuse` guard, completion-wins/cancel-beats-timeout rules, ASan-safe unwind wait, and lazy `coro_timer.cpp` (only for standalone `_in()` waits; `<= 24h` Bionic slice cap; Windows DLL-safe detach).
+  - `mthread.coro:{stream,async_lock,async_limit,async_event}`: bounded drain-on-close `stream<T>`, move-only `async_lock` / `async_limit` / `async_event` with intrusive zero-alloc FIFO waiters and `stop_waiter` cancellation.
+  - `mthread.coro:strand` (Decision `#6`): `strand(worker_pool&)` / `strand::create(worker_pool&)` / `strand(coro_scheduler)` with cooperative budgeting and iterative lock-free inline drain when re-posting fails (`errc::closed` / `errc::resource_exhausted`).
+  - `mthread.coro:combinators` (Decision `#5`): lazy `co_task<...>` combinators `when_all`, `when_any`, `then`, and `transfer` (pre-allocated `stop_source` on `when_all`/`when_any` for zero-alloc execution after frame creation).
+- **Manager M4 (`mthread.manager:coro`, gated by `MTHREAD_ENABLE_MANAGER && MTHREAD_ENABLE_CORO`, via `manager.cppm.in`) & `sim_manager` M4 slice:**
+  - `run(co_task<T>)`, `run(priority, co_task<T>)` (returning `task<T>` / `sim_task<T>`, linking handle cancel + `root_stop` into ambient `this_coro::stop_token()`, tracked in `coro_runs` + `coro_idle`).
+  - `strand()` and `async_scope()` (single-mutex linearizable `scope_registry`, amortized pruning, pre-closed on shutdown, excluded from `in_flight()`/`wait_idle*()`).
+  - Join-Before-Stop teardown order across `close()`, `stop()`, and `shutdown_in()` (joining both live `async_scope`s and direct `coro_runs` before pool stop; deferring pool stop when `stop()` is called from a worker with live coroutine work; delegating `close()` to `stop()` after a deferred stop).
+  - Caller `stop_token` overloads on class admission: `run(cls, tok, fn, args...)` and `run_in(d, cls, tok, fn, args...)` with `cancelled > closed > timed_out` precedence.
+- **Verification & example:** added `specs/async_scope_teardown.tla` (registered in `scripts/RunModelCheck.py`), `tests/unit/test_manager_shared_scenarios.cpp`, `tests/unit/test_coro.cpp` (incl. 100k-deep chain), `tests/unit/test_coro_alloc.cpp` (0 heap allocs on non-timed contended handoffs & pipelines), `tests/sim/test_coro_fairness.cpp`, `examples/07_coroutines_and_scopes.cpp`, `no-coro` config in `scripts/Verify.py`, and extended `test_manager.cpp`, `test_manager_parity.cpp`, `test_layout.cpp`, `test_death.cpp`, `test_no_except_parity.cpp`, `test_sim_sweep.cpp`, and `compile_fail_cases.cpp`.
+
+### Fixed
+- `scripts/check_manager_imports.py`: now also audits `.cppm.in` templates (`src/mthread/manager/manager.cppm.in`, `src/mthread/sim/sim.cppm.in`).
+- `mthread.manager:topology`: `topology_policy::partition_cores` now preserves explicit user affinity settings independently per pool instead of silently overwriting them.
+- `mthread.manager` & `mthread.sim:manager`: added `close_stop` so graceful `close()` wakes submitters blocked in class admission with `errc::closed` (while `cancelled` beats `closed` and `timed_out`).
+- `mthread.sim:manager`: aligned `wait_idle_in()` and `shutdown_in()` with Decision `#16` (no longer waits on escape-hatch `sched_.pending_count()` tasks) and reused `sim_detail::next_sim_manager_owner_id()`.
+- `mthread.manager:runtime`: removed duplicate `resolved_compute_count()` / `resolve_topology_options()` evaluation in constructor initializer list.
+
 ## [0.4.0] - 2026-12-28
 
 Wave 2 **`v0.4.0`** (`VERSION` `0.4.0`): adds deterministic simulation core **`mthread.sim`** (`v0.4.0-alpha.1` `clock`/`scheduler`, `v0.4.0-beta.1` `faults` + 10,000-seed sweep, and `v0.4.0-beta.2` **`sim_manager` M3**, decision `#17`). Strictly additive on top of `v0.3.0`.

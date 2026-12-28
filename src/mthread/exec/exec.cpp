@@ -823,7 +823,92 @@ task_state task_shared_base::snapshot_state() noexcept {
     return state;
 }
 
+bool task_shared_base::begin_from_pending() noexcept {
+    std::scoped_lock lk(mtx);
+    if (state != task_state::pending || stop_src.stop_requested()) {
+        if (state == task_state::pending) {
+            state = task_state::cancelled;
+            err = errc::cancelled;
+        }
+        return false;
+    }
+    state = task_state::running;
+    return true;
+}
+
+bool task_shared_base::register_done_waiter(task_waiter& node) noexcept {
+    std::scoped_lock lk(mtx);
+    if (is_final(state)) {
+        return false;
+    }
+    MTHREAD_REQUIRE(!node.registered);
+    node.prev = waiter_tail;
+    node.next = nullptr;
+    if (waiter_tail != nullptr) {
+        waiter_tail->next = &node;
+    } else {
+        waiter_head = &node;
+    }
+    waiter_tail = &node;
+    node.registered = true;
+    return true;
+}
+
+void task_shared_base::unregister_done_waiter(task_waiter& node) noexcept {
+    std::unique_lock lk(mtx);
+    if (node.registered) {
+        if (node.prev != nullptr) {
+            node.prev->next = node.next;
+        } else {
+            waiter_head = node.next;
+        }
+        if (node.next != nullptr) {
+            node.next->prev = node.prev;
+        } else {
+            waiter_tail = node.prev;
+        }
+        node.prev = nullptr;
+        node.next = nullptr;
+        node.registered = false;
+        return;
+    }
+    if (running_waiter == &node && waiter_runner_thread != std::this_thread::get_id()) {
+        cv.wait(lk, [&] { return running_waiter != &node; });
+    }
+}
+
+void task_shared_base::notify_done_waiters() noexcept {
+    std::unique_lock lk(mtx);
+    while (waiter_head != nullptr) {
+        task_waiter* w = waiter_head;
+        waiter_head = w->next;
+        if (waiter_head != nullptr) {
+            waiter_head->prev = nullptr;
+        } else {
+            waiter_tail = nullptr;
+        }
+        w->prev = nullptr;
+        w->next = nullptr;
+        w->registered = false;
+        const auto cb = w->on_done;
+        running_waiter = w;
+        waiter_runner_thread = std::this_thread::get_id();
+        lk.unlock();
+
+        if (cb != nullptr) {
+            // Never dereference w after cb returns (callback may destroy owning frame).
+            cb(w);
+        }
+
+        lk.lock();
+        running_waiter = nullptr;
+        waiter_runner_thread = {};
+        cv.notify_all();
+    }
+}
+
 void task_shared_base::request_stop() noexcept {
+    bool became_cancelled = false;
     {
         std::scoped_lock lk(mtx);
         if (is_final(state)) {
@@ -832,16 +917,24 @@ void task_shared_base::request_stop() noexcept {
         if (state == task_state::pending) {
             state = task_state::cancelled;
             err = errc::cancelled;
+            became_cancelled = true;
         }
     }
-    stop_src.request_stop();
+    (void)stop_src.request_stop();
     cv.notify_all();
+    if (became_cancelled) {
+        notify_done_waiters();
+    }
+}
+
+void task_shared_base::release_nonblocking() noexcept {
+    request_stop();
 }
 
 void task_shared_base::stop_and_wait_on_release() noexcept {
     request_stop();
     std::unique_lock lk(mtx);
-    if (running_thread == std::this_thread::get_id()) {
+    if (detach_on_release || running_thread == std::this_thread::get_id()) {
         return;
     }
     cv.wait(lk, [&] { return is_final(state); });
@@ -852,27 +945,47 @@ void task_shared_base::stop_and_wait_on_release() noexcept {
 }
 
 void task_shared_base::finish_void() noexcept {
+    bool transitioned = false;
     {
         std::scoped_lock lk(mtx);
-        state = task_state::completed;
-        running_thread = {};
+        if (!is_final(state)) {
+            state = task_state::completed;
+            running_thread = {};
+            transitioned = true;
+        }
     }
-    cv.notify_all();
+    if (transitioned) {
+        cv.notify_all();
+        notify_done_waiters();
+    }
 }
 
 void task_shared_base::finish_error(error e) noexcept {
+    bool transitioned = false;
     {
         std::scoped_lock lk(mtx);
-        err = e;
-        state = (e == errc::cancelled) ? task_state::cancelled : task_state::failed;
-        running_thread = {};
+        if (!is_final(state)) {
+            err = e;
+            state = (e == errc::cancelled) ? task_state::cancelled : task_state::failed;
+            running_thread = {};
+            transitioned = true;
+        }
+    }
+    if (!transitioned) {
+        return;
     }
     cv.notify_all();
+    notify_done_waiters();
     if (e.is_error() && e != errc::cancelled) {
         if (auto sc = scope_ref.lock()) {
             record_scope_error(*sc, e);
         }
     }
+}
+
+void task_shared_base::finish_value_notify() noexcept {
+    cv.notify_all();
+    notify_done_waiters();
 }
 
 std::shared_ptr<scope_state> make_scope_state(std::shared_ptr<pool_shared> pool) {

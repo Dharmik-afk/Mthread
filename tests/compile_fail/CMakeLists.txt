@@ -83,6 +83,22 @@ mthread_add_compile_fail_test(ignored_oneshot_try_get MTHREAD_CF_IGNORED_ONESHOT
 
 mthread_add_compile_fail_test(bad_format MTHREAD_CF_BAD_FORMAT "(error:|error C)")
 
+if(MTHREAD_ENABLE_CORO)
+    mthread_add_compile_fail_test(copy_co_task MTHREAD_CF_COPY_CO_TASK "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(ignored_co_task MTHREAD_CF_IGNORED_CO_TASK "(nodiscard|unused-result|C4834)")
+    mthread_add_compile_fail_test(copy_async_scope MTHREAD_CF_COPY_ASYNC_SCOPE "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_stream MTHREAD_CF_COPY_STREAM "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_async_lock MTHREAD_CF_COPY_ASYNC_LOCK "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_async_lock_guard MTHREAD_CF_COPY_ASYNC_LOCK_GUARD "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_async_limit MTHREAD_CF_COPY_ASYNC_LIMIT "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_async_limit_guard MTHREAD_CF_COPY_ASYNC_LIMIT_GUARD "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_async_event MTHREAD_CF_COPY_ASYNC_EVENT "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_strand MTHREAD_CF_COPY_STRAND "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(ignored_stream_try_put MTHREAD_CF_IGNORED_STREAM_TRY_PUT "(nodiscard|unused-result|C4834)")
+    mthread_add_compile_fail_test(ignored_stream_try_get MTHREAD_CF_IGNORED_STREAM_TRY_GET "(nodiscard|unused-result|C4834)")
+    mthread_add_compile_fail_test(ref_return_then MTHREAD_CF_REF_RETURN_THEN "(reference|static_assert|error:|error C)")
+endif()
+
 if(MTHREAD_ENABLE_SIM)
     mthread_add_compile_fail_test(copy_sim_scheduler MTHREAD_CF_COPY_SIM_SCHEDULER "(deleted|error:|error C)")
     mthread_add_compile_fail_test(copy_sim_task MTHREAD_CF_COPY_SIM_TASK "(deleted|error:|error C)")

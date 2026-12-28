@@ -19,6 +19,9 @@ struct stop_state {
     bool requested{false};
     std::uint64_t next_id{1};
     std::deque<stop_callback_node> callbacks;
+    stop_waiter* waiter_head{nullptr};
+    stop_waiter* waiter_tail{nullptr};
+    stop_waiter* running_waiter{nullptr};
     std::vector<std::weak_ptr<stop_state>> linked_children;
     std::uint64_t running_id{0};
     std::thread::id runner_thread{};
@@ -54,6 +57,31 @@ struct stop_state {
             cv.notify_all();
         }
 
+        while (waiter_head != nullptr) {
+            stop_waiter* w = waiter_head;
+            waiter_head = w->next;
+            if (waiter_head != nullptr) {
+                waiter_head->prev = nullptr;
+            } else {
+                waiter_tail = nullptr;
+            }
+            w->prev = nullptr;
+            w->next = nullptr;
+            w->registered = false;
+            const auto cb = w->callback;
+            running_waiter = w;
+            lk.unlock();
+
+            if (cb != nullptr) {
+                // Never dereference w after cb returns (callback may destroy owning frame).
+                cb(w);
+            }
+
+            lk.lock();
+            running_waiter = nullptr;
+            cv.notify_all();
+        }
+
         runner_thread = {};
         cv.notify_all();
         lk.unlock();
@@ -64,6 +92,47 @@ struct stop_state {
             }
         }
         return true;
+    }
+
+    bool register_waiter(stop_waiter& node) noexcept {
+        std::scoped_lock lk(mtx);
+        if (requested) {
+            return false;
+        }
+        MTHREAD_REQUIRE(!node.registered);
+        node.prev = waiter_tail;
+        node.next = nullptr;
+        if (waiter_tail != nullptr) {
+            waiter_tail->next = &node;
+        } else {
+            waiter_head = &node;
+        }
+        waiter_tail = &node;
+        node.registered = true;
+        return true;
+    }
+
+    void unregister_waiter(stop_waiter& node) noexcept {
+        std::unique_lock lk(mtx);
+        if (node.registered) {
+            if (node.prev != nullptr) {
+                node.prev->next = node.next;
+            } else {
+                waiter_head = node.next;
+            }
+            if (node.next != nullptr) {
+                node.next->prev = node.prev;
+            } else {
+                waiter_tail = node.prev;
+            }
+            node.prev = nullptr;
+            node.next = nullptr;
+            node.registered = false;
+            return;
+        }
+        if (running_waiter == &node && runner_thread != std::this_thread::get_id()) {
+            cv.wait(lk, [&] { return running_waiter != &node; });
+        }
     }
 
     std::uint64_t register_callback(fn::unique_fn<void() noexcept> fn) {
@@ -126,6 +195,20 @@ std::uint64_t register_stop_callback(const std::shared_ptr<stop_state>& state,
 } // namespace mthread::core
 
 namespace mthread {
+
+bool register_stop_waiter(const stop_token& tok, stop_waiter& node) noexcept {
+    if (!tok.state_) {
+        return false;
+    }
+    return tok.state_->register_waiter(node);
+}
+
+void unregister_stop_waiter(const stop_token& tok, stop_waiter& node) noexcept {
+    if (!tok.state_) {
+        return;
+    }
+    tok.state_->unregister_waiter(node);
+}
 
 void stop_hook::remove() noexcept {
     if (state_ && id_ != 0) {
