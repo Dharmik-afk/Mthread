@@ -17,7 +17,7 @@ set_target_properties(mthread_install_consumer PROPERTIES
     CXX_SCAN_FOR_MODULES ON
 )
 if(MSVC)
-    target_compile_options(mthread_install_consumer PRIVATE /W4 /WX /permissive-)
+    target_compile_options(mthread_install_consumer PRIVATE /W4 /WX /permissive- /wd4251 /wd4275 /wd4324)
 else()
     target_compile_options(mthread_install_consumer PRIVATE
         -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Werror
