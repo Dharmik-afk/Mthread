@@ -168,8 +168,10 @@ public:
 #endif
         }
         a->store(b, item);
+        // Keep the explicit release fence for GenMC/formal equivalence AND use a release store on
+        // bottom_ so TSan observes the exact push->steal happens-before edge.
         std::atomic_thread_fence(std::memory_order_release);
-        bottom_.store(b + 1, std::memory_order_relaxed);
+        bottom_.store(b + 1, std::memory_order_release);
         return true;
     }
 
