@@ -74,10 +74,11 @@ function(mthread_configure_submodule target_name export_name macro_prefix)
     mthread_apply_warnings(${target_name})
     mthread_apply_sanitizers(${target_name})
     set_target_properties(${target_name} PROPERTIES EXPORT_NAME "${export_name}")
-    target_compile_definitions(${target_name}
-        PRIVATE "${macro_prefix}_EXPORTS"
-        PUBLIC "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>:${macro_prefix}_SHARED>"
-    )
+    target_compile_definitions(${target_name} PRIVATE "${macro_prefix}_EXPORTS")
+    get_target_property(_mthread_target_type ${target_name} TYPE)
+    if(_mthread_target_type STREQUAL "SHARED_LIBRARY")
+        target_compile_definitions(${target_name} PUBLIC "${macro_prefix}_SHARED")
+    endif()
 endfunction()
 
 set(_mthread_install_targets)
