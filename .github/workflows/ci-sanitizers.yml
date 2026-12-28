@@ -37,7 +37,7 @@ jobs:
           echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-21 libc++-21-dev libc++abi-21-dev libclang-rt-21-dev libunwind-21-dev
+            clang-21 llvm-21 libc++-21-dev libc++abi-21-dev libclang-rt-21-dev libunwind-21-dev
           echo "/usr/lib/llvm-21/bin" >> "${GITHUB_PATH}"
           mod_json="$(find /usr/lib/llvm-21 /usr/share -name 'libc++.modules.json' 2>/dev/null | head -n 1 || true)"
           echo "Found libc++.modules.json: ${mod_json:-none}"
@@ -57,7 +57,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         env:
-          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tsan.supp
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tsan.supp:external_symbolizer_path=/usr/lib/llvm-21/bin/llvm-symbolizer
         run: ctest --preset ${{ matrix.preset }} --output-on-failure
 
   fuzz-smoke:

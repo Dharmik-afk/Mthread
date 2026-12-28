@@ -24,6 +24,7 @@ namespace mthread::os {
 
 namespace {
 
+#if defined(_WIN32) || defined(__ANDROID__) || defined(__linux__)
 [[nodiscard]] std::size_t compute_affinity_cpu_index(std::size_t worker_index,
                                                      std::size_t core_offset,
                                                      std::size_t core_count,
@@ -33,6 +34,7 @@ namespace {
     const std::size_t effective_offset = core_offset % allowed_count;
     return (effective_offset + (worker_index % effective_count)) % allowed_count;
 }
+#endif
 
 } // namespace
 

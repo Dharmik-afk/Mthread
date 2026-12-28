@@ -125,10 +125,19 @@
 #define MTHREAD_MANAGER_API
 #endif
 
+#if defined(_MSC_VER)
+// MSVC retains dllexport from mthread.core's GMF inside module BMIs when fail() invokes
+// MTHREAD_REQUIRE, causing C4273 when downstream DLLs include this header as dllimport.
+#pragma warning(push)
+#pragma warning(disable : 4273)
+#endif
 extern "C" {
 [[noreturn]] MTHREAD_CORE_API void
 mthread_on_assert_fail(const char* file, int line, const char* func, const char* expr) noexcept;
 }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 #if defined(NDEBUG)
 #define MTHREAD_ASSERT(expr) ((void)0)
