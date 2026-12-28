@@ -5,11 +5,25 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
-## [0.3.0] - 2026-12-27 (alpha.1 — in progress)
+## [0.3.0] - 2026-12-28
 
-Wave 1B checkpoint **`v0.3.0-alpha.1`** (`VERSION` `0.3.0`): API-ergonomics pass implementing resolved decisions `#10`–`#14` (unblocking Manager M1). `v0.3.0-alpha.2` (`mthread.memory`) awaits Open Decision `#9`. Also carries post-`v0.2.0` CI/tooling/model-check improvements previously listed under `[Unreleased]`.
+Wave 1B **`v0.3.0`** (`VERSION` `0.3.0`): completes `v0.3.0-alpha.1` (API-ergonomics pass, decisions `#10`–`#14`), `v0.3.0-alpha.2` (public `mthread.memory`, decision `#9`), `v0.3.0-beta.1` (`errc::would_block` and split lock-free channels, decisions `#2`–`#4`), `v0.3.0-beta.2` (`mthread.manager` M1 core runtime, decisions `#15`, `#16`, `#18`, `#19`), and `v0.3.0-beta.3` (`mthread.manager` M2 blocking pool, additive `pool_options` topology, and `task_class` admission). Also carries post-`v0.2.0` CI/tooling/model-check improvements previously listed under `[Unreleased]`.
 
 ### Added
+- **`mthread.memory`** (`MTHREAD_MEMORY_API`, gated by `MTHREAD_ENABLE_MEMORY=ON`, Decision `#9`):
+  - `mthread.memory:slab`: move-only `slab_allocator` covering 64B–1024B size classes with thread-local freelists, lock-free MPSC remote-free inboxes, orphaned-arena exit safety, and `-fno-exceptions -fno-rtti` support.
+  - `mthread.memory:ebr`: move-only `ebr_domain` and RAII `ebr_guard` implementing 3-epoch reclamation with monotonic epoch stamps, nested pins, orphan draining, and off-lock deletion.
+  - `mthread.memory:hazard_ptr`: move-only `hazard_domain` and `hazard_guard<T>` implementing bounded-memory Michael (2004) hazard pointers with `seq_cst` fence handshake and off-lock deletion.
+- **`mthread.core:result`**: added `errc::would_block` (`"would block"`, still 1-byte lock-free `error`, Decision `#2`).
+- **`mthread.sync` split lock-free channels** (Decisions `#3`–`#4`):
+  - `mthread.sync:spsc_queue`: move-only `(spsc_sender<T>, spsc_receiver<T>)` pair with exact capacity enforcement, move-only / non-default-constructible storage, drain-on-close, and private shared GenMC header `src/mthread/sync/spsc_ring.hpp`.
+  - `mthread.sync:oneshot`: move-only `(oneshot_sender<T>, oneshot_receiver<T>)` pair with completion-wins-over-close state machine and private shared GenMC header `src/mthread/sync/oneshot_ctrl.hpp`.
+  - `mthread.sync:watch`: move-only `(watch_sender<T>, watch_receiver<T>)` pair using explicit `seen_version` lost-update protection where updates win over close.
+- **`mthread.exec`**: added `pool_options.{affinity_offset,affinity_count}` (and `os::set_current_thread_affinity(..., core_offset, core_count)`) for disjoint core-range pinning, plus additive `task<T>::failed(error)` factory.
+- **`mthread.manager`** (`MTHREAD_MANAGER_API`, gated by `MTHREAD_ENABLE_MANAGER=ON`, Decisions `#15`, `#16`, `#18`, `#19`):
+  - M1 (`options`, `tracking`, `shutdown`, `runtime`): optional leaf runtime policy layer built solely on public modules (`worker_pool`, `guarded`, `event`, `stop_source::link`, `deadline`), with `manager(worker_pool&&)` adoption, `compute()`/`token()` escape hatches, tracked `run*`/`post`/`scope`, non-blocking `run_every`, `in_flight()`/`wait_idle*()`, and `close()`/`stop()`/`shutdown_in(deadline)`.
+  - M2 (`topology`, `admission`): optional blocking pool + `run_blocking()`, `topology_policy::partition_cores` (`resolve_topology_options()`), and copyable `task_class` concurrency-cap tokens (`add_class()`, `run()`, `run_in()`, `try_run()` returning `errc::would_block`, cross-manager/worker `errc::misuse`).
+- Verification, scripts & examples: added `scripts/check_manager_imports.py` (wired into `ci-layout-audit.yml`), `tests/model_check/litmus_{spsc,oneshot}.cpp` (registered in `scripts/RunModelCheck.py`), `tests/unit/test_{memory,manager,manager_parity}.cpp`, `examples/05_manager_and_channels.cpp`, new death/compile-fail cases, and `-fno-exceptions -fno-rtti` parity coverage across all new APIs.
 - `mthread.core:cache_line`: added `cache_aligned<T>::operator->()`, `operator*()` (`&`, `const&`, `&&`, `const&&`), and `get()` (`&`, `const&`) while keeping `T value{};` as sole data member (aggregate, standard-layout).
 - `mthread.core:stop`: added cycle-free `stop_source::link(const stop_token& parent) const` (weak-pointer forwarding with expired-entry pruning, zero reference cycles, zero nested mutex locks) and `stop_token::on_request_weak(std::weak_ptr<T> owner, Fn&& fn) const -> stop_hook` requiring `std::is_nothrow_invocable_v<std::decay_t<Fn>&, T&>` (drops the temporary strong reference strictly after `fn` returns, with no stop mutex held).
 - `mthread.sync:event`: added weak-reference `notify_on_stop(const stop_token& tok, event& ev) -> stop_hook` (reusing module-internal `sync::signal_event_state` so `mthread.core` stays acyclic).

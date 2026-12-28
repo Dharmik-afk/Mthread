@@ -217,6 +217,95 @@ void cf_run() {
     [[maybe_unused]] auto b = a;
 }
 
+#elif defined(MTHREAD_CF_COPY_SLAB_ALLOCATOR)
+void cf_run() {
+    mthread::slab_allocator a{8};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_EBR_DOMAIN)
+void cf_run() {
+    mthread::ebr_domain a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_EBR_GUARD)
+void cf_run() {
+    mthread::ebr_domain a;
+    auto g1 = a.pin();
+    [[maybe_unused]] auto g2 = g1;
+}
+
+#elif defined(MTHREAD_CF_COPY_HAZARD_DOMAIN)
+void cf_run() {
+    mthread::hazard_domain a;
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_HAZARD_GUARD)
+void cf_run() {
+    mthread::hazard_domain a;
+    std::atomic<int*> slot{nullptr};
+    auto g1 = a.protect(slot);
+    [[maybe_unused]] auto g2 = g1;
+}
+
+#elif defined(MTHREAD_CF_COPY_SPSC_SENDER)
+void cf_run() {
+    auto [tx, rx] = mthread::spsc_queue<int>::create(1).value();
+    [[maybe_unused]] auto tx2 = tx;
+    (void)rx;
+}
+
+#elif defined(MTHREAD_CF_COPY_SPSC_RECEIVER)
+void cf_run() {
+    auto [tx, rx] = mthread::spsc_queue<int>::create(1).value();
+    [[maybe_unused]] auto rx2 = rx;
+    (void)tx;
+}
+
+#elif defined(MTHREAD_CF_COPY_ONESHOT_SENDER)
+void cf_run() {
+    auto [tx, rx] = mthread::oneshot<int>::create().value();
+    [[maybe_unused]] auto tx2 = tx;
+    (void)rx;
+}
+
+#elif defined(MTHREAD_CF_COPY_ONESHOT_RECEIVER)
+void cf_run() {
+    auto [tx, rx] = mthread::oneshot<int>::create().value();
+    [[maybe_unused]] auto rx2 = rx;
+    (void)tx;
+}
+
+#elif defined(MTHREAD_CF_COPY_WATCH_SENDER)
+void cf_run() {
+    auto [tx, rx] = mthread::watch<int>::create(0).value();
+    [[maybe_unused]] auto tx2 = tx;
+    (void)rx;
+}
+
+#elif defined(MTHREAD_CF_COPY_WATCH_RECEIVER)
+void cf_run() {
+    auto [tx, rx] = mthread::watch<int>::create(0).value();
+    [[maybe_unused]] auto rx2 = rx;
+    (void)tx;
+}
+
+#elif defined(MTHREAD_CF_IGNORED_SPSC_TRY_PUT)
+void cf_run() {
+    auto [tx, rx] = mthread::spsc_queue<int>::create(1).value();
+    tx.try_put(1);
+    (void)rx;
+}
+
+#elif defined(MTHREAD_CF_IGNORED_ONESHOT_TRY_GET)
+void cf_run() {
+    auto [tx, rx] = mthread::oneshot<int>::create().value();
+    rx.try_get();
+    (void)tx;
+}
+
 #elif defined(MTHREAD_CF_BAD_FORMAT)
 void cf_run() {
     mthread::error err{mthread::errc::timed_out};
@@ -263,6 +352,52 @@ void cf_run() {
 
 #elif defined(MTHREAD_CF_HIDDEN_EXEC_ENQUEUE)
 void cf_run() {
+    [[maybe_unused]] auto r =
+        mthread::exec::enqueue_ready({}, mthread::priority::normal, {}, {}, {});
+}
+
+#elif defined(MTHREAD_CF_COPY_MANAGER)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_IGNORED_MANAGER_CLOSE)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    a.close();
+}
+
+#elif defined(MTHREAD_CF_IGNORED_MANAGER_STOP)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    a.stop();
+}
+
+#elif defined(MTHREAD_CF_IGNORED_MANAGER_SHUTDOWN_IN)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    a.shutdown_in(10ms);
+}
+
+#elif defined(MTHREAD_CF_MANAGER_PRIVATE_FN)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    (void)a;
+    [[maybe_unused]] mthread::fn::unique_fn<void() noexcept> f{};
+}
+
+#elif defined(MTHREAD_CF_MANAGER_PRIVATE_OS)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    (void)a;
+    [[maybe_unused]] mthread::os::os_thread t{};
+}
+
+#elif defined(MTHREAD_CF_MANAGER_PRIVATE_EXEC_INTERNAL)
+void cf_run() {
+    mthread::manager a{{.compute_threads = 1}};
+    (void)a;
     [[maybe_unused]] auto r =
         mthread::exec::enqueue_ready({}, mthread::priority::normal, {}, {}, {});
 }

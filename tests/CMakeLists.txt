@@ -40,6 +40,8 @@ function(mthread_configure_mtest_target target_name source_file)
     mthread_apply_sanitizers("${target_name}")
     target_compile_definitions("${target_name}" PRIVATE
         "MTHREAD_ENABLE_DIAG=$<BOOL:${MTHREAD_ENABLE_DIAG}>"
+        "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
+        "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
     )
 endfunction()
 
@@ -51,6 +53,10 @@ target_link_libraries(mthread_test_core PRIVATE mthread::fn)
 mthread_configure_mtest_target(mthread_test_sync unit/test_sync.cpp)
 mthread_configure_mtest_target(mthread_test_exec unit/test_exec.cpp)
 target_link_libraries(mthread_test_exec PRIVATE mthread::os)
+mthread_configure_mtest_target(mthread_test_memory unit/test_memory.cpp)
+mthread_configure_mtest_target(mthread_test_manager unit/test_manager.cpp)
+target_link_libraries(mthread_test_manager PRIVATE mthread::os)
+mthread_configure_mtest_target(mthread_test_manager_parity unit/test_manager_parity.cpp)
 
 add_executable(mthread_test_update_example unit/test_update_example.cpp)
 target_link_libraries(mthread_test_update_example PRIVATE mthread::mthread)
@@ -64,11 +70,15 @@ endif()
 
 add_executable(mthread_test_death unit/test_death.cpp)
 target_link_libraries(mthread_test_death PRIVATE mthread::mthread)
+target_compile_definitions(mthread_test_death PRIVATE
+    "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
+    "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
+)
 mthread_apply_feature_options(mthread_test_death)
 mthread_apply_warnings(mthread_test_death)
 mthread_apply_sanitizers(mthread_test_death)
 
-foreach(_death_case IN ITEMS
+set(_death_cases
     lock_hold_reentry
     guarded_with_reentry
     limit_zero
@@ -88,7 +98,22 @@ foreach(_death_case IN ITEMS
     moved_from_sharded_counter
     fail_errc_ok
     fail_error_ok
+    moved_from_spsc_sender
+    moved_from_oneshot_receiver
+    moved_from_watch_sender
 )
+if(MTHREAD_ENABLE_MEMORY)
+    list(APPEND _death_cases
+        moved_from_slab_allocator
+        moved_from_ebr_domain
+        moved_from_hazard_domain
+    )
+endif()
+if(MTHREAD_ENABLE_MANAGER)
+    list(APPEND _death_cases manager_blocking_when_absent)
+endif()
+
+foreach(_death_case IN LISTS _death_cases)
     add_test(
         NAME "mthread.death.${_death_case}"
         COMMAND "${CMAKE_COMMAND}"
@@ -121,6 +146,8 @@ if(MTHREAD_NO_EXCEPTIONS)
     endif()
     target_compile_definitions(mthread_test_no_except_parity PRIVATE
         "MTHREAD_ENABLE_DIAG=$<BOOL:${MTHREAD_ENABLE_DIAG}>"
+        "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
+        "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
     )
     mthread_apply_warnings(mthread_test_no_except_parity)
     mthread_apply_sanitizers(mthread_test_no_except_parity)
@@ -174,6 +201,32 @@ if(MTHREAD_TEST_ENV)
     set_tests_properties(mthread.model_check.eventcount_multi PROPERTIES
         ENVIRONMENT "${MTHREAD_TEST_ENV}"
     )
+endif()
+
+add_executable(mthread_litmus_spsc model_check/litmus_spsc.cpp)
+target_include_directories(mthread_litmus_spsc PRIVATE "${PROJECT_SOURCE_DIR}/src/mthread/sync")
+target_compile_features(mthread_litmus_spsc PRIVATE cxx_std_23)
+mthread_apply_warnings(mthread_litmus_spsc)
+mthread_apply_sanitizers(mthread_litmus_spsc)
+if(NOT WIN32)
+    target_link_libraries(mthread_litmus_spsc PRIVATE Threads::Threads)
+endif()
+add_test(NAME mthread.model_check.spsc COMMAND mthread_litmus_spsc)
+if(MTHREAD_TEST_ENV)
+    set_tests_properties(mthread.model_check.spsc PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
+endif()
+
+add_executable(mthread_litmus_oneshot model_check/litmus_oneshot.cpp)
+target_include_directories(mthread_litmus_oneshot PRIVATE "${PROJECT_SOURCE_DIR}/src/mthread/sync")
+target_compile_features(mthread_litmus_oneshot PRIVATE cxx_std_23)
+mthread_apply_warnings(mthread_litmus_oneshot)
+mthread_apply_sanitizers(mthread_litmus_oneshot)
+if(NOT WIN32)
+    target_link_libraries(mthread_litmus_oneshot PRIVATE Threads::Threads)
+endif()
+add_test(NAME mthread.model_check.oneshot COMMAND mthread_litmus_oneshot)
+if(MTHREAD_TEST_ENV)
+    set_tests_properties(mthread.model_check.oneshot PROPERTIES ENVIRONMENT "${MTHREAD_TEST_ENV}")
 endif()
 
 add_subdirectory(compile_fail)

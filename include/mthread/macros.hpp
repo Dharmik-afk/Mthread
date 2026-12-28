@@ -105,6 +105,26 @@
 #define MTHREAD_EXEC_API
 #endif
 
+#if defined(MTHREAD_MEMORY_SHARED)
+#if defined(MTHREAD_MEMORY_EXPORTS)
+#define MTHREAD_MEMORY_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_MEMORY_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_MEMORY_API
+#endif
+
+#if defined(MTHREAD_MANAGER_SHARED)
+#if defined(MTHREAD_MANAGER_EXPORTS)
+#define MTHREAD_MANAGER_API MTHREAD_SYMBOL_EXPORT
+#else
+#define MTHREAD_MANAGER_API MTHREAD_SYMBOL_IMPORT
+#endif
+#else
+#define MTHREAD_MANAGER_API
+#endif
+
 extern "C" {
 [[noreturn]] MTHREAD_CORE_API void
 mthread_on_assert_fail(const char* file, int line, const char* func, const char* expr) noexcept;

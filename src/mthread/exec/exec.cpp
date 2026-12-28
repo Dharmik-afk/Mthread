@@ -474,8 +474,10 @@ struct alignas(cache_line_size) pool_shared {
         try {
 #endif
             active_worker_guard ctx_guard(this, worker_index);
-            if (opts.affinity == affinity_policy::round_robin && requested_count > 1) {
-                (void)os::set_current_thread_affinity(worker_index);
+            if (opts.affinity == affinity_policy::round_robin &&
+                (requested_count > 1 || opts.affinity_offset != 0 || opts.affinity_count != 0)) {
+                (void)os::set_current_thread_affinity(worker_index, opts.affinity_offset,
+                                                      opts.affinity_count);
             }
             {
                 std::scoped_lock lk(mtx);

@@ -633,4 +633,154 @@ TEST("notify_on_stop signals live and moved events and safely ignores destroyed 
     }
 }
 
+TEST("spsc_queue enforces exact capacity, drains on close, and handles move-only values") {
+    EXPECT((mthread::spsc_queue<int>::create(0).error() == mthread::errc::invalid_argument));
+
+    struct only_move {
+        explicit only_move(int x) noexcept : v(x) {}
+        only_move(const only_move&) = delete;
+        only_move& operator=(const only_move&) = delete;
+        only_move(only_move&&) noexcept = default;
+        only_move& operator=(only_move&&) noexcept = default;
+        int v;
+    };
+
+    auto ch = mthread::spsc_queue<only_move>::create(3);
+    REQUIRE(ch.has_value());
+    auto [tx, rx] = std::move(*ch);
+    EXPECT_EQ(tx.capacity(), std::size_t{3});
+    EXPECT_EQ(rx.capacity(), std::size_t{3});
+
+    EXPECT((rx.try_get().error() == mthread::errc::would_block));
+    EXPECT(tx.try_put(only_move{1}).has_value());
+    EXPECT(tx.put_in(5ms, only_move{2}).has_value());
+    EXPECT(tx.try_put(only_move{3}).has_value());
+    EXPECT((tx.try_put(only_move{4}).error() == mthread::errc::would_block));
+    EXPECT((tx.put_in(5ms, only_move{4}).error() == mthread::errc::timed_out));
+
+    mthread::stop_source stop;
+    stop.request_stop();
+    EXPECT((tx.put_in(50ms, only_move{4}, stop.token()).error() == mthread::errc::cancelled));
+
+    tx.close();
+    EXPECT(rx.closed());
+    EXPECT((tx.try_put(only_move{5}).error() == mthread::errc::closed));
+    // Buffered items drain before closed is reported.
+    EXPECT_EQ(rx.try_get().value().v, 1);
+    EXPECT_EQ(rx.get_in(5ms).value().v, 2);
+    EXPECT_EQ(rx.get().value().v, 3);
+    EXPECT((rx.try_get().error() == mthread::errc::closed));
+    EXPECT((rx.get_in(5ms).error() == mthread::errc::closed));
+
+    // Concurrent streaming across 1 producer and 1 consumer.
+    auto stream = mthread::spsc_queue<int>::create(4).value();
+    auto [stx, srx] = std::move(stream);
+    constexpr int k_total = 2000;
+    std::thread producer([tx_h = std::move(stx)]() mutable {
+        for (int i = 1; i <= k_total; ++i) {
+            auto r = tx_h.put(i);
+            MTHREAD_REQUIRE(r.has_value());
+        }
+    });
+    int expected = 1;
+    for (;;) {
+        auto item = srx.get();
+        if (!item) {
+            EXPECT((item.error() == mthread::errc::closed));
+            break;
+        }
+        EXPECT_EQ(*item, expected);
+        ++expected;
+    }
+    producer.join();
+    EXPECT_EQ(expected, k_total + 1);
+}
+
+TEST("oneshot delivers value once, distinguishes would_block vs closed, and wakes on drop") {
+    {
+        auto [tx, rx] = mthread::oneshot<std::unique_ptr<int>>::create().value();
+        EXPECT((rx.try_get().error() == mthread::errc::would_block));
+        EXPECT((rx.get_in(5ms).error() == mthread::errc::timed_out));
+
+        EXPECT(tx.try_put(std::make_unique<int>(99)).has_value());
+        EXPECT((tx.try_put(std::make_unique<int>(100)).error() == mthread::errc::would_block));
+        // Completion wins even if sender drops immediately.
+        tx.close();
+        auto val = rx.get();
+        REQUIRE(val.has_value());
+        EXPECT_EQ(**val, 99);
+        EXPECT((rx.try_get().error() == mthread::errc::closed));
+    }
+
+    // Dropping sender without putting wakes blocked receiver with errc::closed.
+    {
+        auto [tx, rx] = mthread::oneshot<int>::create().value();
+        std::thread sender([s = std::move(tx)]() mutable {
+            std::this_thread::sleep_for(5ms);
+            // drop s
+        });
+        auto r = rx.get_in(500ms);
+        sender.join();
+        EXPECT((r.error() == mthread::errc::closed));
+    }
+
+    // Dropping receiver causes subsequent put to fail with errc::closed.
+    {
+        auto [tx, rx] = mthread::oneshot<int>::create().value();
+        {
+            auto dropped = std::move(rx);
+            (void)dropped;
+        }
+        EXPECT(tx.closed());
+        EXPECT((tx.try_put(7).error() == mthread::errc::closed));
+    }
+
+    // Cancellation beats timeout on pending receiver.
+    {
+        auto [tx, rx] = mthread::oneshot<int>::create().value();
+        mthread::stop_source stop;
+        stop.request_stop();
+        EXPECT((rx.get_in(50ms, stop.token()).error() == mthread::errc::cancelled));
+        (void)tx;
+    }
+}
+
+TEST("watch avoids lost updates with explicit seen_version and lets updates win over close") {
+    auto [tx, rx] = mthread::watch<int>::create(10).value();
+    EXPECT_EQ(rx.load(), 10);
+    EXPECT_EQ(rx.version(), std::uint64_t{0});
+
+    EXPECT((rx.await_change_in(5ms, 0).error() == mthread::errc::timed_out));
+
+    // Update occurs before await_change is called -> returns immediately without losing update.
+    tx.store(20);
+    EXPECT_EQ(rx.version(), std::uint64_t{1});
+    auto immediate = rx.await_change(0);
+    REQUIRE(immediate.has_value());
+    EXPECT_EQ(immediate->first, 20);
+    EXPECT_EQ(immediate->second, std::uint64_t{1});
+
+    // Update wins over close when seen_version is behind.
+    tx.store(30);
+    tx.close();
+    EXPECT(rx.closed());
+    auto after_close = rx.await_change(1);
+    REQUIRE(after_close.has_value());
+    EXPECT_EQ(after_close->first, 30);
+    EXPECT_EQ(after_close->second, std::uint64_t{2});
+    EXPECT((rx.await_change(2).error() == mthread::errc::closed));
+
+    // Concurrent producer wakes waiting receiver.
+    auto [tx2, rx2] = mthread::watch<int>::create(0).value();
+    std::thread updater([s = std::move(tx2)]() mutable {
+        std::this_thread::sleep_for(5ms);
+        s.store(77);
+    });
+    auto changed = rx2.await_change_in(500ms, 0);
+    updater.join();
+    REQUIRE(changed.has_value());
+    EXPECT_EQ(changed->first, 77);
+    EXPECT_EQ(changed->second, std::uint64_t{1});
+}
+
 SUITE_END()

@@ -1,6 +1,9 @@
 module;
 #include <mthread/macros.hpp>
 
+#include "oneshot_ctrl.hpp"
+#include "spsc_ring.hpp"
+
 module mthread.sync;
 
 import std;
@@ -84,6 +87,265 @@ struct sharded_counter_state {
         : shard_count(compute_shard_count()), shard_mask(shard_count - 1),
           shards(std::make_unique<cache_aligned<std::atomic<std::int64_t>>[]>(shard_count)) {}
 };
+
+struct spsc_sync_state {
+    spsc_ring_indices ring;
+    cache_aligned<std::atomic<bool>> closed{false};
+    cache_aligned<std::atomic<std::size_t>> waiters{0};
+    std::mutex mtx;
+    std::condition_variable cv_not_full;
+    std::condition_variable cv_not_empty;
+
+    explicit spsc_sync_state(std::size_t requested_capacity) noexcept : ring(requested_capacity) {}
+
+    void notify_waiters(bool wake_all) noexcept {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (waiters.value.load(std::memory_order_relaxed) == 0) {
+            return;
+        }
+        {
+            std::scoped_lock lk(mtx);
+        }
+        if (wake_all) {
+            cv_not_full.notify_all();
+            cv_not_empty.notify_all();
+        } else {
+            cv_not_full.notify_one();
+            cv_not_empty.notify_one();
+        }
+    }
+};
+
+struct oneshot_sync_state {
+    oneshot_ctrl ctrl;
+    cache_aligned<std::atomic<std::size_t>> waiters{0};
+    std::mutex mtx;
+    std::condition_variable cv;
+
+    void notify_waiters() noexcept {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        if (waiters.value.load(std::memory_order_relaxed) == 0) {
+            return;
+        }
+        {
+            std::scoped_lock lk(mtx);
+        }
+        cv.notify_all();
+    }
+};
+
+[[nodiscard]] result<void> map_oneshot_op(oneshot_op op) noexcept {
+    switch (op) {
+    case oneshot_op::ok:
+        return ok();
+    case oneshot_op::would_block:
+        return fail(errc::would_block);
+    case oneshot_op::closed:
+        return fail(errc::closed);
+    }
+    return fail(errc::misuse);
+}
+
+std::shared_ptr<spsc_sync_state> make_spsc_sync_state(std::size_t requested_capacity) {
+    return std::make_shared<spsc_sync_state>(requested_capacity);
+}
+
+std::size_t spsc_ring_capacity(const spsc_sync_state& state) noexcept {
+    return state.ring.ring_capacity();
+}
+
+std::size_t spsc_capacity(const spsc_sync_state& state) noexcept {
+    return state.ring.capacity();
+}
+
+std::size_t spsc_approx_size(const spsc_sync_state& state) noexcept {
+    return state.ring.approx_size();
+}
+
+bool spsc_is_closed(const spsc_sync_state& state) noexcept {
+    return state.closed.value.load(std::memory_order_acquire);
+}
+
+void spsc_close(spsc_sync_state& state) noexcept {
+    state.closed.value.store(true, std::memory_order_release);
+    state.notify_waiters(true);
+}
+
+result<void> spsc_begin_push(spsc_sync_state& state, std::size_t& out_slot,
+                             std::size_t& out_head) noexcept {
+    if (state.closed.value.load(std::memory_order_acquire)) {
+        return fail(errc::closed);
+    }
+    if (state.ring.try_begin_push(out_slot, out_head)) {
+        return ok();
+    }
+    if (state.closed.value.load(std::memory_order_acquire)) {
+        return fail(errc::closed);
+    }
+    return fail(errc::would_block);
+}
+
+void spsc_commit_push(spsc_sync_state& state, std::size_t head) noexcept {
+    state.ring.commit_push(head);
+    state.notify_waiters(false);
+}
+
+result<void> spsc_wait_push(spsc_sync_state& state, deadline d, const stop_token& tok,
+                            std::size_t& out_slot, std::size_t& out_head) {
+    // Hook constructed before locking mutex (strict lock ordering).
+    auto hook = wait::make_wakeup_hook(tok, state.mtx, state.cv_not_full);
+    state.waiters.value.fetch_add(1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    struct waiter_guard {
+        std::atomic<std::size_t>& cnt;
+        ~waiter_guard() noexcept { cnt.fetch_sub(1, std::memory_order_relaxed); }
+    } wg{state.waiters.value};
+
+    {
+        std::unique_lock lk(state.mtx);
+        bool ready = false;
+        bool is_closed = false;
+        auto waited = wait::wait_until(lk, state.cv_not_full, d, tok, [&] {
+            if (state.closed.value.load(std::memory_order_acquire)) {
+                is_closed = true;
+                return true;
+            }
+            if (state.ring.try_begin_push(out_slot, out_head)) {
+                ready = true;
+                return true;
+            }
+            return false;
+        });
+        if (!waited) {
+            return fail(waited.error());
+        }
+        if (is_closed) {
+            return fail(errc::closed);
+        }
+        if (ready) {
+            return ok();
+        }
+    }
+    return fail(errc::would_block);
+}
+
+result<void> spsc_begin_pop(spsc_sync_state& state, std::size_t& out_slot,
+                            std::size_t& out_tail) noexcept {
+    if (state.ring.try_begin_pop(out_slot, out_tail)) {
+        return ok();
+    }
+    if (state.closed.value.load(std::memory_order_acquire)) {
+        // Re-check once after observing close so committed items always drain first.
+        if (state.ring.try_begin_pop(out_slot, out_tail)) {
+            return ok();
+        }
+        return fail(errc::closed);
+    }
+    return fail(errc::would_block);
+}
+
+void spsc_commit_pop(spsc_sync_state& state, std::size_t tail) noexcept {
+    state.ring.commit_pop(tail);
+    state.notify_waiters(false);
+}
+
+result<void> spsc_wait_pop(spsc_sync_state& state, deadline d, const stop_token& tok,
+                           std::size_t& out_slot, std::size_t& out_tail) {
+    auto hook = wait::make_wakeup_hook(tok, state.mtx, state.cv_not_empty);
+    state.waiters.value.fetch_add(1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    struct waiter_guard {
+        std::atomic<std::size_t>& cnt;
+        ~waiter_guard() noexcept { cnt.fetch_sub(1, std::memory_order_relaxed); }
+    } wg{state.waiters.value};
+
+    {
+        std::unique_lock lk(state.mtx);
+        bool ready = false;
+        bool is_closed = false;
+        auto waited = wait::wait_until(lk, state.cv_not_empty, d, tok, [&] {
+            if (state.ring.try_begin_pop(out_slot, out_tail)) {
+                ready = true;
+                return true;
+            }
+            if (state.closed.value.load(std::memory_order_acquire)) {
+                if (state.ring.try_begin_pop(out_slot, out_tail)) {
+                    ready = true;
+                    return true;
+                }
+                is_closed = true;
+                return true;
+            }
+            return false;
+        });
+        if (!waited) {
+            return fail(waited.error());
+        }
+        if (ready) {
+            return ok();
+        }
+        if (is_closed) {
+            return fail(errc::closed);
+        }
+    }
+    return fail(errc::would_block);
+}
+
+void spsc_drain_range(const spsc_sync_state& state, std::size_t& out_tail, std::size_t& out_head,
+                      std::size_t& out_mask) noexcept {
+    out_tail = state.ring.tail_relaxed();
+    out_head = state.ring.head_relaxed();
+    out_mask = state.ring.mask();
+}
+
+std::shared_ptr<oneshot_sync_state> make_oneshot_sync_state() {
+    return std::make_shared<oneshot_sync_state>();
+}
+
+bool oneshot_is_closed(const oneshot_sync_state& state) noexcept {
+    return state.ctrl.is_closed();
+}
+
+void oneshot_close(oneshot_sync_state& state) noexcept {
+    state.ctrl.close();
+    state.notify_waiters();
+}
+
+result<void> oneshot_try_begin_put(oneshot_sync_state& state) noexcept {
+    return map_oneshot_op(state.ctrl.try_begin_put());
+}
+
+void oneshot_commit_put(oneshot_sync_state& state) noexcept {
+    state.ctrl.commit_put();
+    state.notify_waiters();
+}
+
+result<void> oneshot_try_begin_take(oneshot_sync_state& state) noexcept {
+    return map_oneshot_op(state.ctrl.try_begin_take());
+}
+
+result<void> oneshot_wait_take(oneshot_sync_state& state, deadline d, const stop_token& tok) {
+    auto hook = wait::make_wakeup_hook(tok, state.mtx, state.cv);
+    state.waiters.value.fetch_add(1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    struct waiter_guard {
+        std::atomic<std::size_t>& cnt;
+        ~waiter_guard() noexcept { cnt.fetch_sub(1, std::memory_order_relaxed); }
+    } wg{state.waiters.value};
+
+    {
+        std::unique_lock lk(state.mtx);
+        oneshot_op outcome = oneshot_op::would_block;
+        auto waited = wait::wait_until(lk, state.cv, d, tok, [&] {
+            outcome = state.ctrl.try_begin_take();
+            return outcome != oneshot_op::would_block;
+        });
+        if (!waited) {
+            return fail(waited.error());
+        }
+        return map_oneshot_op(outcome);
+    }
+}
 
 [[nodiscard]] bool has_readers_locked(const rw_lock_state& state) noexcept {
     return state.inline_count > 0 || !state.overflow_readers.empty();

@@ -54,6 +54,8 @@ jobs:
           fi
       - name: Run static cache-line & module hygiene audit
         run: python3 scripts/CheckCacheLines.py
+      - name: Run mthread.manager Manual-Equivalence import audit
+        run: python3 scripts/check_manager_imports.py
       - name: Configure
         env:
           CC: clang-21

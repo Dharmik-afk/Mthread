@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.3.0-alpha.1` (`VERSION` `0.3.0` — Wave 1B `alpha.1` API-ergonomics pass implementing resolved decisions `#10`–`#14`, unblocking Manager M1; `alpha.2` `mthread.memory` remains blocked on Open Decision `#9`; prior `v0.2.0` Wave 1A tag `3ff91ca` has all 4 GitHub Actions workflows / 16 jobs including TLC & GenMC `v0.20.0` green on `main`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.3.0` (`VERSION` `0.3.0` — Wave 1B complete: `alpha.1` API ergonomics `#10`–`#14`, `alpha.2` public `mthread.memory`, `beta.1` `errc::would_block` + split lock-free channels, `beta.2` Manager M1, `beta.3` Manager M2; prior `v0.2.0` tag `3ff91ca` has all 4 GitHub Actions workflows / 16 jobs including TLC & GenMC `v0.20.0` green on `main`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,8 +13,8 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.3.0-alpha.1` / `VERSION` `0.3.0`) vs. Planned Roadmap (`v0.3.0-alpha.2`–`v1.0.0`):**
-> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), the umbrella `mthread` module, macro headers, CMake build modules, `examples/`, `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, `tests/{model_check,fuzz,install_consumer}/`, layout/unit/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.memory`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
+> **Current State (`v0.3.0` / `VERSION` `0.3.0`) vs. Planned Roadmap (`v0.4.0`–`v1.0.0`):**
+> `mthread.core`, `mthread.sync` (incl. `spsc_queue`, `oneshot`, `watch`), `mthread.exec`, `mthread.memory` (`slab`, `ebr`, `hazard_ptr`), `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), `mthread.manager` (M1–M2), the umbrella `mthread` module, macro headers, CMake build modules, `examples/01`–`05`, `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, `tests/{model_check,fuzz,install_consumer}/`, layout/unit/parity/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.coro`, `mthread.sim`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
 

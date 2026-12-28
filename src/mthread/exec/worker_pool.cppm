@@ -31,6 +31,8 @@ enum class affinity_policy : std::uint8_t {
 
 struct pool_options {
     affinity_policy affinity{affinity_policy::none};
+    std::size_t affinity_offset{0}; // start index within allowed OS CPUs
+    std::size_t affinity_count{0};  // 0 = all allowed OS CPUs
 };
 
 } // namespace mthread

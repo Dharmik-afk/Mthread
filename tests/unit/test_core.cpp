@@ -92,12 +92,15 @@ TEST("error, errc messages, and result helpers work as expected") {
     EXPECT_EQ(mthread::error{mthread::errc::misuse}.message(), std::string_view{"misuse"});
     EXPECT_EQ(mthread::error{mthread::errc::resource_exhausted}.message(),
               std::string_view{"resource exhausted"});
+    EXPECT_EQ(mthread::error{mthread::errc::would_block}.message(),
+              std::string_view{"would block"});
     EXPECT((mthread::error{mthread::errc::closed} == mthread::errc::closed));
     EXPECT((mthread::errc::closed == mthread::error{mthread::errc::closed}));
     EXPECT_EQ(std::format("{}", mthread::error{mthread::errc::timed_out}),
               std::string{"timed out"});
     EXPECT_EQ(std::format("{}", mthread::errc::resource_exhausted),
               std::string{"resource exhausted"});
+    EXPECT_EQ(std::format("{}", mthread::errc::would_block), std::string{"would block"});
 
     const auto r_ok = mthread::ok(42);
     EXPECT(r_ok.has_value());

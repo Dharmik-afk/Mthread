@@ -319,6 +319,14 @@ public:
         return exec::wait_and_consume_task(shared_, d, st);
     }
 
+    // Constructs an already-failed task (useful for policy layers and short-circuit paths).
+    [[nodiscard]] static inline task<T> failed(error err) {
+        MTHREAD_REQUIRE(err.is_error());
+        auto t_shared = std::make_shared<exec::task_shared<T>>();
+        t_shared->finish_error(err);
+        return task<T>{std::move(t_shared)};
+    }
+
 private:
     friend class worker_pool;
 

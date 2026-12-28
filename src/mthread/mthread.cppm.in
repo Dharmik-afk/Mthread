@@ -6,7 +6,9 @@ export module mthread;
 export import mthread.core;
 export import mthread.sync;
 export import mthread.exec;
-@MTHREAD_UMBRELLA_EXPORTS@
+@MTHREAD_MEMORY_EXPORTS@
+@MTHREAD_DIAG_EXPORTS@
+@MTHREAD_MANAGER_EXPORTS@
 
 export namespace mthread::abi {
 

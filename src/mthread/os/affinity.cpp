@@ -22,7 +22,22 @@ import std;
 
 namespace mthread::os {
 
-bool set_current_thread_affinity(std::size_t worker_index) noexcept {
+namespace {
+
+[[nodiscard]] std::size_t compute_affinity_cpu_index(std::size_t worker_index,
+                                                     std::size_t core_offset,
+                                                     std::size_t core_count,
+                                                     std::size_t allowed_count) noexcept {
+    const std::size_t effective_count =
+        (core_count == 0) ? allowed_count : std::min(core_count, allowed_count);
+    const std::size_t effective_offset = core_offset % allowed_count;
+    return (effective_offset + (worker_index % effective_count)) % allowed_count;
+}
+
+} // namespace
+
+bool set_current_thread_affinity(std::size_t worker_index, std::size_t core_offset,
+                                 std::size_t core_count) noexcept {
 #if defined(_WIN32)
     const WORD group_count = GetActiveProcessorGroupCount();
     if (group_count == 0) {
@@ -35,7 +50,8 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     if (total_cpus == 0) {
         return false;
     }
-    DWORD target = static_cast<DWORD>(worker_index % total_cpus);
+    DWORD target = static_cast<DWORD>(
+        compute_affinity_cpu_index(worker_index, core_offset, core_count, total_cpus));
     for (WORD g = 0; g < group_count; ++g) {
         const DWORD count = GetActiveProcessorCount(g);
         if (target < count) {
@@ -60,7 +76,8 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     if (allowed_count <= 0) {
         return false;
     }
-    const std::size_t pick = worker_index % static_cast<std::size_t>(allowed_count);
+    const std::size_t pick = compute_affinity_cpu_index(worker_index, core_offset, core_count,
+                                                        static_cast<std::size_t>(allowed_count));
     std::size_t seen = 0;
     int chosen_cpu = -1;
     for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
@@ -89,7 +106,8 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     if (allowed_count <= 0) {
         return false;
     }
-    const std::size_t pick = worker_index % static_cast<std::size_t>(allowed_count);
+    const std::size_t pick = compute_affinity_cpu_index(worker_index, core_offset, core_count,
+                                                        static_cast<std::size_t>(allowed_count));
     std::size_t seen = 0;
     int chosen_cpu = -1;
     for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
@@ -125,6 +143,8 @@ bool set_current_thread_affinity(std::size_t worker_index) noexcept {
     return pthread_setaffinity_np(pthread_self(), sizeof(target), &target) == 0;
 #else
     (void)worker_index;
+    (void)core_offset;
+    (void)core_count;
     return false;
 #endif
 }

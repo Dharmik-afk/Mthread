@@ -15,6 +15,7 @@ enum class errc : std::uint8_t {
     invalid_argument,
     misuse,
     resource_exhausted,
+    would_block,
 };
 
 class [[nodiscard]] error {
@@ -42,6 +43,8 @@ public:
             return "misuse";
         case errc::resource_exhausted:
             return "resource exhausted";
+        case errc::would_block:
+            return "would block";
         }
         return "unknown error";
     }

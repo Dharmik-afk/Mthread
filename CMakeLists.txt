@@ -47,10 +47,20 @@ configure_file(
     @ONLY
 )
 
-if(MTHREAD_ENABLE_DIAG)
-    set(MTHREAD_UMBRELLA_EXPORTS "export import mthread.diag;")
+if(MTHREAD_ENABLE_MEMORY)
+    set(MTHREAD_MEMORY_EXPORTS "export import mthread.memory;")
 else()
-    set(MTHREAD_UMBRELLA_EXPORTS "// mthread.diag disabled (MTHREAD_ENABLE_DIAG=OFF)")
+    set(MTHREAD_MEMORY_EXPORTS "// mthread.memory disabled (MTHREAD_ENABLE_MEMORY=OFF)")
+endif()
+if(MTHREAD_ENABLE_DIAG)
+    set(MTHREAD_DIAG_EXPORTS "export import mthread.diag;")
+else()
+    set(MTHREAD_DIAG_EXPORTS "// mthread.diag disabled (MTHREAD_ENABLE_DIAG=OFF)")
+endif()
+if(MTHREAD_ENABLE_MANAGER)
+    set(MTHREAD_MANAGER_EXPORTS "export import mthread.manager;")
+else()
+    set(MTHREAD_MANAGER_EXPORTS "// mthread.manager disabled (MTHREAD_ENABLE_MANAGER=OFF)")
 endif()
 
 configure_file(
@@ -225,10 +235,15 @@ target_sources(mthread_sync
             src/mthread/sync/barrier.cppm
             src/mthread/sync/sharded_counter.cppm
             src/mthread/sync/queue.cppm
+            src/mthread/sync/spsc_queue.cppm
+            src/mthread/sync/oneshot.cppm
+            src/mthread/sync/watch.cppm
             src/mthread/sync/event.cppm
     PRIVATE
         src/mthread/sync/sync.cpp
 )
+# Keep spsc_ring.hpp / oneshot_ctrl.hpp private to mthread_sync (never installed or exported).
+target_include_directories(mthread_sync PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/mthread/sync")
 target_link_libraries(mthread_sync PUBLIC mthread::core mthread::wait)
 mthread_configure_submodule(mthread_sync sync MTHREAD_SYNC)
 list(APPEND _mthread_install_targets mthread_sync)
@@ -260,6 +275,31 @@ if(NOT WIN32)
 endif()
 mthread_configure_submodule(mthread_exec exec MTHREAD_EXEC)
 list(APPEND _mthread_install_targets mthread_exec)
+
+# --- mthread.memory (optional public reclamation & slab module) ---
+if(MTHREAD_ENABLE_MEMORY)
+    add_library(mthread_memory)
+    add_library(mthread::memory ALIAS mthread_memory)
+
+    target_sources(mthread_memory
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS src
+            FILES
+                src/mthread/memory/memory.cppm
+                src/mthread/memory/slab.cppm
+                src/mthread/memory/ebr.cppm
+                src/mthread/memory/hazard_ptr.cppm
+        PRIVATE
+            src/mthread/memory/memory.cpp
+            src/mthread/memory/slab.cpp
+            src/mthread/memory/ebr.cpp
+            src/mthread/memory/hazard_ptr.cpp
+    )
+    target_link_libraries(mthread_memory PUBLIC mthread::core)
+    mthread_configure_submodule(mthread_memory memory MTHREAD_MEMORY)
+    list(APPEND _mthread_install_targets mthread_memory)
+endif()
 
 # --- mthread.diag ---
 if(MTHREAD_ENABLE_DIAG)
@@ -293,6 +333,31 @@ if(MTHREAD_ENABLE_DIAG)
     list(APPEND _mthread_install_targets mthread_diag)
 endif()
 
+# --- mthread.manager (optional leaf runtime policy layer; public modules only) ---
+if(MTHREAD_ENABLE_MANAGER)
+    add_library(mthread_manager)
+    add_library(mthread::manager ALIAS mthread_manager)
+
+    target_sources(mthread_manager
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS src
+            FILES
+                src/mthread/manager/manager.cppm
+                src/mthread/manager/topology.cppm
+                src/mthread/manager/options.cppm
+                src/mthread/manager/tracking.cppm
+                src/mthread/manager/admission.cppm
+                src/mthread/manager/shutdown.cppm
+                src/mthread/manager/runtime.cppm
+        PRIVATE
+            src/mthread/manager/manager.cpp
+    )
+    target_link_libraries(mthread_manager PUBLIC mthread::core mthread::sync mthread::exec)
+    mthread_configure_submodule(mthread_manager manager MTHREAD_MANAGER)
+    list(APPEND _mthread_install_targets mthread_manager)
+endif()
+
 # --- mthread (thin umbrella module) ---
 add_library(mthread)
 add_library(mthread::mthread ALIAS mthread)
@@ -307,8 +372,14 @@ target_sources(mthread
         src/mthread/mthread.cpp
 )
 target_link_libraries(mthread PUBLIC mthread::core mthread::sync mthread::exec)
+if(MTHREAD_ENABLE_MEMORY)
+    target_link_libraries(mthread PUBLIC mthread::memory)
+endif()
 if(MTHREAD_ENABLE_DIAG)
     target_link_libraries(mthread PUBLIC mthread::diag)
+endif()
+if(MTHREAD_ENABLE_MANAGER)
+    target_link_libraries(mthread PUBLIC mthread::manager)
 endif()
 mthread_configure_submodule(mthread mthread MTHREAD)
 list(APPEND _mthread_install_targets mthread)

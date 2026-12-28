@@ -60,10 +60,33 @@ TLA_SPECS: dict[str, TlaSpec] = {
     ),
 }
 
-GENMC_TESTS: dict[str, Path] = {
-    "chase_lev": LITMUS_DIR / "litmus_chase_lev.cpp",
-    "eventcount": LITMUS_DIR / "litmus_eventcount.cpp",
-    "eventcount_multi": LITMUS_DIR / "litmus_eventcount_multi.cpp",
+@dataclasses.dataclass(frozen=True)
+class GenmcTest:
+    path: Path
+    include_dir: Path
+
+
+GENMC_TESTS: dict[str, GenmcTest] = {
+    "chase_lev": GenmcTest(
+        path=LITMUS_DIR / "litmus_chase_lev.cpp",
+        include_dir=REPO_ROOT / "src" / "mthread" / "exec",
+    ),
+    "eventcount": GenmcTest(
+        path=LITMUS_DIR / "litmus_eventcount.cpp",
+        include_dir=REPO_ROOT / "src" / "mthread" / "exec",
+    ),
+    "eventcount_multi": GenmcTest(
+        path=LITMUS_DIR / "litmus_eventcount_multi.cpp",
+        include_dir=REPO_ROOT / "src" / "mthread" / "exec",
+    ),
+    "spsc": GenmcTest(
+        path=LITMUS_DIR / "litmus_spsc.cpp",
+        include_dir=REPO_ROOT / "src" / "mthread" / "sync",
+    ),
+    "oneshot": GenmcTest(
+        path=LITMUS_DIR / "litmus_oneshot.cpp",
+        include_dir=REPO_ROOT / "src" / "mthread" / "sync",
+    ),
 }
 
 
@@ -124,16 +147,16 @@ def build_tlc_invocation(
     return cmd
 
 
-def build_genmc_invocation(genmc_bin: str, test_path: Path, *, unroll: int) -> list[str]:
+def build_genmc_invocation(genmc_bin: str, test: GenmcTest, *, unroll: int) -> list[str]:
     return [
         genmc_bin,
         f"-unroll={unroll}",
         "--",
         "-std=c++23",
-        f"-I{REPO_ROOT / 'src' / 'mthread' / 'exec'}",
+        f"-I{test.include_dir}",
         "-DMTHREAD_MODEL_CHECK=1",
         "-DMTHREAD_GENMC_SINGLE_SHOT=1",
-        str(test_path),
+        str(test.path),
     ]
 
 
@@ -284,11 +307,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if run_genmc:
         effective_genmc = genmc_bin or "genmc"
-        for name, test_path in selected_tests:
-            if not test_path.is_file():
-                sys.stderr.write(f"error: missing litmus test file: {test_path}\n")
+        for name, test in selected_tests:
+            if not test.path.is_file():
+                sys.stderr.write(f"error: missing litmus test file: {test.path}\n")
                 return 2
-            cmd = build_genmc_invocation(effective_genmc, test_path, unroll=args.genmc_unroll)
+            cmd = build_genmc_invocation(effective_genmc, test, unroll=args.genmc_unroll)
             if args.dry_run:
                 print(f"=== GenMC {name} ===")
                 print("CMD:", " ".join(cmd))

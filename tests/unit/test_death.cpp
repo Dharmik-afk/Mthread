@@ -120,6 +120,67 @@ int main(int argc, char** argv) {
         (void)mthread::fail(mthread::error{});
         return 0;
     }
+#if MTHREAD_ENABLE_MEMORY
+    if (test_case == "moved_from_slab_allocator") {
+        mthread::slab_allocator a{8};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] void* p = a.allocate(64);
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_ebr_domain") {
+        mthread::ebr_domain a;
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto g = a.pin();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_hazard_domain") {
+        mthread::hazard_domain a;
+        auto b = std::move(a);
+        std::atomic<int*> slot{nullptr};
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto g = a.protect(slot);
+        (void)b;
+        return 0;
+    }
+#endif
+    if (test_case == "moved_from_spsc_sender") {
+        auto [a, rx] = mthread::spsc_queue<int>::create(1).value();
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto r = a.try_put(1);
+        (void)b;
+        (void)rx;
+        return 0;
+    }
+    if (test_case == "moved_from_oneshot_receiver") {
+        auto [tx, a] = mthread::oneshot<int>::create().value();
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto r = a.try_get();
+        (void)b;
+        (void)tx;
+        return 0;
+    }
+    if (test_case == "moved_from_watch_sender") {
+        auto [a, rx] = mthread::watch<int>::create(1).value();
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        a.store(2);
+        (void)b;
+        (void)rx;
+        return 0;
+    }
+#if MTHREAD_ENABLE_MANAGER
+    if (test_case == "manager_blocking_when_absent") {
+        mthread::manager mgr{{.compute_threads = 1}};
+        [[maybe_unused]] auto& b = mgr.blocking();
+        return 0;
+    }
+#endif
 
     return 0;
 }

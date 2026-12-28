@@ -216,6 +216,28 @@ int main() {
     MTHREAD_ASSERT(q.get().value().v == 9);
     MTHREAD_ASSERT(q.get_in(5ms).value().v == 10);
 
+    // Split channels and errc::would_block under -fno-exceptions
+    {
+        auto [stx, srx] = mthread::spsc_queue<non_default_val>::create(1).value();
+        MTHREAD_ASSERT(srx.try_get().error() == mthread::errc::would_block);
+        MTHREAD_ASSERT(stx.try_put(non_default_val{11}).has_value());
+        MTHREAD_ASSERT(stx.try_put(non_default_val{12}).error() == mthread::errc::would_block);
+        MTHREAD_ASSERT(srx.try_get().value().v == 11);
+        stx.close();
+        MTHREAD_ASSERT(srx.try_get().error() == mthread::errc::closed);
+
+        auto [otx, orx] = mthread::oneshot<non_default_val>::create().value();
+        MTHREAD_ASSERT(orx.try_get().error() == mthread::errc::would_block);
+        MTHREAD_ASSERT(otx.try_put(non_default_val{13}).has_value());
+        MTHREAD_ASSERT(otx.try_put(non_default_val{14}).error() == mthread::errc::would_block);
+        MTHREAD_ASSERT(orx.try_get().value().v == 13);
+
+        auto [wtx, wrx] = mthread::watch<int>::create(1).value();
+        wtx.store(2);
+        auto wres = wrx.await_change(0);
+        MTHREAD_ASSERT(wres.has_value() && wres->first == 2 && wres->second == 1);
+    }
+
     mthread::rw_lock rw;
     {
         auto r = rw.hold_shared();
@@ -263,6 +285,56 @@ int main() {
 
     mthread::deadline dl{10ms};
     MTHREAD_ASSERT(dl.remaining<std::chrono::milliseconds>() <= 10ms);
+
+#if MTHREAD_ENABLE_MANAGER
+    {
+        MTHREAD_ASSERT(mthread::abi::manager_abi_version() > 0);
+        auto mgr =
+            mthread::manager::create({
+                                         .compute_threads = 2,
+                                         .blocking_threads = 1,
+                                         .topology = mthread::topology_policy::partition_cores,
+                                     })
+                .value();
+        auto cls = mgr.add_class(1).value();
+        auto mt = mgr.try_run(cls, [](int x) { return x + 1; }, 41);
+        MTHREAD_ASSERT(mt.has_value() && mt->get().value() == 42);
+        auto bg = mgr.run_blocking([] { return 7; });
+        MTHREAD_ASSERT(bg.get().value() == 7);
+        MTHREAD_ASSERT(mgr.post([] {}).has_value());
+        MTHREAD_ASSERT(mgr.wait_idle_in(200ms).has_value());
+        MTHREAD_ASSERT(mgr.shutdown_in(200ms).has_value());
+    }
+#endif
+
+#if MTHREAD_ENABLE_MEMORY
+    {
+        MTHREAD_ASSERT(mthread::abi::memory_abi_version() > 0);
+        auto slab = mthread::slab_allocator::create(8).value();
+        void* p = slab.allocate(128);
+        MTHREAD_ASSERT(p != nullptr);
+        slab.deallocate(p);
+
+        auto ebr = mthread::ebr_domain::create().value();
+        int* ev_val = new int(7);
+        {
+            auto pin = ebr.pin();
+            MTHREAD_ASSERT(pin.is_pinned());
+            ebr.retire(ev_val);
+        }
+        ebr.try_reclaim();
+
+        auto hp = mthread::hazard_domain::create().value();
+        std::atomic<int*> slot{new int(9)};
+        {
+            auto guard = hp.protect(slot);
+            MTHREAD_ASSERT(static_cast<bool>(guard) && *guard == 9);
+            int* old = slot.exchange(nullptr, std::memory_order_acq_rel);
+            hp.retire(old);
+        }
+        hp.reclaim();
+    }
+#endif
 
 #if MTHREAD_ENABLE_DIAG
     const auto formatted = std::format("{}", mthread::error{mthread::errc::timed_out});

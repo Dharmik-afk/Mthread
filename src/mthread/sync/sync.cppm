@@ -12,6 +12,9 @@ export import :latch;
 export import :barrier;
 export import :sharded_counter;
 export import :queue;
+export import :spsc_queue;
+export import :oneshot;
+export import :watch;
 export import :event;
 
 export namespace mthread::abi {
