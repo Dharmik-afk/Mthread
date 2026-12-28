@@ -7,6 +7,7 @@ export import mthread.core;
 export import mthread.sync;
 export import mthread.exec;
 @MTHREAD_MEMORY_EXPORTS@
+@MTHREAD_SIM_EXPORTS@
 @MTHREAD_DIAG_EXPORTS@
 @MTHREAD_MANAGER_EXPORTS@
 

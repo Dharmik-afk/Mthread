@@ -124,6 +124,7 @@ Visibility macros in [macros.hpp](../include/mthread/macros.hpp) are kept strict
 | 16 | `v0.3.0` | Tracked vs. untracked submission on the manager (M1) | **Decided:** **(a)** Everything submitted through `manager` is tracked; untracked fire-and-forget uses `manager.compute().post(...)` via the escape hatch. |
 | 18 | `v0.3.0` | Pool adoption in `manager` (M1) | **Decided:** **(a)** Move-in only: `manager(worker_pool&&)` / `manager::create(worker_pool&&)`; manager owns shutdown. |
 | 19 | `v0.3.0` | Manager lifecycle verb surface (M1) | **Decided:** **(a)** Mirror the pool: `close()` (drain + join), `stop()` (cancel + join), plus `shutdown_in(deadline)` (drain until `deadline`, returning `ok()` after `close()`, or forcing `root_stop` + `stop()` + join and returning `fail(errc::timed_out)`). |
+| 17 | `v0.4.0` | Simulation executor shape for the manager (M3) | **Decided:** **(a)** Separate `sim_manager` type in `mthread.sim:manager` (compiled when `MTHREAD_ENABLE_SIM && MTHREAD_ENABLE_MANAGER`, without importing `mthread.manager`) mirroring the manager's surface over `sim_scheduler` so both `sim_manager` and users compose the same public tools. |
 
 ### Open Decisions
 
@@ -134,7 +135,6 @@ Resolve each open decision before starting its owning milestone:
 | 5 | `v0.5.0` | Return shape of `when_all`, `when_any`, `then`, `transfer` | **(a)** Return lazy `co_task<...>` for coroutine composition, or **(b)** overload on input handle (`task<T>` -> `task<...>`, `co_task<T>` -> `co_task<...>`). |
 | 6 | `v0.5.0` | `strand` construction | **(a)** `strand(worker_pool&)` / `strand::create(worker_pool&)`, or **(b)** `worker_pool::strand()` member factory. `manager::strand()` (M4) forwards to whichever is chosen. |
 | 7 | `v0.6.0` | `io_driver` threading model & OS error preservation | **(a)** Thread-per-core driver vs. shared driver, and **(b)** pure `errc` vs. `errc` + optional OS error detail inside `mthread.io`. The manager's defaults (M5) pick a model, but users can still construct `io_driver` by hand. |
-| 17 | `v0.4.0` | Simulation executor shape for the manager (M3) | **(a)** *(proposed)* Separate `sim_manager` type mirroring the manager surface (precedent: `sim_io_driver` mirrors `io_driver`), or **(b)** make `manager` generic over an executor concept (cost paid by every user). |
 | 20 | `v0.8.0` | Typed shared-state slots on the manager (M8) | **(a)** Ship `mthread.manager:state` from the earlier slot/handle draft, with prerequisites: a cross-slot nested-access guard (callback holding slot A must not acquire slot B outside `lock_all`), `slot_handle` layout independent of `NDEBUG`, and `lock_all` shipping first in `mthread.sync`, or **(b)** defer to a post-`1.0` additive `MINOR`. **Non-blocking for GA either way.** |
 
 ## Historical & Current Milestones (`v0.0.1` – `v0.2.0`)
@@ -171,7 +171,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 
 All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`.
 
-### `v0.3.0` — Wave 1B: Memory Reclamation, Lock-Free Channels & Manager Core (`mthread.memory`, `mthread.sync`, `mthread.manager`) *(Current)* (implemented locally; CI pending push)
+### `v0.3.0` — Wave 1B: Memory Reclamation, Lock-Free Channels & Manager Core (`mthread.memory`, `mthread.sync`, `mthread.manager`) *(Completed — `b8ad436`; 16/16 CI jobs green)*
 - **Depends On:** `v0.2.0`
 - **API Impact:** Pre-1.0 breaking API-ergonomics pass (decisions #10–#14, no deprecated aliases) plus additive `errc::would_block`, ergonomic helpers, and new Wave 1B modules/partitions (`mthread.manager` is a new additive module).
 - **Resolved API Ergonomics Surface (decisions #10–#14):**
@@ -370,7 +370,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **Constraints:** `slab`, `ebr`, and `hazard_ptr` support `-fno-exceptions -fno-rtti` with zero virtual calls across module boundaries; ring indices aligned to `cache_line_size`. `mthread.manager` imports public modules only, contains zero `virtual`, and supports `-fno-exceptions -fno-rtti`.
 - **Exit Gate:** GenMC model checks verify lock-free channels; ABA stress tests and retired hazard-pointer node checks pass with zero leaks under ASan/LSan; `compile_fail` verifies non-copyable `(sender, receiver)` halves. **Manager:** Manual Parity gate green (every M1/M2 capability has a passing by-hand equivalent test); TSan shutdown stress with concurrent submitters racing `close()` / `stop()` / `shutdown_in()` shows no data race, no lost task, and no use-after-destroy; `compile_fail` verifies `manager` is non-copyable and that private support modules cannot be reached through it; `-DMTHREAD_ENABLE_MANAGER=OFF` build passes the full suite.
 
-### `v0.4.0` — Wave 2: Deterministic Simulation Core & Fault Injection (`mthread.sim`)
+### `v0.4.0` — Wave 2: Deterministic Simulation Core & Fault Injection (`mthread.sim`) *(Current)* (implemented locally; CI pending push)
 - **Depends On:** `v0.2.0` *(can progress in parallel with `v0.3.0`; the manager slice M3 additionally needs `v0.3.0-beta.2`)*
 - **API Impact:** Additive.
 - **Checkpoints:** `v0.4.0-alpha.1` (`scheduler`, `clock`), `v0.4.0-beta.1` (`faults`, `tests/sim/` CI sweep), `v0.4.0-beta.2` (**Manager M3: `sim_manager`**).

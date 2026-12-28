@@ -356,6 +356,38 @@ void cf_run() {
         mthread::exec::enqueue_ready({}, mthread::priority::normal, {}, {}, {});
 }
 
+#elif defined(MTHREAD_CF_COPY_SIM_SCHEDULER)
+void cf_run() {
+    mthread::sim_scheduler a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_COPY_SIM_TASK)
+void cf_run() {
+    mthread::sim_scheduler sched{1};
+    auto a = sched.run([] { return 1; });
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_REF_RETURN_SIM_RUN)
+void cf_run() {
+    mthread::sim_scheduler sched{1};
+    int x = 1;
+    [[maybe_unused]] auto t = sched.run([&]() -> int& { return x; });
+}
+
+#elif defined(MTHREAD_CF_COPY_SIM_MANAGER)
+void cf_run() {
+    mthread::sim_manager a{1};
+    [[maybe_unused]] auto b = a;
+}
+
+#elif defined(MTHREAD_CF_IGNORED_SIM_MANAGER_SHUTDOWN_IN)
+void cf_run() {
+    mthread::sim_manager a{1};
+    a.shutdown_in(10ms);
+}
+
 #elif defined(MTHREAD_CF_COPY_MANAGER)
 void cf_run() {
     mthread::manager a{{.compute_threads = 1}};

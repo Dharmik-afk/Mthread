@@ -174,6 +174,35 @@ int main(int argc, char** argv) {
         (void)rx;
         return 0;
     }
+#if MTHREAD_ENABLE_SIM
+    if (test_case == "moved_from_sim_scheduler") {
+        mthread::sim_scheduler a{1};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto s = a.seed();
+        (void)b;
+        return 0;
+    }
+    if (test_case == "moved_from_sim_task") {
+        mthread::sim_scheduler sched{1};
+        auto a = sched.run([] { return 1; });
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] bool d = a.done();
+        (void)b.get();
+        return 0;
+    }
+#if MTHREAD_ENABLE_MANAGER
+    if (test_case == "moved_from_sim_manager") {
+        mthread::sim_manager a{1};
+        auto b = std::move(a);
+        // NOLINTNEXTLINE(bugprone-use-after-move) -- testing moved-from contract violation
+        [[maybe_unused]] auto n = a.in_flight();
+        (void)b;
+        return 0;
+    }
+#endif
+#endif
 #if MTHREAD_ENABLE_MANAGER
     if (test_case == "manager_blocking_when_absent") {
         mthread::manager mgr{{.compute_threads = 1}};

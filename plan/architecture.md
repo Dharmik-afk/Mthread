@@ -120,6 +120,14 @@ Mthread/
 │       │   ├── hazard_ptr.cppm            # mthread.memory:hazard_ptr (move-only hazard_domain, hazard_guard<T>)
 │       │   └── hazard_ptr.cpp             # Michael (2004) hazard pointers, seq_cst handshake, off-lock deletion
 │       │
+│       ├── sim/                           # mthread.sim (optional deterministic sim, MTHREAD_ENABLE_SIM=ON)
+│       │   ├── sim.cppm.in                # Umbrella-style template gating :manager via @MTHREAD_SIM_MANAGER_EXPORTS@
+│       │   ├── sim.cpp                    # sim_abi_version() & monotonic sim_manager owner id generator
+│       │   ├── clock.cppm                 # mthread.sim:clock (sim_clock anchored at epoch zero)
+│       │   ├── faults.cppm                # mthread.sim:faults (fault_policy, integer ppm rates, validation)
+│       │   ├── scheduler.cppm             # mthread.sim:scheduler (sim_scheduler, sim_task<T>, PRNG, traces)
+│       │   └── manager.cppm               # mthread.sim:manager (M3 sim_manager; enabled when MTHREAD_ENABLE_MANAGER=ON)
+│       │
 │       ├── diag/                          # mthread.diag (optional diagnostics & formatters)
 │       │   ├── diag.cppm                  # export module mthread.diag;
 │       │   ├── diag.cpp                   # diag_abi_version()
@@ -142,8 +150,7 @@ Mthread/
 │           ├── manager/ [extensions]      # v0.5.0 M4: coro; v0.6.0 M5: io; v0.7.0 M6: par; v0.8.0 M7: diag, opt. M8: state
 │           ├── coro/                      # mthread.coro (v0.5.0: co_task, async_scope, sync_wait, stream, async_lock/limit/event, strand, combinators)
 │           ├── par/                       # mthread.par (v0.7.0: partitioner, algorithms, mdspan, task_graph)
-│           ├── io/                        # mthread.io (v0.6.0: timer, buffer, driver, linux_uring/epoll, bsd_kqueue, win_iocp, tcp, udp, dns, signal, file, ipc, process)
-│           └── sim/                       # mthread.sim (v0.4.0: scheduler, clock, faults, manager [sim_manager, M3]) + mthread.sim.io (v0.6.0)
+│           └── io/                        # mthread.io (v0.6.0: timer, buffer, driver, linux_uring/epoll, bsd_kqueue, win_iocp, tcp, udp, dns, signal, file, ipc, process) + mthread.sim.io (v0.6.0)
 │
 ├── tests/
 │   ├── CMakeLists.txt
@@ -154,12 +161,17 @@ Mthread/
 │   │   ├── test_sync.cpp
 │   │   ├── test_exec.cpp
 │   │   ├── test_memory.cpp
+│   │   ├── test_sim.cpp
+│   │   ├── test_sim_manager_parity.cpp
 │   │   ├── test_manager.cpp
 │   │   ├── test_manager_parity.cpp
 │   │   ├── test_death.cpp
 │   │   ├── run_death_test.cmake
 │   │   ├── test_update_example.cpp
 │   │   └── test_no_except_parity.cpp
+│   ├── sim/
+│   │   ├── CMakeLists.txt
+│   │   └── test_sim_sweep.cpp             # 10,000-seed deterministic cancel/fault/manager-shutdown sweep
 │   ├── model_check/
 │   │   ├── litmus_chase_lev.cpp           # Shared-header Chase-Lev litmus (CTest + GenMC)
 │   │   ├── litmus_eventcount.cpp          # Shared-header eventcount litmus (CTest + GenMC)
@@ -177,7 +189,6 @@ Mthread/
 │   ├── install_consumer/
 │   │   ├── CMakeLists.txt                 # Standalone find_package(Mthread CONFIG REQUIRED) verification
 │   │   └── main.cpp                       # Exercises import mthread; and exported mthread_on_assert_fail
-│   └── [Planned]                          # tests/sim/ (v0.4.0+)
 │
 ├── specs/                                 # TLA+ proofs (chase_lev_deque, eventcount; async_scope_teardown planned v0.5.0)
 ├── benchmarks/                            # bench_pool_scaling, bench_latency_contention (bench_timers planned v0.6.0)
@@ -190,7 +201,8 @@ Mthread/
 │   ├── 02_worker_pool.cpp
 │   ├── 03_sync_primitives.cpp
 │   ├── 04_producer_consumer_queue.cpp
-│   └── 05_manager_and_channels.cpp
+│   ├── 05_manager_and_channels.cpp
+│   └── 06_deterministic_sim.cpp
 │
 └── scripts/
     ├── CheckCacheLines.py                 # Cache-line layout & .cppm module hygiene audit
@@ -212,13 +224,14 @@ Mthread/
 | Synchronization (`mthread.sync`) | `lock`/`lock_guard`, `rw_lock`/`read_guard`/`write_guard`, `guarded<T>`, `limit`/`limit_guard`, `latch`, `barrier`, `sharded_counter`, `queue<T>`, `spsc_{sender,receiver}`, `oneshot_{sender,receiver}`, `watch_{sender,receiver}`, `event` | Move-only handles with deadline-first `_in`/`try_*` operations, writer-preferring RW locking, `guarded<T>` state protection, counting semaphores, atomic latches/barriers, cache-aligned counters, close-draining MPMC/SPSC/oneshot/watch channels, and `result<void>` events. |
 | Execution (`mthread.exec`) | `spawn`, `task<T>`, `task_scope`, `scoped_task<R>`, `thread_scope`, `worker_pool`, `priority`, `affinity_policy` | Dedicated tasks with RAII cancel-and-join, structured concurrency scopes, GMF OS thread spawning (`resource_exhausted` even under `-fno-exceptions`), Chase-Lev work-stealing pool with 3-hop LIFO fast-slot, sharded priority lanes with aging, `eventcount` parking, and core-range affinity (`affinity_offset`/`affinity_count`). |
 | Memory (`mthread.memory`, optional) | `slab_allocator`, `ebr_domain`/`ebr_guard`, `hazard_domain`/`hazard_guard<T>` | Move-only lock-free slab allocation (64B–1024B classes, MPSC remote-free inbox, orphan cleanup), 3-epoch reclamation, and Michael (2004) hazard pointers with off-lock deletion and `-fno-exceptions` parity. |
+| Simulation (`mthread.sim`, optional) | `sim_clock`, `fault_policy`, `sim_scheduler`, `sim_task<T>`, `sim_trace_event`, `sim_manager` (M3) | Zero-global-state single-threaded deterministic scheduling (`splitmix64` + `xoshiro128++`), integer ppm fault injection, bit-identical traces, and `sim_manager` mirroring `mthread::manager` without importing it. |
 | Diagnostics (`mthread.diag`, optional) | `stack_frame`, `stacktrace`, `std::formatter` specializations | Exception-free stack capture (`std::stacktrace`, `_Unwind_Backtrace` + `dladdr()`, `CaptureStackBackTrace`, or empty stub fallback) and formatting for core/exec/diag types. |
 | Manager (`mthread.manager`, optional leaf) | `manager`, `manager_options`, `topology_policy`, `task_class` | Opt-in policy layer built solely on public modules: `worker_pool` adoption, core-range partitioning, blocking pool, tracked submission & `wait_idle*()`, concurrency-cap admission, `close()`/`stop()`/`shutdown_in()`, and escape hatches. |
 
 ## 3. Architectural Micro-Details
 
 ### A. Dotted Sub-Modules & `import std;` Architecture
-- **Named Sub-Modules & Private Support Modules**: Public subsystems (`mthread.core`, `mthread.sync`, `mthread.exec`, optional `mthread.memory`, optional `mthread.diag`, optional leaf `mthread.manager`) are re-exported by the umbrella `export module mthread;`. Every module with compiled exports (`time`, `fn`, `core`, `sync`, `exec`, `memory`, `diag`, `manager`, `mthread`) defines its `mthread::abi::*_abi_version()` anchor in a separate `.cpp` implementation unit (avoiding `module :private;`, which GCC 15 rejects, and ensuring Windows `BUILD_SHARED_LIBS=ON` emits `.lib` import libraries). Cross-module internal helpers live in flat, non-re-exported modules (`mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`) imported via plain `import` (never `export import`). Single-module helpers stay unexported with module linkage (`[module.reach]`).
+- **Named Sub-Modules & Private Support Modules**: Public subsystems (`mthread.core`, `mthread.sync`, `mthread.exec`, optional `mthread.memory`, optional `mthread.sim`, optional `mthread.diag`, optional leaf `mthread.manager`) are re-exported by the umbrella `export module mthread;`. Every module with compiled exports (`time`, `fn`, `core`, `sync`, `exec`, `memory`, `sim`, `diag`, `manager`, `mthread`) defines its `mthread::abi::*_abi_version()` anchor in a separate `.cpp` implementation unit (avoiding `module :private;`, which GCC 15 rejects, and ensuring Windows `BUILD_SHARED_LIBS=ON` emits `.lib` import libraries). Cross-module internal helpers live in flat, non-re-exported modules (`mthread.time`, `mthread.fn`, `mthread.wait`, `mthread.os`) imported via plain `import` (never `export import`). Single-module helpers stay unexported with module linkage (`[module.reach]`).
 - **Contract Trap**: `MTHREAD_ASSERT` / `MTHREAD_REQUIRE` call `extern "C" mthread_on_assert_fail(...)` declared in `include/mthread/macros.hpp` and defined in `src/mthread/core/core.cpp` (zero C++ internal namespace exposed).
 - **Transitive Core Visibility**: Every sub-module above `mthread.core` does `export import mthread.core;` so consumers importing any sub-module get `result<T>`, `error`, `deadline`, `stop_token`, `MTHREAD_ASSERT`, and `MTHREAD_REQUIRE`.
 - **Acyclic Exec Partitions**: `:scope` imports `:task` and forward-declares pool internals; `:worker_pool` imports `:scope`.

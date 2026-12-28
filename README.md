@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.3.0** (`VERSION` `0.3.0`, Wave 1B complete — API ergonomics, `mthread.memory`, `errc::would_block` + split lock-free channels, and `mthread.manager` M1–M2) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.4.0** (`VERSION` `0.4.0`, Wave 2 — `mthread.sim` deterministic simulation core, fault injection, and `sim_manager` M3; implemented locally, latest published release is `v0.3.0`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 
@@ -24,21 +24,25 @@ Currently at **v0.3.0** (`VERSION` `0.3.0`, Wave 1B complete — API ergonomics,
   - **Bounded Queue (`:queue`)**: Move-only bounded MPMC `queue<T>` (`queue(cap)`, `queue<T>::create(cap)`, `put()`, `put_in(deadline, value, tok)`, `get()`, `get_in()`, `close()`, `closed()`, `size()`, `capacity()`), leaving values untouched on failed `put` and supporting move-only / non-default-constructible types.
   - **Split Lock-Free Channels (`:spsc_queue`, `:oneshot`, `:watch`)**: Move-only `(sender, receiver)` pairs returned by `create(...)` where dropping either half closes the channel; `spsc_queue` and `oneshot` report `errc::would_block` vs `errc::closed` and share GenMC-verified state machines (`spsc_ring.hpp`, `oneshot_ctrl.hpp`); `watch_receiver` uses explicit `seen_version` lost-update protection.
   - **Event (`:event`)**: Move-only manual-reset `event` (`set()`, `reset()`, `is_set()`, `await()`, `await_in()` returning `result<void>`) and weak-reference `notify_on_stop(stop_token, event)`.
-- **`mthread.memory`** (`mthread::memory`, enabled when `MTHREAD_ENABLE_MEMORY=ON`):
-  - **Slab Allocator (`:slab`)**: Move-only `slab_allocator` for 64B–1024B size classes with thread-local freelists and lock-free MPSC remote-free inboxes.
-  - **Epoch-Based Reclamation (`:ebr`)**: Move-only `ebr_domain` and RAII `ebr_guard` (3-epoch protocol, nested pins, off-lock deletion).
-  - **Hazard Pointers (`:hazard_ptr`)**: Move-only `hazard_domain` and `hazard_guard<T>` (bounded-memory Michael 2004 protocol, off-lock deletion).
-- **`mthread.manager`** (`mthread::manager`, enabled when `MTHREAD_ENABLE_MANAGER=ON`):
-  - Optional leaf policy layer (`:topology`, `:options`, `:tracking`, `:admission`, `:shutdown`, `:runtime`) built solely on public modules (`worker_pool`, `guarded`, `event`, `limit`, `stop_source::link`), providing `compute()`/`blocking()`/`token()` escape hatches, move-in pool adoption, tracked `run*`/`post`/`scope`, non-blocking `run_every`, `in_flight()`/`wait_idle*()`, `close()`/`stop()`/`shutdown_in(deadline)`, `topology_policy::partition_cores`, `run_blocking()`, and `task_class` admission (`add_class()`, `run()`, `run_in()`, `try_run()`).
-- **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.memory`, `mthread.diag`, and `mthread.manager`.
 - **`mthread.exec`** (`mthread::exec`):
   - **Tasks (`:task`)**: `task_state` (`pending`, `running`, `completed`, `cancelled`, `failed`), `is_final()`, move-only `task<T>` (`state()`, `done()`, `cancel()`, single-consume `get()`, `get_in()`, `task<T>::failed(error)`), and `mthread::spawn(fn, args...)` with `stop_token` injection, `result<U>` unwrapping, `errc::resource_exhausted` on thread-start failure (even under `-fno-exceptions`), and RAII cancel-and-join on drop.
   - **Structured Scopes (`:scope`)**: `task_scope` (`run()`, `token()`, `cancel_all()`), non-cancelling shared handle `scoped_task<R>`, and `mthread::thread_scope(fn)` returning the first execution error.
   - **Worker Pool (`:worker_pool`)**: Move-only `worker_pool` (`worker_pool()`, `worker_pool(threads, pool_options)`, `worker_pool::create(threads, pool_options)`, `threads()`, `state()`, `in_worker()`, `run()`, `run_after()`, `run_at()`, `run_every()`, fire-and-forget `post()`, `scope()`, `close() -> result<void>`, `stop() -> result<void>`) backed by Chase-Lev work-stealing deques, 3-hop LIFO fast-slot with priority-aware spill, sharded priority injection lanes with lock-free empty-shard skipping and `100ms` / `250ms` aging, `eventcount` parking, `xoshiro128++` victim selection, and opt-in `affinity_policy` with `affinity_offset` / `affinity_count` (default `none`).
+- **`mthread.memory`** (`mthread::memory`, enabled when `MTHREAD_ENABLE_MEMORY=ON`):
+  - **Slab Allocator (`:slab`)**: Move-only `slab_allocator` for 64B–1024B size classes with thread-local freelists and lock-free MPSC remote-free inboxes.
+  - **Epoch-Based Reclamation (`:ebr`)**: Move-only `ebr_domain` and RAII `ebr_guard` (3-epoch protocol, nested pins, off-lock deletion).
+  - **Hazard Pointers (`:hazard_ptr`)**: Move-only `hazard_domain` and `hazard_guard<T>` (bounded-memory Michael 2004 protocol, off-lock deletion).
+- **`mthread.sim`** (`mthread::sim`, enabled when `MTHREAD_ENABLE_SIM=ON`):
+  - **Clock (`:clock`)**: Deterministic `sim_clock` anchored at `time_point{}` with zero wall-clock calls.
+  - **Faults (`:faults`)**: Value-type `fault_policy` (delays, integer ppm drop/error injection, reorder window) and `validate_fault_policy()`.
+  - **Scheduler (`:scheduler`)**: Move-only `sim_scheduler` (per-scheduler `splitmix64` + `xoshiro128++`, bit-identical `sim_trace_event` replay, `run*`/`post`/`step`/`step_now`/`run_until_idle`/`run_for`/`run_until`/`close`/`stop`, `in_task()`) and move-only single-consume `sim_task<T>`.
+  - **Deterministic Manager (`:manager`, M3)**: Optional `sim_manager` and `sim_task_class` (compiled when `MTHREAD_ENABLE_SIM && MTHREAD_ENABLE_MANAGER`, without importing `mthread.manager`) mirroring `mthread::manager` over `sim_scheduler`.
 - **`mthread.diag`** (`mthread::diag`, enabled when `MTHREAD_ENABLE_DIAG=ON`):
   - **Stacktrace (`:stacktrace`)**: `stack_frame` (`address`, `offset`, `symbol`, `module`), `stacktrace::is_supported()`, zero-alloc `stacktrace::capture_addresses()`, `stacktrace::capture(skip, max_depth)` with `std::stacktrace`, `_Unwind_Backtrace` + `dladdr()` + optional `__cxa_demangle`, `CaptureStackBackTrace`, or empty stub fallback.
   - **Formatters (`:formatters`)**: `std::formatter` specializations for `version_info`, `time_point`, `stop_token`, `task_state`, `pool_state`, `priority`, `stack_frame`, and `stacktrace`.
-- **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.diag`.
+- **`mthread.manager`** (`mthread::manager`, enabled when `MTHREAD_ENABLE_MANAGER=ON`):
+  - Optional leaf policy layer (`:topology`, `:options`, `:tracking`, `:admission`, `:shutdown`, `:runtime`) built solely on public modules (`worker_pool`, `guarded`, `event`, `limit`, `stop_source::link`), providing `compute()`/`blocking()`/`token()` escape hatches, move-in pool adoption, tracked `run*`/`post`/`scope`, non-blocking `run_every`, `in_flight()`/`wait_idle*()`, `close()`/`stop()`/`shutdown_in(deadline)`, `topology_policy::partition_cores`, `run_blocking()`, and `task_class` admission (`add_class()`, `run()`, `run_in()`, `try_run()`).
+- **`mthread`** (`mthread::mthread`): Thin umbrella module re-exporting `mthread.core`, `mthread.sync`, `mthread.exec`, and enabled `mthread.memory`, `mthread.sim`, `mthread.diag`, and `mthread.manager`.
 
 ## Requirements
 
@@ -103,12 +107,16 @@ cmake --build build/release-shared && ctest --test-dir build/release-shared --ou
 cmake -B build/no-diag -G Ninja -DMTHREAD_ENABLE_DIAG=OFF -DMTHREAD_WERROR=ON
 cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failure
 
+# Optional modules (all default ON) can also be toggled independently:
+#   -DMTHREAD_ENABLE_MEMORY=OFF  -DMTHREAD_ENABLE_SIM=OFF  -DMTHREAD_ENABLE_MANAGER=OFF
+
 # Run built examples
 ./build/dev/examples/mthread_example_tasks
 ./build/dev/examples/mthread_example_worker_pool
 ./build/dev/examples/mthread_example_sync
 ./build/dev/examples/mthread_example_queue
 ./build/dev/examples/mthread_example_manager
+./build/dev/examples/mthread_example_sim
 
 # Verification & hygiene scripts (Python 3.10+, read-only by default)
 python3 scripts/Verify.py --quick         # dev configure/build/test (logs in build/.verify-logs/)
@@ -118,6 +126,8 @@ python3 scripts/CheckHygiene.py           # UTF-8/LF/newline/whitespace + clang-
 python3 scripts/CheckVersionSync.py       # verify VERSION matches docs and roadmap
 python3 scripts/RunTidy.py --changed      # parallel clang-tidy with dev/no-except/bench/fuzz routing
 python3 scripts/CheckCacheLines.py        # cache-line & .cppm module hygiene audit
+python3 scripts/check_manager_imports.py  # Manual-Equivalence audit for manager & sim:manager
+python3 scripts/RunModelCheck.py --status # TLC (specs/*.tla) & GenMC litmus runner
 ```
 
 Top-level `dev` builds automatically maintain `build/compile_commands.json` as a symlink to `dev/compile_commands.json` for editor and LSP integration. Other presets leave it untouched unless `-DMTHREAD_UPDATE_COMPILE_COMMANDS=ON` is explicitly passed.

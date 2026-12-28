@@ -16,6 +16,7 @@ static_assert(std::atomic<mthread::error>::is_always_lock_free);
 #define MTHREAD_PARITY_HAS_SANITIZER 1
 #endif
 #endif
+
 #if !defined(MTHREAD_PARITY_HAS_SANITIZER) &&                                                      \
     (defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__))
 #define MTHREAD_PARITY_HAS_SANITIZER 1
@@ -355,6 +356,26 @@ int main() {
         MTHREAD_ASSERT(raw_count == 0);
     }
     MTHREAD_ASSERT(mthread::stacktrace::capture(0, 0).empty());
+#endif
+
+#if MTHREAD_ENABLE_SIM
+    {
+        auto sched_res = mthread::sim_scheduler::create(77);
+        MTHREAD_ASSERT(sched_res.has_value());
+        auto sched = std::move(*sched_res);
+        auto sim_t = sched.run([] { return 42; });
+        MTHREAD_ASSERT(sim_t.get().value() == 42);
+        MTHREAD_ASSERT(sched.set_fault_policy({.reorder_window = 1}).has_value());
+        MTHREAD_ASSERT(sched.close().has_value());
+#if MTHREAD_ENABLE_MANAGER
+        mthread::sim_manager smgr{88};
+        auto cls_res = smgr.add_class(1);
+        MTHREAD_ASSERT(cls_res.has_value());
+        auto admitted = smgr.run(*cls_res, [] { return 9; });
+        MTHREAD_ASSERT(admitted.has_value() && admitted->get().value() == 9);
+        MTHREAD_ASSERT(smgr.shutdown_in(std::chrono::milliseconds{10}).has_value());
+#endif
+    }
 #endif
 
 #if !defined(MTHREAD_PARITY_HAS_SANITIZER)

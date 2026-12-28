@@ -83,6 +83,16 @@ mthread_add_compile_fail_test(ignored_oneshot_try_get MTHREAD_CF_IGNORED_ONESHOT
 
 mthread_add_compile_fail_test(bad_format MTHREAD_CF_BAD_FORMAT "(error:|error C)")
 
+if(MTHREAD_ENABLE_SIM)
+    mthread_add_compile_fail_test(copy_sim_scheduler MTHREAD_CF_COPY_SIM_SCHEDULER "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(copy_sim_task MTHREAD_CF_COPY_SIM_TASK "(deleted|error:|error C)")
+    mthread_add_compile_fail_test(ref_return_sim_run MTHREAD_CF_REF_RETURN_SIM_RUN "(reference|static_assert|error:|error C)")
+    if(MTHREAD_ENABLE_MANAGER)
+        mthread_add_compile_fail_test(copy_sim_manager MTHREAD_CF_COPY_SIM_MANAGER "(deleted|error:|error C)")
+        mthread_add_compile_fail_test(ignored_sim_manager_shutdown_in MTHREAD_CF_IGNORED_SIM_MANAGER_SHUTDOWN_IN "(nodiscard|unused-result|C4834)")
+    endif()
+endif()
+
 if(MTHREAD_ENABLE_MANAGER)
     mthread_add_compile_fail_test(copy_manager MTHREAD_CF_COPY_MANAGER "(deleted|error:|error C)")
     mthread_add_compile_fail_test(ignored_manager_close MTHREAD_CF_IGNORED_MANAGER_CLOSE "(nodiscard|unused-result|C4834)")

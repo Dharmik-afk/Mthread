@@ -52,6 +52,11 @@ if(MTHREAD_ENABLE_MEMORY)
 else()
     set(MTHREAD_MEMORY_EXPORTS "// mthread.memory disabled (MTHREAD_ENABLE_MEMORY=OFF)")
 endif()
+if(MTHREAD_ENABLE_SIM)
+    set(MTHREAD_SIM_EXPORTS "export import mthread.sim;")
+else()
+    set(MTHREAD_SIM_EXPORTS "// mthread.sim disabled (MTHREAD_ENABLE_SIM=OFF)")
+endif()
 if(MTHREAD_ENABLE_DIAG)
     set(MTHREAD_DIAG_EXPORTS "export import mthread.diag;")
 else()
@@ -302,6 +307,46 @@ if(MTHREAD_ENABLE_MEMORY)
     list(APPEND _mthread_install_targets mthread_memory)
 endif()
 
+# --- mthread.sim (optional deterministic simulation module) ---
+if(MTHREAD_ENABLE_SIM)
+    if(MTHREAD_ENABLE_MANAGER)
+        set(MTHREAD_SIM_MANAGER_EXPORTS "export import :manager;")
+    else()
+        set(MTHREAD_SIM_MANAGER_EXPORTS "// mthread.sim:manager disabled (MTHREAD_ENABLE_MANAGER=OFF)")
+    endif()
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/mthread/sim/sim.cppm.in"
+        "${MTHREAD_GENERATED_SRC_DIR}/mthread/sim/sim.cppm"
+        @ONLY
+    )
+
+    set(_mthread_sim_modules
+        "${MTHREAD_GENERATED_SRC_DIR}/mthread/sim/sim.cppm"
+        src/mthread/sim/clock.cppm
+        src/mthread/sim/faults.cppm
+        src/mthread/sim/scheduler.cppm
+    )
+    if(MTHREAD_ENABLE_MANAGER)
+        list(APPEND _mthread_sim_modules src/mthread/sim/manager.cppm)
+    endif()
+
+    add_library(mthread_sim)
+    add_library(mthread::sim ALIAS mthread_sim)
+
+    target_sources(mthread_sim
+        PUBLIC
+            FILE_SET CXX_MODULES
+            BASE_DIRS src "${MTHREAD_GENERATED_SRC_DIR}"
+            FILES
+                ${_mthread_sim_modules}
+        PRIVATE
+            src/mthread/sim/sim.cpp
+    )
+    target_link_libraries(mthread_sim PUBLIC mthread::core mthread::time mthread::fn mthread::exec)
+    mthread_configure_submodule(mthread_sim sim MTHREAD_SIM)
+    list(APPEND _mthread_install_targets mthread_sim)
+endif()
+
 # --- mthread.diag ---
 if(MTHREAD_ENABLE_DIAG)
     add_library(mthread_diag)
@@ -375,6 +420,9 @@ target_sources(mthread
 target_link_libraries(mthread PUBLIC mthread::core mthread::sync mthread::exec)
 if(MTHREAD_ENABLE_MEMORY)
     target_link_libraries(mthread PUBLIC mthread::memory)
+endif()
+if(MTHREAD_ENABLE_SIM)
+    target_link_libraries(mthread PUBLIC mthread::sim)
 endif()
 if(MTHREAD_ENABLE_DIAG)
     target_link_libraries(mthread PUBLIC mthread::diag)

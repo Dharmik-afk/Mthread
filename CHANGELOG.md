@@ -5,6 +5,18 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
+## [0.4.0] - 2026-12-28
+
+Wave 2 **`v0.4.0`** (`VERSION` `0.4.0`): adds deterministic simulation core **`mthread.sim`** (`v0.4.0-alpha.1` `clock`/`scheduler`, `v0.4.0-beta.1` `faults` + 10,000-seed sweep, and `v0.4.0-beta.2` **`sim_manager` M3**, decision `#17`). Strictly additive on top of `v0.3.0`.
+
+### Added
+- **`mthread.sim`** (`MTHREAD_SIM_API`, gated by `MTHREAD_ENABLE_SIM=ON`, re-exported by umbrella `mthread` when enabled):
+  - `mthread.sim:clock`: deterministic `sim_clock` anchored at `time_point{}` (epoch zero) with saturating `advance()` / `advance_to()` and zero wall-clock calls.
+  - `mthread.sim:faults`: value-type `fault_policy` (`min_delay`, `max_delay`, integer ppm `drop_rate_ppm` / `error_rate_ppm`, `injected_error`, `reorder_window`) and `validate_fault_policy()` with zero global state for cross-platform bit-identical replays.
+  - `mthread.sim:scheduler`: move-only `sim_scheduler` (per-scheduler `splitmix64` + `xoshiro128++` PRNG, `sim_trace_event` recording, `run*`/`post`/`step`/`step_now`/`run_until_idle`/`run_for`/`run_until`/`close`/`stop`, `has_ready`/`next_timer_at`/`in_task`/`is_open`) and move-only single-consume `sim_task<T>` (`failed(error)`, `state()`, `done()`, `cancel()`, `try_get()`, `get()`).
+  - `mthread.sim:manager` (**Manager M3**, Decision `#17`, compiled when `MTHREAD_ENABLE_SIM && MTHREAD_ENABLE_MANAGER`, without importing `mthread.manager`): `sim_manager` and copyable `sim_task_class` mirroring `mthread::manager` (`scheduler()`/`clock()`/`token()` escape hatches, `sim_scheduler` adoption, tracked `run*`/`post`, non-blocking `run_every`, deterministic virtual-clock `add_class`/`try_run`/`run`/`run_in`, `in_flight`/`wait_idle*`, and `close()`/`stop()`/`shutdown_in(duration)`).
+- Verification & example: added `tests/unit/test_sim.cpp`, `tests/unit/test_sim_manager_parity.cpp`, `tests/sim/test_sim_sweep.cpp` (10,000-seed deterministic cancellation/fault/manager-shutdown sweep), `examples/06_deterministic_sim.cpp`, new death/compile-fail/`-fno-exceptions` parity cases, and extended `scripts/check_manager_imports.py` to audit `src/mthread/sim/manager.cppm`.
+
 ## [0.3.0] - 2026-12-28
 
 Wave 1B **`v0.3.0`** (`VERSION` `0.3.0`): completes `v0.3.0-alpha.1` (API-ergonomics pass, decisions `#10`–`#14`), `v0.3.0-alpha.2` (public `mthread.memory`, decision `#9`), `v0.3.0-beta.1` (`errc::would_block` and split lock-free channels, decisions `#2`–`#4`), `v0.3.0-beta.2` (`mthread.manager` M1 core runtime, decisions `#15`, `#16`, `#18`, `#19`), and `v0.3.0-beta.3` (`mthread.manager` M2 blocking pool, additive `pool_options` topology, and `task_class` admission). Also carries post-`v0.2.0` CI/tooling/model-check improvements previously listed under `[Unreleased]`.

@@ -19,8 +19,8 @@ Planned work is grouped into cohesive SemVer `0.MINOR.0` waves with no calendar 
 flowchart LR
     V011["v0.1.1\nUnified Public API"]
     V020["Wave 1A: v0.2.0\nSync Ext, Work-Stealing\n& put_in Normalization"]
-    V030["Wave 1B: v0.3.0 (Current)\nMemory, Channels, Ergonomics\n& Manager M1-M2"]
-    V040["Wave 2: v0.4.0\nSim Core, Fault Injection\n& sim_manager (M3)"]
+    V030["Wave 1B: v0.3.0\nMemory, Channels, Ergonomics\n& Manager M1-M2"]
+    V040["Wave 2: v0.4.0 (Current)\nSim Core, Fault Injection\n& sim_manager (M3)"]
     V050["Wave 3: v0.5.0\nCoroutines, Async Sync,\nCombinators & Manager M4"]
     V060["Wave 4: v0.6.0\nTiming Wheel, IO Driver, Net,\nFiles, IPC, Process & Manager M5"]
     V070["Wave 5: v0.7.0\nData Parallelism, Task Graphs,\nsync::lock_all & Manager M6"]
@@ -53,8 +53,8 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` 
 | `v0.1.0` | Done | Reworked Public API, Sync, Worker Pool & Examples | `v0.0.1` | Completed & Verified Locally | `v0.1.0` (`ab50cb2`) |
 | `v0.1.1` | Done | Unified Public API (`deadline`, `stopwatch`, `guarded<T>`, `scope`, move-only handles) | `v0.1.0` | Completed & Released | `v0.1.1` (`2232090`) |
 | `v0.2.0` | Wave 1A | Sync Extensions, Work-Stealing Pool, Affinity, `stacktrace` & `queue::put_in` Normalization | `v0.1.1` | Completed & CI Verified (16/16 jobs green incl. TLC & GenMC `v0.20.0`) | `v0.2.0` (`3ff91ca`, polish `c4ebd76`, initial CI green `9c108fa`) |
-| `v0.3.0` | Wave 1B *(Current)* | API Ergonomics (`#10`–`#14`), Slab Allocator, EBR, Hazard Pointers, `errc::would_block`, Split Channels & Manager M1–M2 (`mthread.manager`) | `v0.2.0` | Implemented & Locally Verified (CI pending push) | `v0.3.0` |
-| `v0.4.0` | Wave 2 | Deterministic Simulation Core, Fault Injection & `sim_manager` (M3) (`mthread.sim`) | `v0.2.0` *(M3: `v0.3.0-beta.2`)* | Planned | — |
+| `v0.3.0` | Wave 1B | API Ergonomics (`#10`–`#14`), Slab Allocator, EBR, Hazard Pointers, `errc::would_block`, Split Channels & Manager M1–M2 (`mthread.manager`) | `v0.2.0` | Completed & CI Verified (16/16 jobs green incl. TLC, GenMC `v0.20.0`, TSan) | `v0.3.0` (`b8ad436`, docs `8624807`) |
+| `v0.4.0` | Wave 2 *(Current)* | Deterministic Simulation Core, Fault Injection & `sim_manager` (M3) (`mthread.sim`) | `v0.2.0` *(M3: `v0.3.0-beta.2`)* | Implemented Locally (CI pending push) | `v0.4.0` |
 | `v0.5.0` | Wave 3 | Coroutines, Structured Scopes, Async Sync, Strands, Combinators & Manager M4 (`mthread.coro`) | `v0.3.0`, `v0.4.0` | Planned | — |
 | `v0.6.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC, Processes & Manager M5 (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.5.0` | Planned | — |
 | `v0.7.0` | Wave 5 | Data Parallelism, Task Graphs, `sync::lock_all` & Manager M6 (`mthread.par`) | `v0.2.0` *(M6: `v0.3.0-beta.3`)* | Planned | — |

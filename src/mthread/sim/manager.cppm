@@ -1,0 +1,709 @@
+module;
+#include <mthread/macros.hpp>
+
+export module mthread.sim:manager;
+
+import std;
+import mthread.core;
+import mthread.exec;
+import :clock;
+import :faults;
+import :scheduler;
+
+namespace mthread::sim_manager_detail {
+
+enum class sim_lifecycle_phase : std::uint8_t {
+    open,
+    closing,
+    closed,
+};
+
+struct sim_class_state {
+    std::size_t max_concurrent{1};
+    std::size_t in_use{0};
+};
+
+struct sim_manager_state {
+    explicit inline sim_manager_state(std::uint64_t id) noexcept : owner_id(id) {}
+
+    std::uint64_t owner_id{0};
+    std::size_t in_flight{0};
+    sim_lifecycle_phase phase{sim_lifecycle_phase::open};
+    stop_source root_stop{};
+};
+
+[[nodiscard]] inline time_point saturating_add_now(time_point now, duration delta) noexcept {
+    if (delta <= duration::zero()) {
+        return now;
+    }
+    if (delta == duration::max()) {
+        return time_point::max();
+    }
+    const auto max_tp = time_point::max();
+    if (now >= max_tp) {
+        return max_tp;
+    }
+    const auto headroom = max_tp - now;
+    if (delta >= headroom) {
+        return max_tp;
+    }
+    return now + delta;
+}
+
+class in_flight_guard {
+public:
+    explicit inline in_flight_guard(std::shared_ptr<sim_manager_state> state) noexcept
+        : state_(std::move(state)) {
+        if (state_) {
+            ++state_->in_flight;
+        }
+    }
+
+    in_flight_guard(const in_flight_guard&) = delete;
+    in_flight_guard& operator=(const in_flight_guard&) = delete;
+
+    inline in_flight_guard(in_flight_guard&& other) noexcept
+        : state_(std::exchange(other.state_, nullptr)) {}
+
+    inline in_flight_guard& operator=(in_flight_guard&& other) noexcept {
+        if (this != &other) {
+            release();
+            state_ = std::exchange(other.state_, nullptr);
+        }
+        return *this;
+    }
+
+    inline ~in_flight_guard() noexcept { release(); }
+
+private:
+    inline void release() noexcept {
+        if (state_) {
+            MTHREAD_REQUIRE(state_->in_flight > 0);
+            --state_->in_flight;
+            state_.reset();
+        }
+    }
+
+    std::shared_ptr<sim_manager_state> state_;
+};
+
+class class_permit_guard {
+public:
+    inline class_permit_guard(std::shared_ptr<sim_class_state> cls) noexcept
+        : cls_(std::move(cls)) {}
+
+    class_permit_guard(const class_permit_guard&) = delete;
+    class_permit_guard& operator=(const class_permit_guard&) = delete;
+
+    inline class_permit_guard(class_permit_guard&& other) noexcept
+        : cls_(std::exchange(other.cls_, nullptr)) {}
+
+    inline class_permit_guard& operator=(class_permit_guard&& other) noexcept {
+        if (this != &other) {
+            release();
+            cls_ = std::exchange(other.cls_, nullptr);
+        }
+        return *this;
+    }
+
+    inline ~class_permit_guard() noexcept { release(); }
+
+private:
+    inline void release() noexcept {
+        if (cls_) {
+            MTHREAD_REQUIRE(cls_->in_use > 0);
+            --cls_->in_use;
+            cls_.reset();
+        }
+    }
+
+    std::shared_ptr<sim_class_state> cls_;
+};
+
+template <typename T> struct is_result : std::false_type {};
+template <typename T> struct is_result<result<T>> : std::true_type {};
+
+template <typename T> struct unwrap_result {
+    using type = T;
+};
+template <typename T> struct unwrap_result<result<T>> {
+    using type = T;
+};
+
+template <typename Fn, typename... Args>
+concept sim_mgr_invocable = std::constructible_from<std::decay_t<Fn>, Fn> &&
+                            (std::constructible_from<std::decay_t<Args>, Args> && ...) &&
+                            (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...> ||
+                             std::invocable<std::decay_t<Fn>, std::decay_t<Args>...>);
+
+template <typename Fn, typename... Args>
+concept sim_mgr_repeating_invocable =
+    std::constructible_from<std::decay_t<Fn>, Fn> &&
+    (std::constructible_from<std::decay_t<Args>, Args> && ...) &&
+    (std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...> ||
+     std::invocable<std::decay_t<Fn>&, std::decay_t<Args>&...>);
+
+template <typename Fn, typename... Args> struct invoke_meta {
+    static constexpr bool takes_stop =
+        std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>;
+    using raw_invoke =
+        std::conditional_t<takes_stop,
+                           std::invoke_result<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>,
+                           std::invoke_result<std::decay_t<Fn>, std::decay_t<Args>...>>;
+    using raw_type = typename raw_invoke::type;
+    using safe_raw = std::conditional_t<std::is_reference_v<raw_type>, void, raw_type>;
+    using value_type = std::remove_cv_t<typename unwrap_result<safe_raw>::type>;
+};
+
+template <typename Fn, typename... Args> struct repeating_meta {
+    static constexpr bool takes_stop =
+        std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...>;
+    using raw_invoke = std::conditional_t<
+        takes_stop, std::invoke_result<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...>,
+        std::invoke_result<std::decay_t<Fn>&, std::decay_t<Args>&...>>;
+    using raw_type = typename raw_invoke::type;
+};
+
+template <typename Fn, typename... Args>
+[[nodiscard]] auto make_tracked_wrapper(const std::shared_ptr<sim_manager_state>& state, Fn&& fn,
+                                        Args&&... args) {
+    in_flight_guard guard{state};
+    auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
+    auto bound_args = std::make_tuple(std::forward<Args>(args)...);
+    return [g = std::move(guard), f = std::move(bound_fn),
+            a = std::move(bound_args)](const stop_token& tok) mutable {
+        auto local_guard = std::move(g);
+        if constexpr (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>) {
+            return std::apply(
+                [&](auto&&... xs) {
+                    return std::invoke(f, tok, std::forward<decltype(xs)>(xs)...);
+                },
+                std::move(a));
+        } else {
+            (void)tok;
+            return std::apply(
+                [&](auto&&... xs) { return std::invoke(f, std::forward<decltype(xs)>(xs)...); },
+                std::move(a));
+        }
+    };
+}
+
+template <typename Fn, typename... Args>
+[[nodiscard]] auto make_admitted_wrapper(const std::shared_ptr<sim_manager_state>& state,
+                                         class_permit_guard permit, Fn&& fn, Args&&... args) {
+    in_flight_guard guard{state};
+    auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
+    auto bound_args = std::make_tuple(std::forward<Args>(args)...);
+    return [g = std::move(guard), p = std::move(permit), f = std::move(bound_fn),
+            a = std::move(bound_args)](const stop_token& tok) mutable {
+        auto local_guard = std::move(g);
+        auto local_permit = std::move(p);
+        if constexpr (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>) {
+            return std::apply(
+                [&](auto&&... xs) {
+                    return std::invoke(f, tok, std::forward<decltype(xs)>(xs)...);
+                },
+                std::move(a));
+        } else {
+            (void)tok;
+            return std::apply(
+                [&](auto&&... xs) { return std::invoke(f, std::forward<decltype(xs)>(xs)...); },
+                std::move(a));
+        }
+    };
+}
+
+template <typename Fn, typename... Args>
+[[nodiscard]] auto make_repeating_wrapper(const std::shared_ptr<sim_manager_state>& state, Fn&& fn,
+                                          Args&&... args) {
+    using raw_ret = typename repeating_meta<Fn, Args...>::raw_type;
+    static_assert(std::is_void_v<raw_ret> || std::same_as<raw_ret, result<void>>,
+                  "sim_manager::run_every callable must return void or result<void>");
+    auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
+    auto bound_args = std::make_tuple(std::forward<Args>(args)...);
+    return [state, f = std::move(bound_fn),
+            a = std::move(bound_args)](const stop_token& tok) mutable -> result<void> {
+        if (state->phase != sim_lifecycle_phase::open || state->root_stop.stop_requested()) {
+            return fail(errc::cancelled);
+        }
+        in_flight_guard tick_guard{state};
+        if constexpr (std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...>) {
+            if constexpr (std::is_void_v<raw_ret>) {
+                std::apply([&](auto&... xs) { std::invoke(f, tok, xs...); }, a);
+                return ok();
+            } else {
+                return std::apply([&](auto&... xs) { return std::invoke(f, tok, xs...); }, a);
+            }
+        } else {
+            (void)tok;
+            if constexpr (std::is_void_v<raw_ret>) {
+                std::apply([&](auto&... xs) { std::invoke(f, xs...); }, a);
+                return ok();
+            } else {
+                return std::apply([&](auto&... xs) { return std::invoke(f, xs...); }, a);
+            }
+        }
+    };
+}
+
+} // namespace mthread::sim_manager_detail
+
+export namespace mthread {
+
+struct sim_manager_options {
+    std::uint64_t seed{0};
+    fault_policy faults{};
+    bool trace_enabled{true};
+    std::size_t max_trace_events{0};
+};
+
+class sim_task_class {
+    friend class sim_manager;
+
+    inline sim_task_class(std::shared_ptr<sim_manager_detail::sim_class_state> state,
+                          std::uint64_t owner_id) noexcept
+        : state_(std::move(state)), owner_id_(owner_id) {}
+
+    std::shared_ptr<sim_manager_detail::sim_class_state> state_;
+    std::uint64_t owner_id_{0};
+
+public:
+    inline sim_task_class() noexcept = default;
+};
+
+// Deterministic runtime policy layer mirroring mthread::manager over sim_scheduler.
+// Built strictly from public modules; users can drive sim_scheduler directly for the same behavior.
+class sim_manager {
+    inline sim_manager(std::shared_ptr<sim_manager_detail::sim_manager_state> state,
+                       sim_scheduler sched) noexcept
+        : state_(std::move(state)), sched_(std::move(sched)) {}
+
+    [[nodiscard]] inline result<sim_manager_detail::class_permit_guard>
+    acquire_permit(const sim_task_class& cls, duration timeout, bool try_only,
+                   const stop_token& tok) {
+        if (!cls.state_ || cls.owner_id_ != state_->owner_id) {
+            return fail(errc::misuse);
+        }
+        if (!try_only && sched_.in_task()) {
+            return fail(errc::misuse);
+        }
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            if (!try_only && state_->root_stop.stop_requested()) {
+                return fail(errc::cancelled);
+            }
+            return fail(errc::closed);
+        }
+        const time_point limit =
+            sim_manager_detail::saturating_add_now(sched_.clock().now(), timeout);
+        while (cls.state_->in_use >= cls.state_->max_concurrent) {
+            if (try_only) {
+                return fail(errc::would_block);
+            }
+            if (tok.requested() || state_->root_stop.stop_requested()) {
+                return fail(errc::cancelled);
+            }
+            if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+                return fail(errc::closed);
+            }
+            if (sched_.step_now()) {
+                continue;
+            }
+            const auto next = sched_.next_timer_at();
+            if (!next.has_value()) {
+                if (limit != time_point::max()) {
+                    sched_.clock().advance_to(limit);
+                    return fail(errc::timed_out);
+                }
+                return fail(errc::misuse);
+            }
+            if (*next > limit) {
+                sched_.clock().advance_to(limit);
+                return fail(errc::timed_out);
+            }
+            sched_.clock().advance_to(*next);
+        }
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            if (!try_only && state_->root_stop.stop_requested()) {
+                return fail(errc::cancelled);
+            }
+            return fail(errc::closed);
+        }
+        ++cls.state_->in_use;
+        return ok(sim_manager_detail::class_permit_guard{cls.state_});
+    }
+
+    template <typename Fn, typename... Args>
+    [[nodiscard]] auto admit_and_run(const sim_task_class& cls, duration timeout, bool try_only,
+                                     const stop_token& tok, Fn&& fn, Args&&... args)
+        -> result<sim_task<typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>> {
+        static_assert(
+            !std::is_reference_v<typename sim_manager_detail::invoke_meta<Fn, Args...>::raw_type>,
+            "sim_manager::run callable cannot return a reference; return by value");
+        MTHREAD_REQUIRE(state_ != nullptr);
+        auto permit = acquire_permit(cls, timeout, try_only, tok);
+        if (!permit) {
+            return fail(permit.error());
+        }
+        auto wrapped = sim_manager_detail::make_admitted_wrapper(
+            state_, std::move(*permit), std::forward<Fn>(fn), std::forward<Args>(args)...);
+        return ok(sched_.run(priority::normal, std::move(wrapped)));
+    }
+
+    [[nodiscard]] static inline std::uint64_t next_owner_id() noexcept {
+        static std::atomic<std::uint64_t> counter{0};
+        return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+
+public:
+    explicit inline sim_manager(std::uint64_t seed)
+        : sim_manager(sim_manager_options{.seed = seed}) {}
+
+    explicit inline sim_manager(sim_manager_options opts)
+        : state_(std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id())),
+          sched_(opts.seed, sim_scheduler_options{
+                                .faults = opts.faults,
+                                .trace_enabled = opts.trace_enabled,
+                                .max_trace_events = opts.max_trace_events,
+                            }) {}
+
+    explicit inline sim_manager(sim_scheduler&& adopted)
+        : state_(std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id())),
+          sched_(std::move(adopted)) {}
+
+    inline ~sim_manager() noexcept {
+        if (state_) {
+            (void)stop();
+        }
+    }
+
+    sim_manager(const sim_manager&) = delete;
+    sim_manager& operator=(const sim_manager&) = delete;
+
+    inline sim_manager(sim_manager&&) noexcept = default;
+
+    inline sim_manager& operator=(sim_manager&& other) noexcept {
+        if (this != &other) {
+            if (state_) {
+                (void)stop();
+            }
+            state_ = std::move(other.state_);
+            sched_ = std::move(other.sched_);
+        }
+        return *this;
+    }
+
+    [[nodiscard]] static inline result<sim_manager> create(sim_manager_options opts = {}) {
+        auto sched_res =
+            sim_scheduler::create(opts.seed, sim_scheduler_options{
+                                                 .faults = opts.faults,
+                                                 .trace_enabled = opts.trace_enabled,
+                                                 .max_trace_events = opts.max_trace_events,
+                                             });
+        if (!sched_res) {
+            return fail(sched_res.error());
+        }
+        auto state = std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id());
+        return ok(sim_manager{std::move(state), std::move(*sched_res)});
+    }
+
+    [[nodiscard]] static inline result<sim_manager> create(sim_scheduler&& adopted) {
+        auto state = std::make_shared<sim_manager_detail::sim_manager_state>(next_owner_id());
+        return ok(sim_manager{std::move(state), std::move(adopted)});
+    }
+
+    // Escape hatches: underlying public objects users can drive directly.
+    [[nodiscard]] inline sim_scheduler& scheduler() noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_;
+    }
+
+    [[nodiscard]] inline const sim_scheduler& scheduler() const noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_;
+    }
+
+    [[nodiscard]] inline sim_clock& clock() noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_.clock();
+    }
+
+    [[nodiscard]] inline const sim_clock& clock() const noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_.clock();
+    }
+
+    [[nodiscard]] inline stop_token token() const noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return state_->root_stop.token();
+    }
+
+    // Deterministic stepping forwarders.
+    [[nodiscard]] inline bool step() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_.step();
+    }
+
+    [[nodiscard]] inline result<void> run_until_idle() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_.run_until_idle();
+    }
+
+    [[nodiscard]] inline result<void> run_for(duration delta) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_.run_for(delta);
+    }
+
+    [[nodiscard]] inline result<void> run_until(time_point target) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return sched_.run_until(target);
+    }
+
+    // Per-class deterministic admission control.
+    [[nodiscard]] inline result<sim_task_class> add_class(std::size_t max_concurrent) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (max_concurrent == 0) {
+            return fail(errc::invalid_argument);
+        }
+        auto cls_state = std::make_shared<sim_manager_detail::sim_class_state>();
+        cls_state->max_concurrent = max_concurrent;
+        return ok(sim_task_class{std::move(cls_state), state_->owner_id});
+    }
+
+    // Tracked submission mirroring mthread::manager.
+    template <typename Fn, typename... Args>
+        requires(!std::same_as<std::remove_cvref_t<Fn>, priority>) &&
+                (!std::same_as<std::remove_cvref_t<Fn>, sim_task_class>) &&
+                sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                (std::is_void_v<
+                     typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                 std::move_constructible<
+                     typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run(Fn&& fn, Args&&... args) {
+        return run(priority::normal, std::forward<Fn>(fn), std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                 (std::is_void_v<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run(priority prio, Fn&& fn, Args&&... args)
+        -> sim_task<typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> {
+        static_assert(
+            !std::is_reference_v<typename sim_manager_detail::invoke_meta<Fn, Args...>::raw_type>,
+            "sim_manager::run callable cannot return a reference; return by value");
+        MTHREAD_REQUIRE(state_ != nullptr);
+        using R = typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type;
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            return sim_task<R>::failed(errc::closed);
+        }
+        auto wrapped = sim_manager_detail::make_tracked_wrapper(state_, std::forward<Fn>(fn),
+                                                                std::forward<Args>(args)...);
+        return sched_.run(prio, std::move(wrapped));
+    }
+
+    template <typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                 (std::is_void_v<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run(const sim_task_class& cls, Fn&& fn, Args&&... args) {
+        return admit_and_run(cls, duration::max(), false, {}, std::forward<Fn>(fn),
+                             std::forward<Args>(args)...);
+    }
+
+    template <typename Rep, typename Period, typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                 (std::is_void_v<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run_in(std::chrono::duration<Rep, Period> timeout, const sim_task_class& cls,
+                              Fn&& fn, Args&&... args) {
+        const duration dur = (timeout <= std::chrono::duration<Rep, Period>::zero())
+                                 ? duration::zero()
+                                 : std::chrono::duration_cast<duration>(timeout);
+        return admit_and_run(cls, dur, false, {}, std::forward<Fn>(fn),
+                             std::forward<Args>(args)...);
+    }
+
+    template <typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                 (std::is_void_v<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto try_run(const sim_task_class& cls, Fn&& fn, Args&&... args) {
+        return admit_and_run(cls, duration::zero(), true, {}, std::forward<Fn>(fn),
+                             std::forward<Args>(args)...);
+    }
+
+    template <typename Rep, typename Period, typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                 (std::is_void_v<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run_after(std::chrono::duration<Rep, Period> delay, Fn&& fn,
+                                 Args&&... args) {
+        static_assert(
+            !std::is_reference_v<typename sim_manager_detail::invoke_meta<Fn, Args...>::raw_type>,
+            "sim_manager::run_after callable cannot return a reference; return by value");
+        MTHREAD_REQUIRE(state_ != nullptr);
+        using R = typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type;
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            return sim_task<R>::failed(errc::closed);
+        }
+        auto wrapped = sim_manager_detail::make_tracked_wrapper(state_, std::forward<Fn>(fn),
+                                                                std::forward<Args>(args)...);
+        return sched_.run_after(delay, std::move(wrapped));
+    }
+
+    template <typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...> &&
+                 (std::is_void_v<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> ||
+                  std::move_constructible<
+                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
+    [[nodiscard]] auto run_at(time_point when, Fn&& fn, Args&&... args)
+        -> sim_task<typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type> {
+        static_assert(
+            !std::is_reference_v<typename sim_manager_detail::invoke_meta<Fn, Args...>::raw_type>,
+            "sim_manager::run_at callable cannot return a reference; return by value");
+        MTHREAD_REQUIRE(state_ != nullptr);
+        using R = typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type;
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            return sim_task<R>::failed(errc::closed);
+        }
+        auto wrapped = sim_manager_detail::make_tracked_wrapper(state_, std::forward<Fn>(fn),
+                                                                std::forward<Args>(args)...);
+        return sched_.run_at(when, std::move(wrapped));
+    }
+
+    template <typename Rep, typename Period, typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_repeating_invocable<Fn, Args...>
+    [[nodiscard]] sim_task<void> run_every(std::chrono::duration<Rep, Period> interval, Fn&& fn,
+                                           Args&&... args) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            return sim_task<void>::failed(errc::closed);
+        }
+        auto wrapped = sim_manager_detail::make_repeating_wrapper(state_, std::forward<Fn>(fn),
+                                                                  std::forward<Args>(args)...);
+        return sched_.run_every(interval, std::move(wrapped));
+    }
+
+    template <typename Fn, typename... Args>
+        requires sim_manager_detail::sim_mgr_invocable<Fn, Args...>
+    [[nodiscard]] result<void> post(Fn&& fn, Args&&... args) {
+        static_assert(
+            std::is_void_v<typename sim_manager_detail::invoke_meta<Fn, Args...>::raw_type>,
+            "sim_manager::post requires a callable returning void");
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (state_->phase != sim_manager_detail::sim_lifecycle_phase::open) {
+            return fail(errc::closed);
+        }
+        auto wrapped = sim_manager_detail::make_tracked_wrapper(state_, std::forward<Fn>(fn),
+                                                                std::forward<Args>(args)...);
+        return sched_.post(std::move(wrapped));
+    }
+
+    [[nodiscard]] inline std::size_t in_flight() const noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        return state_->in_flight;
+    }
+
+    [[nodiscard]] inline result<void> wait_idle(const stop_token& tok = {}) {
+        return wait_idle_in(duration::max(), tok);
+    }
+
+    [[nodiscard]] inline result<void> wait_idle_in(duration timeout, const stop_token& tok = {}) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (sched_.in_task()) {
+            return fail(errc::misuse);
+        }
+        const time_point limit =
+            sim_manager_detail::saturating_add_now(sched_.clock().now(), timeout);
+        while (state_->in_flight > 0 || sched_.pending_count() > 0) {
+            if (tok.requested()) {
+                return fail(errc::cancelled);
+            }
+            if (sched_.step_now()) {
+                continue;
+            }
+            const auto next = sched_.next_timer_at();
+            if (!next.has_value()) {
+                break;
+            }
+            if (*next > limit) {
+                sched_.clock().advance_to(limit);
+                return fail(errc::timed_out);
+            }
+            sched_.clock().advance_to(*next);
+        }
+        return ok();
+    }
+
+    // Lifecycle mirroring mthread::manager (Decisions #13 and #19).
+    [[nodiscard]] inline result<void> close() {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (sched_.in_task()) {
+            return fail(errc::misuse);
+        }
+        if (state_->phase == sim_manager_detail::sim_lifecycle_phase::closed) {
+            return ok();
+        }
+        state_->phase = sim_manager_detail::sim_lifecycle_phase::closing;
+        auto res = sched_.close();
+        state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
+        return res;
+    }
+
+    [[nodiscard]] inline result<void> stop() noexcept {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
+        (void)state_->root_stop.request_stop();
+        return sched_.stop();
+    }
+
+    [[nodiscard]] inline result<void> shutdown_in(duration timeout) {
+        MTHREAD_REQUIRE(state_ != nullptr);
+        if (sched_.in_task()) {
+            return fail(errc::misuse);
+        }
+        if (state_->phase == sim_manager_detail::sim_lifecycle_phase::closed) {
+            return ok();
+        }
+        state_->phase = sim_manager_detail::sim_lifecycle_phase::closing;
+        const time_point limit =
+            sim_manager_detail::saturating_add_now(sched_.clock().now(), timeout);
+        while (state_->in_flight > 0 || sched_.pending_count() > 0) {
+            if (sched_.step_now()) {
+                continue;
+            }
+            const auto next = sched_.next_timer_at();
+            if (!next.has_value()) {
+                break;
+            }
+            if (*next > limit) {
+                sched_.clock().advance_to(limit);
+                (void)state_->root_stop.request_stop();
+                state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
+                (void)sched_.stop();
+                return fail(errc::timed_out);
+            }
+            sched_.clock().advance_to(*next);
+        }
+        state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
+        (void)sched_.close();
+        return ok();
+    }
+
+private:
+    std::shared_ptr<sim_manager_detail::sim_manager_state> state_;
+    sim_scheduler sched_;
+};
+
+} // namespace mthread

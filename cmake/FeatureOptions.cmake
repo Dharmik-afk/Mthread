@@ -4,6 +4,7 @@ include(CheckCXXSourceCompiles)
 
 option(MTHREAD_NO_EXCEPTIONS "Build Mthread libraries with -fno-exceptions and -fno-rtti" OFF)
 option(MTHREAD_ENABLE_MEMORY "Enable mthread.memory reclamation and slab module" ON)
+option(MTHREAD_ENABLE_SIM "Enable mthread.sim deterministic simulation module" ON)
 option(MTHREAD_ENABLE_MANAGER "Enable mthread.manager optional runtime policy module" ON)
 option(MTHREAD_ENABLE_IO "Enable mthread.io async I/O module" ON)
 option(MTHREAD_ENABLE_DIAG "Enable mthread.diag diagnostics module" ON)
