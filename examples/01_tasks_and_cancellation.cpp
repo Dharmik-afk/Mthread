@@ -64,5 +64,20 @@ int main() {
         return 1;
     }
     std::println("[01] Cancellation observed: {}", cancel_res.error());
+
+    // 4. Cycle-free stop_source::link() propagation and weak-owner stop callback.
+    mthread::stop_source parent;
+    mthread::stop_source child;
+    child.link(parent.token());
+    auto owner = std::make_shared<std::atomic<bool>>(false);
+    auto weak_hook = child.token().on_request_weak(
+        std::weak_ptr<std::atomic<bool>>{owner},
+        [](std::atomic<bool>& flag) noexcept { flag.store(true, std::memory_order_release); });
+    (void)parent.request_stop();
+    if (!child.stop_requested() || !owner->load(std::memory_order_acquire)) {
+        return 1;
+    }
+    weak_hook.remove();
+    std::println("[01] Linked stop and on_request_weak fired");
     return 0; // `hook` unregisters and waits for any in-flight callback automatically on exit.
 }

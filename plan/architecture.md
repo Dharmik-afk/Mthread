@@ -215,13 +215,15 @@ Mthread/
 │
 ├── examples/
 │   ├── CMakeLists.txt
+│   ├── README.md
 │   ├── 01_tasks_and_cancellation.cpp
 │   ├── 02_worker_pool.cpp
 │   ├── 03_sync_primitives.cpp
 │   ├── 04_producer_consumer_queue.cpp
 │   ├── 05_manager_and_channels.cpp
 │   ├── 06_deterministic_sim.cpp
-│   └── 07_coroutines_and_scopes.cpp
+│   ├── 07_coroutines_and_scopes.cpp
+│   └── 08_memory_reclamation.cpp
 │
 └── scripts/
     ├── CheckCacheLines.py                 # Cache-line layout & .cppm module hygiene audit

@@ -51,10 +51,24 @@ int main() {
     std::println("[02] Repeating task stopped after {} ticks",
                  ticks.load(std::memory_order_relaxed));
 
-    // 4. Calling close() from inside a worker thread fails with errc::misuse.
-    auto bad_close = pool.run([&pool] { return pool.close(); });
+    // 4. Worker detection (in_worker()), pool scope(), and close() misuse guard.
+    auto bad_close = pool.run([&pool]() -> mthread::result<void> {
+        if (!pool.in_worker()) {
+            return mthread::fail(mthread::errc::misuse);
+        }
+        return pool.close();
+    });
     auto misuse_res = bad_close.get();
     if (misuse_res || misuse_res.error() != mthread::errc::misuse) {
+        return 1;
+    }
+
+    std::atomic<int> scoped_sum{0};
+    if (auto sr = pool.scope([&scoped_sum](mthread::task_scope& s) {
+            s.run([&scoped_sum] { scoped_sum.fetch_add(20, std::memory_order_relaxed); });
+            s.run([&scoped_sum] { scoped_sum.fetch_add(22, std::memory_order_relaxed); });
+        });
+        !sr || scoped_sum.load(std::memory_order_relaxed) != 42) {
         return 1;
     }
 
@@ -67,6 +81,20 @@ int main() {
     if (rejected_res || rejected_res.error() != mthread::errc::closed) {
         return 1;
     }
-    std::println("[02] Worker pool closed cleanly (post-close error: {})", rejected_res.error());
+
+    // 6. Immediate shutdown via stop() (cancels and joins; no trailing close() needed).
+    auto cancel_pool = mthread::worker_pool::create(1).value();
+    auto sleeper = cancel_pool.run([](const mthread::stop_token& tok) {
+        return tok.sleep(5s) ? mthread::ok() : mthread::fail(mthread::errc::cancelled);
+    });
+    if (auto stop_res = cancel_pool.stop(); !stop_res) {
+        return 1;
+    }
+    const auto sleep_res = sleeper.get();
+    if (sleep_res || sleep_res.error() != mthread::errc::cancelled) {
+        return 1;
+    }
+    std::println("[02] Worker pool closed cleanly (post-close: {}, stop: {})", rejected_res.error(),
+                 sleep_res.error());
     return 0;
 }

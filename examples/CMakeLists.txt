@@ -24,5 +24,12 @@ if(MTHREAD_ENABLE_SIM)
     mthread_add_example(mthread_example_sim 06_deterministic_sim.cpp)
     target_compile_definitions(mthread_example_sim PRIVATE
         "MTHREAD_ENABLE_MANAGER=$<BOOL:${MTHREAD_ENABLE_MANAGER}>"
+        "MTHREAD_ENABLE_CORO=$<BOOL:${MTHREAD_ENABLE_CORO}>"
+    )
+endif()
+if(MTHREAD_ENABLE_MEMORY)
+    mthread_add_example(mthread_example_memory 08_memory_reclamation.cpp)
+    target_compile_definitions(mthread_example_memory PRIVATE
+        "MTHREAD_ENABLE_MEMORY=$<BOOL:${MTHREAD_ENABLE_MEMORY}>"
     )
 endif()

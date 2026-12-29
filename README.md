@@ -114,7 +114,7 @@ cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failur
 # Optional modules (all default ON) can also be toggled independently:
 #   -DMTHREAD_ENABLE_MEMORY=OFF  -DMTHREAD_ENABLE_CORO=OFF  -DMTHREAD_ENABLE_SIM=OFF  -DMTHREAD_ENABLE_MANAGER=OFF
 
-# Run built examples
+# Run built examples (see examples/README.md for API coverage & feature gates)
 ./build/dev/examples/mthread_example_tasks
 ./build/dev/examples/mthread_example_worker_pool
 ./build/dev/examples/mthread_example_sync
@@ -122,6 +122,7 @@ cmake --build build/no-diag && ctest --test-dir build/no-diag --output-on-failur
 ./build/dev/examples/mthread_example_manager
 ./build/dev/examples/mthread_example_sim
 ./build/dev/examples/mthread_example_coro
+./build/dev/examples/mthread_example_memory
 
 # Verification & hygiene scripts (Python 3.10+, read-only by default)
 python3 scripts/Verify.py --quick         # dev configure/build/test (logs in build/.verify-logs/)

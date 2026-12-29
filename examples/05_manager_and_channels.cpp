@@ -49,6 +49,25 @@ int main() {
 
     auto bg = mgr.run_blocking([] { return 12; });
     const int mgr_total = first.get().value() + bg.get().value();
+    MTHREAD_REQUIRE(mgr.wait_idle().has_value());
+
+    // Caller stop_token cancels blocked admission (cancelled > closed > timed_out).
+    mthread::event cancel_gate;
+    mthread::event cancel_started;
+    auto holder = mgr.try_run(io_class,
+                              [&] {
+                                  cancel_started.set();
+                                  (void)cancel_gate.await();
+                              })
+                      .value();
+    (void)cancel_started.await();
+    mthread::stop_source cancel_src;
+    (void)cancel_src.request_stop();
+    const auto cancelled_admit = mgr.run_in(500ms, io_class, cancel_src.token(), [] { return 1; });
+    MTHREAD_REQUIRE(!cancelled_admit && cancelled_admit.error() == mthread::errc::cancelled);
+    cancel_gate.set();
+    MTHREAD_REQUIRE(holder.get().has_value());
+
     const auto sd = mgr.shutdown_in(500ms);
     MTHREAD_REQUIRE(sd.has_value());
 
@@ -69,7 +88,8 @@ int main() {
     MTHREAD_REQUIRE(raw_compute.close().has_value());
     MTHREAD_REQUIRE(raw_blocking.close().has_value());
 
-    std::println("channels: sum={} oneshot={} watch=({}, v{}) | manager={} manual={}", spsc_sum,
-                 done_rx.get().value(), cfg_update.first, cfg_update.second, mgr_total, raw_total);
+    std::println("[05] channels: sum={} oneshot={} watch=({}, v{}) | manager={} manual={}",
+                 spsc_sum, done_rx.get().value(), cfg_update.first, cfg_update.second, mgr_total,
+                 raw_total);
     return (mgr_total == raw_total) ? 0 : 1;
 }

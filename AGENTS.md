@@ -14,7 +14,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
 > **Current State (`v0.5.0` / `VERSION` `0.5.0`) vs. Planned Roadmap (`v0.6.0`–`v1.0.0`):**
-> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.memory`, `mthread.coro`, `mthread.sim` (incl. M3–M4), `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), `mthread.manager` (M1–M2, M4), the umbrella `mthread` module, macro headers, CMake build modules, `examples/01`–`07`, `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount,async_scope_teardown}.tla`, `tests/{model_check,fuzz,sim,install_consumer}/`, layout/unit/parity/alloc/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
+> `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.memory`, `mthread.coro`, `mthread.sim` (incl. M3–M4), `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), `mthread.manager` (M1–M2, M4), the umbrella `mthread` module, macro headers, CMake build modules, `examples/01`–`08` (plus `examples/README.md`), `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount,async_scope_teardown}.tla`, `tests/{model_check,fuzz,sim,install_consumer}/`, layout/unit/parity/alloc/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
 
@@ -246,14 +246,16 @@ Self-contained C++23 module (`import std; import mthread;`) programs compiled wi
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `examples/CMakeLists.txt` | Medium | Configures all seven example executables with `mthread::mthread`, feature options, strict warnings, and active sanitizers. |
-| `examples/01_tasks_and_cancellation.cpp` | Medium | Demonstrates `mthread::spawn()`, cooperative `stop_token::sleep()`/`.check()`, `get_in()`, move-only payloads, and `stop_source`/`stop_hook` + `task::cancel()`. |
-| `examples/02_worker_pool.cpp` | Medium | Demonstrates `mthread::worker_pool::create()`, priority tasks, `post()`, `run_after()`, `run_at()`, `run_every()`, pool-thread `close()` misuse detection, and closed-pool tasks. |
-| `examples/03_sync_primitives.cpp` | Medium | Demonstrates `lock` + `try_hold()` + `hold(tok)` `misuse`, `guarded<T>`, `limit::create()`, and `event::await()`/`await_in()`. |
+| `examples/CMakeLists.txt` | Medium | Configures all eight example executables with `mthread::mthread`, feature options/gates, strict warnings, and active sanitizers. |
+| `examples/README.md` | Medium | Index table mapping `examples/01`–`08` to targets, feature flags, demonstrated APIs, and run commands. |
+| `examples/01_tasks_and_cancellation.cpp` | Medium | Demonstrates `mthread::spawn()`, cooperative `stop_token::sleep()`/`.check()`, `get_in()`, move-only payloads, `stop_source`/`stop_hook`, `link()`, `on_request_weak()`, and `task::cancel()`. |
+| `examples/02_worker_pool.cpp` | Medium | Demonstrates `mthread::worker_pool::create()`, priority tasks, `post()`, `run_after()`, `run_at()`, `run_every()`, `in_worker()`, `scope()`, `close()` misuse detection, and `stop()`. |
+| `examples/03_sync_primitives.cpp` | Medium | Demonstrates `lock`, `guarded<T>`, `limit::create()`, `event` + `notify_on_stop()`, `rw_lock`, `latch`, `barrier`, and `sharded_counter`. |
 | `examples/04_producer_consumer_queue.cpp` | Medium | Demonstrates a `mthread::thread_scope` producer/consumer pipeline over bounded `queue<job_item>::create()` with shared `deadline`, `guarded<int>`, move-only payloads, and `close()` draining. |
-| `examples/05_manager_and_channels.cpp` | Medium | Demonstrates split channels (`spsc_queue`, `oneshot`, `watch`) and `mthread.manager` M1–M2 (`task_class`, `run_blocking()`, `wait_idle()`, `shutdown_in()`). |
-| `examples/06_deterministic_sim.cpp` | Medium | Demonstrates `mthread.sim` (`sim_clock`, `fault_policy`, `sim_scheduler` replay, and `sim_manager`). |
-| `examples/07_coroutines_and_scopes.cpp` | Medium | Demonstrates `mthread.coro` (`co_task<T>`, `async_scope`, `strand`, combinators) and `mthread.manager:coro` (M4). |
+| `examples/05_manager_and_channels.cpp` | Medium | Demonstrates split channels (`spsc_queue`, `oneshot`, `watch`) and `mthread.manager` M1–M2 (`task_class`, caller `stop_token`, `run_blocking()`, `wait_idle()`, `shutdown_in()`, by-hand parity). |
+| `examples/06_deterministic_sim.cpp` | Medium | Demonstrates `mthread.sim` (`sim_clock`, `fault_policy`, `sim_scheduler` replay, `sim_manager` M3–M4 incl. `async_scope` teardown). |
+| `examples/07_coroutines_and_scopes.cpp` | Medium | Demonstrates `mthread.coro` (`co_task<T>`, `stream<T>`, `async_lock`, `async_limit`, `async_event`, `strand`, `transfer`, `when_all`/`when_any`, `then`, `co_await task<T>`) and `mthread.manager:coro` (M4) with by-hand parity. |
+| `examples/08_memory_reclamation.cpp` | Medium | Demonstrates `mthread.memory` (`slab_allocator` remote free, `ebr_domain` 3-epoch reclamation, and `hazard_domain` protection). |
 
 ### Tier 6 — Planning, Governance, Formatting & Repo Hygiene
 
