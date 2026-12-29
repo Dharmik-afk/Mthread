@@ -402,7 +402,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **Constraints:** Zero hidden global RNG or wall-clock calls inside `mthread.sim`.
 - **Exit Gate:** Identical 64-bit `--seed` produces bit-identical scheduling traces; 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI; the same sweep includes randomized `close` / `stop` / `shutdown_in` races on `sim_manager` (**Manager Shutdown Determinism** gate).
 
-### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`) *(Current)* (implemented locally)
+### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`) *(Current)* (Completed — 16/16 CI jobs green on `5d89d29`)
 - **Depends On:** `v0.3.0`, `v0.4.0`
 - **API Impact:** Additive.
 - **Checkpoints:** `v0.5.0-alpha.1` (`co_task`, `async_scope`, `sync_wait`, `stream`), `v0.5.0-alpha.2` (`async_lock`, `async_limit`, `async_event`, `strand`, cooperative budgeting), `v0.5.0-beta.1` (`combinators`), `v0.5.0-beta.2` (**Manager M4: Coroutine Runtime**).

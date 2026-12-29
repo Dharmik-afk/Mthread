@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.5.0` (`VERSION` `0.5.0` — Wave 3 implemented locally: `mthread.coro`, pre-M4 manager/sim fixes, intrusive `stop_waiter` / `task_waiter` / `task_completer<T>`, Manager M4 `mthread.manager:coro`, `sim_manager` M4, `specs/async_scope_teardown.tla`, `examples/07_coroutines_and_scopes.cpp`; prior `v0.4.0` tagged at `67aa3e8`; `v0.3.0` tag `b8ad436` has 16/16 CI jobs green), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.5.0` (`VERSION` `0.5.0` — Wave 3: `mthread.coro`, pre-M4 manager/sim fixes, intrusive `stop_waiter` / `task_waiter` / `task_completer<T>`, Manager M4 `mthread.manager:coro`, `sim_manager` M4, `specs/async_scope_teardown.tla`, `examples/07_coroutines_and_scopes.cpp`; 16/16 CI jobs green on `5d89d29`; prior `v0.4.0` tagged at `67aa3e8` and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -114,9 +114,9 @@ Changes here affect the entire module graph, ABI stability, cancellation semanti
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()` (configure-time `*_SHARED`), defines private support targets `mthread_time`/`mthread_fn`/`mthread_wait`/`mthread_os`, public `mthread_core`/`mthread_sync`/`mthread_exec`/optional `mthread_memory`/optional `mthread_diag`/optional leaf `mthread_manager`, umbrella `mthread`, wires `tests/`/`examples/`/`benchmarks/`, and exports `MthreadTargets.cmake`. |
+| `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()` (configure-time `*_SHARED`), defines private support targets `mthread_time`/`mthread_fn`/`mthread_wait`/`mthread_os`, public `mthread_core`/`mthread_sync`/`mthread_exec`/optional `mthread_memory`/`mthread_coro`/`mthread_sim`/`mthread_diag`/optional leaf `mthread_manager`, umbrella `mthread`, wires `tests/`/`examples/`/`benchmarks/`, and exports `MthreadTargets.cmake`. |
 | `VERSION` | Critical | Single canonical SemVer (`0.5.0`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
-| `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining active-target DLL visibility macros (`MTHREAD_*_API`, including `MTHREAD_TIME_API`, `MTHREAD_FN_API`, `MTHREAD_WAIT_API`, `MTHREAD_OS_API`, `MTHREAD_MEMORY_API`, and `MTHREAD_MANAGER_API`), `extern "C" mthread_on_assert_fail`, `MTHREAD_ASSERT`, `MTHREAD_REQUIRE` (always-on), `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
+| `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining active-target DLL visibility macros (`MTHREAD_*_API`, including `MTHREAD_TIME_API`, `MTHREAD_FN_API`, `MTHREAD_WAIT_API`, `MTHREAD_OS_API`, `MTHREAD_MEMORY_API`, `MTHREAD_CORO_API`, `MTHREAD_SIM_API`, and `MTHREAD_MANAGER_API`), `extern "C" mthread_on_assert_fail`, `MTHREAD_ASSERT`, `MTHREAD_REQUIRE` (always-on), `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
 | `src/mthread/core/result.cppm` | Critical | Module partition `mthread.core:result`: 1-byte lock-free `errc` (incl. `resource_exhausted`, `would_block`) and `error` (`code()`, `operator==(error, errc)`), `result<T>` (`std::expected<T, error>`), `ok`/`fail` helpers (`MTHREAD_REQUIRE` against `errc::ok` when `!consteval`), `std::formatter<errc/error>`, and `#if !MTHREAD_NO_EXCEPTIONS` helpers. |
 | `src/mthread/core/stop.cppm` | Critical | Module partition `mthread.core:stop`: public `stop_source` (`request_stop() -> bool`, `stop_requested()`, cycle-free `link(const stop_token&)`), copyable `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`, `.on_request_weak(weak_ptr<T>, fn(T&))`), and movable RAII `stop_hook` (private module-linkage `stop_state` / `register_stop_callback`). |
 | `src/mthread/core/stop.cpp` | Critical | Out-of-line pimpl `stop_state` state machine (`mtx`/`cv`, serialized callback execution, cycle-free weak `linked_children` forwarding with expired-entry pruning, cross-callback-safe `unregister_callback`, 24h-capped `sleep_until`) and `MTHREAD_CORE_API` methods for `stop_source`, `stop_token`, and `stop_hook`. |
@@ -167,9 +167,15 @@ Core user-facing synchronization primitives, lock-free memory reclamation, optio
 | `src/mthread/memory/slab.{cppm,cpp}` | High | Module partition `mthread.memory:slab`: move-only `slab_allocator` (64B–1024B classes, thread-local freelists, MPSC remote-free inbox, orphan cleanup). |
 | `src/mthread/memory/ebr.{cppm,cpp}` | High | Module partition `mthread.memory:ebr`: move-only `ebr_domain` and `ebr_guard` (3-epoch reclamation, monotonic stamps, off-lock deletion). |
 | `src/mthread/memory/hazard_ptr.{cppm,cpp}` | High | Module partition `mthread.memory:hazard_ptr`: move-only `hazard_domain` and `hazard_guard<T>` (Michael 2004 protocol, `seq_cst` handshake, off-lock deletion). |
-| `src/mthread/manager/manager.cppm` | High | Optional leaf module `export module mthread.manager;` (`MTHREAD_ENABLE_MANAGER=ON`) exporting public M1–M2 partitions (`:topology`, `:options`, `:tracking`, `:admission`, `:shutdown`, `:runtime`). |
+| `src/mthread/coro/coro.cppm` | High | Optional public module `export module mthread.coro;` (`MTHREAD_ENABLE_CORO=ON`) exporting `mthread.core`, `:co_task`, `:async_scope`, `:sync_wait`, `:stream`, `:async_lock`, `:async_limit`, `:async_event`, `:strand`, `:combinators`, and `mthread::abi::coro_abi_version()`. |
+| `src/mthread/coro/{coro,coro_timer}.cpp` | High | `mthread.coro` ABI anchor and lazy standalone timer thread for `_in()` waits (`<= 24h` Bionic cap, Win32 DLL-safe detach). |
+| `src/mthread/coro/{co_task,async_scope,sync_wait,stream,async_lock,async_limit,async_event,strand,combinators}.cppm` | High | `mthread.coro` partitions: lazy symmetric-transfer `co_task<T>` + drop-safe `coro_scheduler` + `task<T>` awaiter, `async_scope` / `async_scope_ref`, `sync_wait*`, drain-on-close `stream<T>`, zero-alloc intrusive `async_lock` / `async_limit` / `async_event`, budgeted `strand`, and lazy `when_all` / `when_any` / `then` / `transfer`. |
+| `src/mthread/sim/sim.cppm.in` | High | Optional public module template configured into `mthread.sim` (`MTHREAD_ENABLE_SIM=ON`), gating `:manager` via `@MTHREAD_SIM_MANAGER_EXPORTS@` and declaring `mthread::abi::sim_abi_version()`. |
+| `src/mthread/sim/sim.cpp` | High | `mthread.sim` implementation defining `sim_abi_version()` and monotonic `sim_manager` owner ID generator. |
+| `src/mthread/sim/{clock,faults,scheduler,manager}.cppm` | High | `mthread.sim` partitions: epoch-zero `sim_clock`, integer-ppm `fault_policy`, deterministic `sim_scheduler` + `sim_task<T>`, and optional `sim_manager` (M3–M4, requires `MTHREAD_ENABLE_MANAGER=ON`). |
+| `src/mthread/manager/manager.cppm.in` | High | Optional leaf module template configured into `mthread.manager` (`MTHREAD_ENABLE_MANAGER=ON`), exporting M1–M2 partitions and gating `:coro` via `@MTHREAD_MANAGER_CORO_EXPORTS@`. |
 | `src/mthread/manager/manager.cpp` | High | `mthread.manager` implementation defining `manager_abi_version()` and `next_manager_owner_id()`. |
-| `src/mthread/manager/{topology,options,tracking,admission,shutdown,runtime}.cppm` | High | `mthread.manager` M1–M2 partitions: core-range partitioning, options, tracked in-flight work & `wait_idle*()`, `task_class` concurrency caps (`errc::would_block`), `close()`/`stop()`/`shutdown_in()`, pool adoption, blocking pool, and escape hatches. |
+| `src/mthread/manager/{topology,options,tracking,admission,shutdown,coro,runtime}.cppm` | High | `mthread.manager` M1–M2 & M4 partitions: core-range partitioning, options, tracked in-flight work / `coro_runs` / `scope_registry` & `wait_idle*()`, `task_class` concurrency caps (`errc::would_block`, `close_stop`), Join-Before-Stop `close()`/`stop()`/`shutdown_in()`, M4 `coro` (`run(co_task<T>)`, `strand()`, `async_scope()`), pool adoption, blocking pool, and escape hatches. |
 | `src/mthread/core/cache_line.cppm` | High | Module partition `mthread.core:cache_line`: defines `cache_line_size` (128B on Apple Silicon, 64B elsewhere), aggregate `cache_aligned<T>` (`value`, `operator->`, `operator*`, `get()`), `cpu_pause()`, and `cpu_yield()`. |
 | `src/mthread/core/arch.cpp` | High | Private GMF unit implementing `mthread::cpu_pause()` using architecture intrinsics (`_mm_pause`, `__builtin_ia32_pause`, ARM `yield`). |
 | `src/mthread/diag/diag.cppm` | High | Optional module `export module mthread.diag;` (`MTHREAD_ENABLE_DIAG=ON`) exporting `mthread.core`, `mthread.exec`, `:stacktrace`, `:formatters`, and `mthread::abi::diag_abi_version()`. |
@@ -205,8 +211,15 @@ Automated correctness, layout, exception-free parity, negative compile-fail, sta
 | `tests/unit/test_sync.cpp` | High | Unit suite covering `lock` (`hold*`, `try_hold`, re-entry `misuse`), `rw_lock`, `guarded<T>`, `limit` (`create`, `try_hold`), `latch` (`is_ready()`), `barrier`, `sharded_counter`, `queue<T>`, `event`, and `notify_on_stop`. |
 | `tests/unit/test_exec.cpp` | High | Unit suite covering `mthread::spawn`, `task<T>` single-consume `get*`, immediate pending drop cancel, `worker_pool` (`create`, `post`, `scope`, timers, aging, `in_worker()`, `stop() -> result<void>`, `~worker_pool()` from own worker), spawn-failure test seam, and `mthread::thread_scope`. |
 | `tests/unit/test_memory.cpp` | High | Unit suite covering `slab_allocator` (incl. MPSC remote-free, orphan cleanup), `ebr_domain`/`ebr_guard`, and `hazard_domain`/`hazard_guard<T>` (incl. delayed reclamation and ABA stress). |
-| `tests/unit/test_manager.cpp` | High | Unit suite covering `mthread.manager` M1–M2 lifecycle, pool adoption, `wait_idle*()`, `stop()`/`shutdown_in()`, blocking pool, core partitioning, and `task_class` admission/misuse. |
-| `tests/unit/test_manager_parity.cpp` | High | Pure-Mthread `-fno-exceptions -fno-rtti` parity suite for `mthread.manager` M1–M2. |
+| `tests/unit/test_coro.cpp` | High | Unit suite covering `mthread.coro` (`co_task<T>`, 100k-deep symmetric-transfer chain, `async_scope`, `sync_wait*`, `stream<T>`, `async_lock`/`async_limit`/`async_event`, `strand`, combinators). |
+| `tests/unit/test_coro_alloc.cpp` | High | Zero-heap-allocation verification for contended non-timed coroutine handoffs and composed pipelines via overridden `operator new`. |
+| `tests/unit/test_sim.cpp` | High | Unit suite covering `sim_clock`, `fault_policy`, `sim_scheduler` deterministic replay, and `sim_task<T>`. |
+| `tests/unit/test_sim_manager_parity.cpp` | High | By-hand parity and determinism suite for `sim_manager` (M3–M4) over `sim_scheduler`. |
+| `tests/unit/test_manager.cpp` | High | Unit suite covering `mthread.manager` M1–M2 & M4 lifecycle, pool adoption, `wait_idle*()`, `stop()`/`shutdown_in()`, blocking pool, core partitioning, `task_class` admission/misuse, and coroutine scopes. |
+| `tests/unit/test_manager_parity.cpp` | High | Pure-Mthread `-fno-exceptions -fno-rtti` parity suite for `mthread.manager` M1–M2 & M4. |
+| `tests/unit/test_manager_shared_scenarios.cpp` | High | Shared manager test scenarios run across both `mthread::manager` and `sim_manager`. |
+| `tests/sim/{CMakeLists.txt,test_sim_sweep.cpp,test_coro_fairness.cpp}` | High | Deterministic 10,000-seed cancellation/fault/manager-shutdown sweep and coroutine/strand/scope fairness suite. |
+| `specs/{chase_lev_deque,eventcount,async_scope_teardown}.tla` | High | TLA+ model-checking specs verified by TLC via `scripts/RunModelCheck.py`. |
 | `tests/model_check/litmus_{chase_lev,eventcount,eventcount_multi,spsc,oneshot}.cpp` | High | Shared-header weak-memory litmus tests run in CTest and GenMC `v0.20.0` via `scripts/RunModelCheck.py`. |
 | `tests/unit/test_death.cpp` | High | Pure-Mthread death test harness (driven by `tests/unit/run_death_test.cmake`) verifying always-on `MTHREAD_REQUIRE` terminations in all build modes (`lock::hold()`, `guarded::with()`, `limit(0)`, `queue(0)`, moved-from handles). |
 | `tests/unit/test_update_example.cpp` | High | Standalone test compiling and verifying the complete Section 5 example from `plan/archive/v0.1.1-api-update.md`. |
@@ -233,12 +246,14 @@ Self-contained C++23 module (`import std; import mthread;`) programs compiled wi
 
 | File | Importance | Description |
 | :--- | :--- | :--- |
-| `examples/CMakeLists.txt` | Medium | Configures all five example executables with `mthread::mthread`, feature options, strict warnings, and active sanitizers. |
+| `examples/CMakeLists.txt` | Medium | Configures all seven example executables with `mthread::mthread`, feature options, strict warnings, and active sanitizers. |
 | `examples/01_tasks_and_cancellation.cpp` | Medium | Demonstrates `mthread::spawn()`, cooperative `stop_token::sleep()`/`.check()`, `get_in()`, move-only payloads, and `stop_source`/`stop_hook` + `task::cancel()`. |
 | `examples/02_worker_pool.cpp` | Medium | Demonstrates `mthread::worker_pool::create()`, priority tasks, `post()`, `run_after()`, `run_at()`, `run_every()`, pool-thread `close()` misuse detection, and closed-pool tasks. |
 | `examples/03_sync_primitives.cpp` | Medium | Demonstrates `lock` + `try_hold()` + `hold(tok)` `misuse`, `guarded<T>`, `limit::create()`, and `event::await()`/`await_in()`. |
 | `examples/04_producer_consumer_queue.cpp` | Medium | Demonstrates a `mthread::thread_scope` producer/consumer pipeline over bounded `queue<job_item>::create()` with shared `deadline`, `guarded<int>`, move-only payloads, and `close()` draining. |
 | `examples/05_manager_and_channels.cpp` | Medium | Demonstrates split channels (`spsc_queue`, `oneshot`, `watch`) and `mthread.manager` M1–M2 (`task_class`, `run_blocking()`, `wait_idle()`, `shutdown_in()`). |
+| `examples/06_deterministic_sim.cpp` | Medium | Demonstrates `mthread.sim` (`sim_clock`, `fault_policy`, `sim_scheduler` replay, and `sim_manager`). |
+| `examples/07_coroutines_and_scopes.cpp` | Medium | Demonstrates `mthread.coro` (`co_task<T>`, `async_scope`, `strand`, combinators) and `mthread.manager:coro` (M4). |
 
 ### Tier 6 — Planning, Governance, Formatting & Repo Hygiene
 
@@ -273,19 +288,19 @@ Authoritative roadmap/architecture specs, contributor docs, licensing, and tooli
    ├── mthread.sync (mthread::sync)
    ├── mthread.exec (mthread::exec)
    ├── mthread.memory (mthread::memory, optional)
-   ├── mthread.sim (mthread::sim, optional; includes :manager M3 when MTHREAD_ENABLE_MANAGER=ON)
+   ├── mthread.coro (mthread::coro, optional)
+   ├── mthread.sim (mthread::sim, optional; includes :manager M3-M4 when MTHREAD_ENABLE_MANAGER=ON)
    ├── mthread.diag (mthread::diag, optional)
-   └── mthread.manager (mthread::manager, optional leaf; imports public modules only)
+   └── mthread.manager (mthread::manager, optional leaf; M1-M2, M4; imports public modules only)
         └── re-exported by umbrella `mthread` (mthread::mthread)
 
 [Planned Sub-Modules & Extensions (see plan/architecture.md & plan/roadmap.md)]
   mthread.core
    ├── mthread.diag      (extensions: deadlock & metrics v0.8.0)
-   ├── mthread.coro      (v0.5.0)
    ├── mthread.io        (v0.6.0)
    ├── mthread.sim.io    (v0.6.0, built when MTHREAD_ENABLE_IO=ON)
    ├── mthread.par       (v0.7.0)
-   └── mthread.manager   (extensions: M4 coro v0.5.0, M5 io v0.6.0, M6 par v0.7.0, M7 diag v0.8.0)
+   └── mthread.manager   (extensions: M5 io v0.6.0, M6 par v0.7.0, M7 diag v0.8.0)
 ```
 
 ---
@@ -308,7 +323,7 @@ Do **not** break these rules when adding or modifying code:
    - Never use `CXX_MODULE_STD`; CMake 4.5 activates `import std;` from `cxx_std_23` + `CXX_SCAN_FOR_MODULES ON`.
    - Configure every sub-module target via `mthread_configure_submodule(target_name export_name macro_prefix)`. Never hardcode `STATIC` or `SHARED`; annotate exported symbols with the target's `MTHREAD_<MOD>_API` macro (`macros.hpp` keeps active-target macros only; add future ones when their targets land).
    - Include generated output roots (`${MTHREAD_GENERATED_INCLUDE_DIR}`, `${MTHREAD_GENERATED_SRC_DIR}`) in `FILE_SET` `BASE_DIRS` for CMake 4.5 and `install(EXPORT ...)` compatibility.
-   - Keep an exported ABI symbol in every module implementation `.cpp` unit (`time_abi_version()`, `fn_abi_version()`, `sync_abi_version()`, `exec_abi_version()`, `memory_abi_version()`, `diag_abi_version()`, `manager_abi_version()`, `umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate valid import libraries without `module :private;` (which GCC 15 rejects).
+   - Keep an exported ABI symbol in every module implementation `.cpp` unit (`time_abi_version()`, `fn_abi_version()`, `sync_abi_version()`, `exec_abi_version()`, `memory_abi_version()`, `coro_abi_version()`, `sim_abi_version()`, `diag_abi_version()`, `manager_abi_version()`, `umbrella_abi_version()`) so Windows `BUILD_SHARED_LIBS=ON` builds generate valid import libraries without `module :private;` (which GCC 15 rejects).
    - Never hardcode Mthread's version literal outside `VERSION`.
 4. **Exception-Free Parity, RTTI Boundary & Test Hygiene:**
    - Keep `MTHREAD_NO_EXCEPTIONS` (`-fno-exceptions -fno-rtti` / `/EHs-c- /GR-`) target-scoped (`PRIVATE` on `mthread_*`, `mthread_test_no_except_parity`, and `tests/compile_fail/`), never global, so `mtest` stays unaffected.
