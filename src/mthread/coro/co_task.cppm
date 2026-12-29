@@ -509,6 +509,8 @@ template <typename T> [[nodiscard]] inline auto operator co_await(task<T>&& t) n
         std::coroutine_handle<> caller{};
         bool registered{false};
 
+        explicit inline task_rvalue_awaiter(task<T>&& in) noexcept : target(std::move(in)) {}
+
         inline ~task_rvalue_awaiter() noexcept {
             if (registered) {
                 target.unregister_waiter(waiter);
@@ -546,7 +548,7 @@ template <typename T> [[nodiscard]] inline auto operator co_await(task<T>&& t) n
             return target.get();
         }
     };
-    return task_rvalue_awaiter{.target = std::move(t)};
+    return task_rvalue_awaiter{std::move(t)};
 }
 
 } // namespace mthread
