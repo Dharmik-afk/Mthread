@@ -520,7 +520,7 @@ template <typename T> [[nodiscard]] inline auto operator co_await(task<T>&& t) n
 
         task_rvalue_awaiter(const task_rvalue_awaiter&) = delete;
         task_rvalue_awaiter& operator=(const task_rvalue_awaiter&) = delete;
-        task_rvalue_awaiter(task_rvalue_awaiter&&) = default;
+        task_rvalue_awaiter(task_rvalue_awaiter&&) = delete;
         task_rvalue_awaiter& operator=(task_rvalue_awaiter&&) = delete;
 
         inline void bind_coro_context(const coro_detail::ambient_ctx& c) noexcept { ctx = c; }
