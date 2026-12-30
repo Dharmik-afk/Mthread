@@ -42,19 +42,7 @@ struct drop_safe_thunk {
     drop_safe_thunk(drop_safe_thunk&& other) noexcept
         : fn(std::exchange(other.fn, nullptr)), arg(std::exchange(other.arg, nullptr)) {}
 
-    drop_safe_thunk& operator=(drop_safe_thunk&& other) noexcept {
-        if (this != &other) {
-            if (fn != nullptr) {
-                const auto f = std::exchange(fn, nullptr);
-                if (g_drop_thunk_suppress_depth == 0) {
-                    f(arg, true);
-                }
-            }
-            fn = std::exchange(other.fn, nullptr);
-            arg = std::exchange(other.arg, nullptr);
-        }
-        return *this;
-    }
+    drop_safe_thunk& operator=(drop_safe_thunk&&) = delete;
 
     void operator()() noexcept {
         if (fn != nullptr) {

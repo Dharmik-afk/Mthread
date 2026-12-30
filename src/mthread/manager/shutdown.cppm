@@ -20,6 +20,9 @@ namespace mthread::manager_detail {
 
 [[nodiscard]] inline result<void> stop_manager(manager_state& state, worker_pool& compute,
                                                std::optional<worker_pool>& blocking) noexcept {
+    // Request root_stop before marking stopping or signalling close_stop so concurrent
+    // acquire_class_permit() callers never report errc::closed instead of errc::cancelled.
+    (void)state.root_stop.request_stop();
     state.counts.with([](tracking_counts& c) {
         if (c.phase != lifecycle_phase::stopped) {
             c.phase = lifecycle_phase::stopping;
@@ -27,7 +30,6 @@ namespace mthread::manager_detail {
     });
     (void)state.repeating_stop.request_stop();
     (void)state.close_stop.request_stop();
-    (void)state.root_stop.request_stop();
 #if MTHREAD_ENABLE_CORO
     const std::span<const async_scope_ref> live_scopes =
         state.scopes.with([](scope_registry& reg) noexcept { return reg.close_and_view(); });
