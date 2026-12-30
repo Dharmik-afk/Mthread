@@ -402,7 +402,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **Constraints:** Zero hidden global RNG or wall-clock calls inside `mthread.sim`.
 - **Exit Gate:** Identical 64-bit `--seed` produces bit-identical scheduling traces; 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI; the same sweep includes randomized `close` / `stop` / `shutdown_in` races on `sim_manager` (**Manager Shutdown Determinism** gate).
 
-### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`) *(Current)* (Completed — 16/16 CI jobs green on `5d89d29`)
+### `v0.5.0` — Wave 3: Coroutines, Async Sync, Strands & Combinators (`mthread.coro`) *(Completed — `78738c3`; 16/16 CI jobs green)*
 - **Depends On:** `v0.3.0`, `v0.4.0`
 - **API Impact:** Additive.
 - **Checkpoints:** `v0.5.0-alpha.1` (`co_task`, `async_scope`, `sync_wait`, `stream`), `v0.5.0-alpha.2` (`async_lock`, `async_limit`, `async_event`, `strand`, cooperative budgeting), `v0.5.0-beta.1` (`combinators`), `v0.5.0-beta.2` (**Manager M4: Coroutine Runtime**).
@@ -418,6 +418,11 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - **Manager M4 (proposed):** `manager::run(co_task<T>)` overload scheduling onto `compute()`; `manager::strand()` forwarding to the decision-#6 construction; `manager::async_scope()` whose scope token is linked to the manager's root token; manager shutdown cancels and joins live `async_scope`s before pools stop. **By-hand parity:** build `async_scope` / `strand` on `compute()`.
 - **Constraints:** Symmetric transfer prevents stack overflow; intrusive coroutine-frame waiter nodes avoid heap allocation during contended handoffs; zero `unhandled_exception()` throws under `MTHREAD_NO_EXCEPTIONS=1`.
 - **Exit Gate:** `specs/async_scope_teardown.tla` verified (extended to cover manager shutdown with suspended coroutines); 100,000-deep immediately-ready `co_await` chain runs in constant stack space; zero heap allocations on contended async handoffs and composed pipelines (verified via overridden `operator new`); zero dangling-reference UB under ASan; deterministic `tests/sim/` fairness tests pass; manager shutdown with suspended coroutines leaks no frames; Manual Parity green for M4.
+
+### `v0.5.1` — Wave 3 Patch: Coroutine Timer & Waiter Lifetime Fixes *(Current)*
+- **Depends On:** `v0.5.0`
+- **API Impact:** Non-breaking patch (strict bugfixes only).
+- **Fixes:** Wake stranded timed awaiters with `errc::cancelled` when a scheduler drops queued timers (`timer_cell_thunk`); replace throwing/aborting `std::make_shared<timer_cell>()` inside `noexcept await_suspend` with intrusive `new (std::nothrow)` `timer_cell_ptr` (`errc::resource_exhausted` on OOM); unlink waiter nodes on timeout/drop/destroy across `async_event`, `async_lock`, `async_limit`, and `stream`; move `coro_scheduler::from_pool()` and its private `drop_safe_thunk` guard into `coro.cpp` (plus `drop_armed` in `sim_coro_drop_thunk`) so rejected `post()`/`post_at()` calls never invoke `fn(arg, true)`.
 
 ### `v0.6.0` — Wave 4: Timing Wheel, Async I/O, Networking, Files, IPC & Processes (`mthread.io`, `mthread.sim.io`)
 - **Depends On:** `v0.4.0`, `v0.5.0`

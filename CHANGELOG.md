@@ -5,6 +5,17 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
+## [0.5.1] - 2026-12-29
+
+Patch release **`v0.5.1`** (`VERSION` `0.5.1`): fixes coroutine timed-awaiter drop wakeups, non-throwing `timer_cell` allocation under `noexcept await_suspend`, and timed-out/dropped waiter-queue unlinking across `mthread.coro`. Non-breaking patch on top of `v0.5.0`.
+
+### Fixed
+- **Dropped timers wake stranded timed awaiters (`mthread.coro:co_task`):** `timer_cell_thunk` now fires `waiter_cancelled` when `dropped == true` (matching `start_thunk` and `strand_run_node`), preventing timed `await_in` / `hold_in` / `put_in` / `get_in` awaiters without an active `stop_token` from stranding during `worker_pool::stop()` or `sim_scheduler::stop()`.
+- **Non-throwing `timer_cell` allocation (`mthread.coro:{co_task,async_event,async_lock,async_limit,stream}`):** replaced `std::make_shared<coro_detail::timer_cell>()` inside `noexcept await_suspend` with an intrusive-refcounted `timer_cell_ptr` allocated via `new (std::nothrow)` (`try_make_timer_cell()`). OOM now returns `errc::resource_exhausted` cleanly under both exception-enabled and `-fno-exceptions` builds instead of calling `std::terminate()` or aborting.
+- **Waiter-queue unlink on timeout/drop/destroy (`mthread.coro:{async_event,async_lock,async_limit,stream}`):** tracked `maybe_queued` and unlinked `&waiter` under `state->mtx` on non-signalled `await_resume()` and in awaiter destructors (also disarming `waiter.cell->handle_addr`), fixing a use-after-free when a timed-out or destroyed awaiter's node remained linked during a subsequent `set()`/`unlock()`/`release()`/`put()`/`get()`/`close()`.
+- **Rejected-submit drop-thunk contract (`mthread.coro:co_task`, `mthread.sim:scheduler`):** moved `coro_scheduler::from_pool()` and its private `drop_safe_thunk` guard into `src/mthread/coro/coro.cpp` (suppressing drop callbacks during rejected `post()`/`post_at()` calls) and guarded `sim_coro_drop_thunk` via `drop_armed`, so returning an error never invokes `fn(arg, true)` and causes a double-resume/double-delete.
+- **Regression tests:** added dropped-timer (fake scheduler + `worker_pool::stop()` + rejected closed-pool submit) and timed-out/destroyed waiter unlink tests in `tests/unit/test_coro.cpp`, plus deterministic `nothrow` OOM checks across all 5 timed awaiters in `tests/unit/test_coro_alloc.cpp`.
+
 ## [0.5.0] - 2026-12-28
 
 Wave 3 **`v0.5.0`** (`VERSION` `0.5.0`): adds **`mthread.coro`**, pre-M4 `mthread.manager`/`sim_manager` fixes, intrusive zero-allocation cancellation/task boundary hooks, **`mthread.manager:coro` (M4)**, the matching `sim_manager` M4 scope-teardown slice, `specs/async_scope_teardown.tla`, and `examples/07_coroutines_and_scopes.cpp`. Additive on top of `v0.4.0` (with tighter `partition_cores` behavior preserving explicit per-pool affinity).

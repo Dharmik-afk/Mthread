@@ -177,6 +177,7 @@ struct sim_task_shared_base {
     bool is_repeating{false};
     bool value_consumed{false};
     bool cancel_requested{false};
+    bool drop_armed{true};
     error err{};
 
     inline void request_cancel() noexcept {
@@ -658,15 +659,20 @@ struct sim_scheduler_state {
 };
 
 struct sim_coro_drop_thunk {
+    std::shared_ptr<sim_task_shared<void>> owner;
     void (*fn)(void*, bool) noexcept {nullptr};
     void* arg{nullptr};
 
-    inline sim_coro_drop_thunk(void (*f)(void*, bool) noexcept, void* a) noexcept : fn(f), arg(a) {}
+    inline sim_coro_drop_thunk(std::shared_ptr<sim_task_shared<void>> task_owner,
+                               void (*f)(void*, bool) noexcept, void* a) noexcept
+        : owner(std::move(task_owner)), fn(f), arg(a) {}
 
     inline ~sim_coro_drop_thunk() noexcept {
         if (fn != nullptr) {
             const auto f = std::exchange(fn, nullptr);
-            f(arg, true);
+            if (!owner || owner->drop_armed) {
+                f(arg, true);
+            }
         }
     }
 
@@ -674,14 +680,18 @@ struct sim_coro_drop_thunk {
     sim_coro_drop_thunk& operator=(const sim_coro_drop_thunk&) = delete;
 
     inline sim_coro_drop_thunk(sim_coro_drop_thunk&& other) noexcept
-        : fn(std::exchange(other.fn, nullptr)), arg(std::exchange(other.arg, nullptr)) {}
+        : owner(std::move(other.owner)), fn(std::exchange(other.fn, nullptr)),
+          arg(std::exchange(other.arg, nullptr)) {}
 
     inline sim_coro_drop_thunk& operator=(sim_coro_drop_thunk&& other) noexcept {
         if (this != &other) {
             if (fn != nullptr) {
                 const auto f = std::exchange(fn, nullptr);
-                f(arg, true);
+                if (!owner || owner->drop_armed) {
+                    f(arg, true);
+                }
             }
+            owner = std::move(other.owner);
             fn = std::exchange(other.fn, nullptr);
             arg = std::exchange(other.arg, nullptr);
         }
@@ -707,13 +717,15 @@ struct sim_coro_drop_thunk {
     try {
         auto task_sh = std::make_shared<sim_task_shared<void>>();
         task_sh->id = sched_st.next_task_id++;
+        task_sh->drop_armed = false;
         fn::unique_fn<bool() noexcept> run_once{
-            [task_sh, thunk = sim_coro_drop_thunk{fn, arg}]() mutable noexcept {
+            [task_sh, thunk = sim_coro_drop_thunk{task_sh, fn, arg}]() mutable noexcept {
                 thunk();
                 task_sh->finish_void();
                 return false;
             }};
         sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once));
+        task_sh->drop_armed = true;
         return ok();
     } catch (...) {
         return fail(errc::resource_exhausted);
@@ -721,13 +733,15 @@ struct sim_coro_drop_thunk {
 #else
     auto task_sh = std::make_shared<sim_task_shared<void>>();
     task_sh->id = sched_st.next_task_id++;
+    task_sh->drop_armed = false;
     fn::unique_fn<bool() noexcept> run_once{
-        [task_sh, thunk = sim_coro_drop_thunk{fn, arg}]() mutable noexcept {
+        [task_sh, thunk = sim_coro_drop_thunk{task_sh, fn, arg}]() mutable noexcept {
             thunk();
             task_sh->finish_void();
             return false;
         }};
     sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once));
+    task_sh->drop_armed = true;
     return ok();
 #endif
 }

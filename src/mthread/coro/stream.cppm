@@ -23,7 +23,7 @@ template <typename T> struct stream_waiter {
     std::optional<T> value{};
     std::uint8_t closed_flag{0};
     waiter_state state{};
-    std::shared_ptr<timer_cell> cell{};
+    timer_cell_ptr cell{};
     std::coroutine_handle<> caller{};
     ambient_ctx ctx{};
     stream_waiter* prev{nullptr};
@@ -244,6 +244,7 @@ public:
             coro_detail::stream_waiter<T> waiter{};
             stop_waiter sw{};
             bool sw_reg{false};
+            bool maybe_queued{false};
             bool immediate_done{false};
             result<void> immediate_res{ok()};
 
@@ -254,10 +255,23 @@ public:
                 waiter.value.emplace(std::move(val));
             }
 
+            inline void unlink_if_queued() noexcept {
+                if (maybe_queued) {
+                    std::scoped_lock lk(state->mtx);
+                    state->unlink_put(&waiter);
+                    maybe_queued = false;
+                }
+            }
+
             inline ~put_awaiter() noexcept {
                 if (sw_reg) {
                     unregister_stop_waiter(tok, sw);
                 }
+                if (waiter.cell) {
+                    (void)waiter.cell->state.try_win(coro_detail::waiter_cancelled);
+                    waiter.cell->handle_addr.store(nullptr, std::memory_order_release);
+                }
+                unlink_if_queued();
             }
 
             put_awaiter(const put_awaiter&) = delete;
@@ -337,22 +351,14 @@ public:
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
                 const deadline local_dl = dl;
-                std::shared_ptr<coro_detail::timer_cell> local_cell;
+                coro_detail::timer_cell_ptr local_cell;
                 if (local_dl.when() != time_point::max()) {
-#if !MTHREAD_NO_EXCEPTIONS
-                    try {
-                        local_cell = std::make_shared<coro_detail::timer_cell>();
-                    } catch (...) {
+                    local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
+                    if (!local_cell) {
                         immediate_done = true;
                         immediate_res = fail(errc::resource_exhausted);
                         return false;
                     }
-#else
-                    local_cell = std::make_shared<coro_detail::timer_cell>();
-#endif
-                    local_cell->handle_addr.store(h.address(), std::memory_order_release);
-                    local_cell->sched = waiter.ctx.sched;
-                    local_cell->prio = waiter.ctx.prio;
                     waiter.cell = local_cell;
                 }
                 // Register stop_waiter before publishing `&waiter` so we never touch `this`
@@ -393,6 +399,7 @@ public:
                         immediate_res = fail(errc::cancelled);
                     } else {
                         state->push_put(&waiter);
+                        maybe_queued = true;
                         pushed = true;
                     }
                 }
@@ -422,8 +429,10 @@ public:
                 }
                 const auto out = waiter.outcome();
                 if (out == coro_detail::waiter_signalled) {
+                    maybe_queued = false;
                     return waiter.closed_flag ? fail(errc::closed) : ok();
                 }
+                unlink_if_queued();
                 return fail(coro_detail::waiter_error(out, tok));
             }
         };
@@ -443,6 +452,7 @@ public:
             coro_detail::stream_waiter<T> waiter{};
             stop_waiter sw{};
             bool sw_reg{false};
+            bool maybe_queued{false};
             bool immediate_done{false};
             result<T> immediate_res{fail(errc::misuse)};
 
@@ -452,10 +462,23 @@ public:
                 waiter.kind = coro_detail::stream_waiter<T>::kind_t::get;
             }
 
+            inline void unlink_if_queued() noexcept {
+                if (maybe_queued) {
+                    std::scoped_lock lk(state->mtx);
+                    state->unlink_get(&waiter);
+                    maybe_queued = false;
+                }
+            }
+
             inline ~get_awaiter() noexcept {
                 if (sw_reg) {
                     unregister_stop_waiter(tok, sw);
                 }
+                if (waiter.cell) {
+                    (void)waiter.cell->state.try_win(coro_detail::waiter_cancelled);
+                    waiter.cell->handle_addr.store(nullptr, std::memory_order_release);
+                }
+                unlink_if_queued();
             }
 
             get_awaiter(const get_awaiter&) = delete;
@@ -533,22 +556,14 @@ public:
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
                 const deadline local_dl = dl;
-                std::shared_ptr<coro_detail::timer_cell> local_cell;
+                coro_detail::timer_cell_ptr local_cell;
                 if (local_dl.when() != time_point::max()) {
-#if !MTHREAD_NO_EXCEPTIONS
-                    try {
-                        local_cell = std::make_shared<coro_detail::timer_cell>();
-                    } catch (...) {
+                    local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
+                    if (!local_cell) {
                         immediate_done = true;
                         immediate_res = fail(errc::resource_exhausted);
                         return false;
                     }
-#else
-                    local_cell = std::make_shared<coro_detail::timer_cell>();
-#endif
-                    local_cell->handle_addr.store(h.address(), std::memory_order_release);
-                    local_cell->sched = waiter.ctx.sched;
-                    local_cell->prio = waiter.ctx.prio;
                     waiter.cell = local_cell;
                 }
                 // Register stop_waiter before publishing `&waiter` so we never touch `this`
@@ -589,6 +604,7 @@ public:
                         immediate_res = fail(errc::cancelled);
                     } else {
                         state->push_get(&waiter);
+                        maybe_queued = true;
                         pushed = true;
                     }
                 }
@@ -618,11 +634,13 @@ public:
                 }
                 const auto out = waiter.outcome();
                 if (out == coro_detail::waiter_signalled) {
+                    maybe_queued = false;
                     if (waiter.closed_flag) {
                         return fail(errc::closed);
                     }
                     return ok(coro_detail::take_optional(waiter.value));
                 }
+                unlink_if_queued();
                 return fail(coro_detail::waiter_error(out, tok));
             }
         };

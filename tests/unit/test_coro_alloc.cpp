@@ -20,6 +20,7 @@ import mthread;
 namespace {
 
 std::atomic<bool> g_counting{false};
+std::atomic<bool> g_fail_nothrow_alloc{false};
 std::atomic<std::size_t> g_allocs{0};
 
 void* count_malloc(std::size_t n) noexcept {
@@ -27,6 +28,38 @@ void* count_malloc(std::size_t n) noexcept {
         g_allocs.fetch_add(1, std::memory_order_relaxed);
     }
     return std::malloc(n == 0 ? 1 : n);
+}
+
+void* alloc_aligned(std::size_t n, std::size_t align) noexcept {
+    if (g_counting.load(std::memory_order_relaxed)) {
+        g_allocs.fetch_add(1, std::memory_order_relaxed);
+    }
+    const std::size_t a = std::max(align, alignof(void*));
+    const std::size_t sz = (n == 0 ? 1 : n);
+    std::size_t space = sz + a + sizeof(void*);
+    void* raw = std::malloc(space);
+    if (raw == nullptr) {
+        return nullptr;
+    }
+    void* cursor = static_cast<std::byte*>(raw) + sizeof(void*);
+    std::size_t avail = space - sizeof(void*);
+    void* aligned = std::align(a, sz, cursor, avail);
+    if (aligned == nullptr) {
+        std::free(raw);
+        return nullptr;
+    }
+    std::memcpy(static_cast<std::byte*>(aligned) - sizeof(void*), static_cast<const void*>(&raw),
+                sizeof(raw));
+    return aligned;
+}
+
+void free_aligned(void* p) noexcept {
+    if (p != nullptr) {
+        void* raw = nullptr;
+        std::memcpy(static_cast<void*>(&raw), static_cast<std::byte*>(p) - sizeof(void*),
+                    sizeof(raw));
+        std::free(raw);
+    }
 }
 
 struct scoped_alloc_check {
@@ -60,20 +93,50 @@ struct scoped_alloc_check {
 void* operator new(std::size_t n) {
     return count_malloc(n);
 }
+void* operator new(std::size_t n, std::align_val_t align) {
+    return alloc_aligned(n, static_cast<std::size_t>(align));
+}
 void* operator new[](std::size_t n) {
     return count_malloc(n);
 }
+void* operator new[](std::size_t n, std::align_val_t align) {
+    return alloc_aligned(n, static_cast<std::size_t>(align));
+}
 void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
+    if (g_fail_nothrow_alloc.load(std::memory_order_relaxed)) {
+        return nullptr;
+    }
     return count_malloc(n);
+}
+void* operator new(std::size_t n, std::align_val_t align, const std::nothrow_t&) noexcept {
+    if (g_fail_nothrow_alloc.load(std::memory_order_relaxed)) {
+        return nullptr;
+    }
+    return alloc_aligned(n, static_cast<std::size_t>(align));
 }
 void* operator new[](std::size_t n, const std::nothrow_t&) noexcept {
     return count_malloc(n);
 }
+void* operator new[](std::size_t n, std::align_val_t align, const std::nothrow_t&) noexcept {
+    return alloc_aligned(n, static_cast<std::size_t>(align));
+}
 void operator delete(void* p) noexcept {
     std::free(p);
 }
+void operator delete(void* p, std::align_val_t) noexcept {
+    free_aligned(p);
+}
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept {
+    free_aligned(p);
+}
 void operator delete[](void* p) noexcept {
     std::free(p);
+}
+void operator delete[](void* p, std::align_val_t) noexcept {
+    free_aligned(p);
+}
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept {
+    free_aligned(p);
 }
 void operator delete(void* p, std::size_t) noexcept {
     std::free(p);
@@ -240,7 +303,56 @@ int main() {
         h.destroy();
     }
 
-    std::println("coro_alloc: 0 unexpected heap allocations across 6 non-timed scenarios");
+    // 7. OOM in timer_cell allocation inside noexcept await_suspend fails gracefully with
+    //    errc::resource_exhausted under both exception-enabled and -fno-exceptions builds.
+    {
+        auto check_oom = [](std::string_view name, auto&& body) {
+            auto h = body.release_handle();
+            g_fail_nothrow_alloc.store(true, std::memory_order_release);
+            h.resume();
+            g_fail_nothrow_alloc.store(false, std::memory_order_release);
+            const auto& outcome = h.promise().outcome;
+            if (outcome.has_value() || outcome.error() != mthread::errc::resource_exhausted) {
+                std::abort();
+            }
+            (void)name;
+            h.destroy();
+        };
+
+        mthread::async_event ev;
+        check_oom("async_event::await_in", [&]() -> mthread::co_task<void> {
+            co_return co_await ev.await_in(std::chrono::seconds{1});
+        }());
+
+        mthread::async_lock lk;
+        auto lk_guard = lk.try_hold();
+        MTHREAD_REQUIRE(lk_guard.has_value());
+        check_oom("async_lock::hold_in", [&]() -> mthread::co_task<void> {
+            auto r = co_await lk.hold_in(std::chrono::seconds{1});
+            co_return r ? mthread::result<void>{mthread::ok()} : mthread::fail(r.error());
+        }());
+
+        mthread::async_limit lim{1};
+        auto lim_guard = lim.try_hold();
+        MTHREAD_REQUIRE(lim_guard.has_value());
+        check_oom("async_limit::hold_in", [&]() -> mthread::co_task<void> {
+            auto r = co_await lim.hold_in(std::chrono::seconds{1});
+            co_return r ? mthread::result<void>{mthread::ok()} : mthread::fail(r.error());
+        }());
+
+        mthread::stream<int> empty_s{1};
+        check_oom("stream::get_in", [&]() -> mthread::co_task<int> {
+            co_return co_await empty_s.get_in(std::chrono::seconds{1});
+        }());
+
+        mthread::stream<int> full_s{1};
+        MTHREAD_REQUIRE(full_s.try_put(1).has_value());
+        check_oom("stream::put_in", [&]() -> mthread::co_task<void> {
+            co_return co_await full_s.put_in(std::chrono::seconds{1}, 2);
+        }());
+    }
+
+    std::println("coro_alloc: 0 unexpected heap allocations across 6 scenarios + 5 OOM checks");
     return 0;
 }
 

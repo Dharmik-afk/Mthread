@@ -47,7 +47,7 @@ struct coro_scheduler {
         return schedule_at(ctx, when, prio, fn, arg);
     }
 
-    [[nodiscard]] static inline coro_scheduler from_pool(worker_pool& pool) noexcept;
+    [[nodiscard]] static MTHREAD_CORO_API coro_scheduler from_pool(worker_pool& pool) noexcept;
 };
 
 namespace this_coro {
@@ -68,47 +68,6 @@ namespace mthread::coro_detail {
 
 [[nodiscard]] MTHREAD_CORO_API result<void>
 schedule_standalone_timer(time_point when, coro_scheduler::thunk_t fn, void* arg) noexcept;
-
-// RAII drop-safe wrapper placed inside worker_pool's unique_fn so dropped items still invoke
-// fn(arg, true) when worker_pool::stop() deletes queued work without executing it.
-struct drop_safe_thunk {
-    coro_scheduler::thunk_t fn{nullptr};
-    void* arg{nullptr};
-
-    inline drop_safe_thunk(coro_scheduler::thunk_t f, void* a) noexcept : fn(f), arg(a) {}
-
-    inline ~drop_safe_thunk() noexcept {
-        if (fn != nullptr) {
-            const auto f = std::exchange(fn, nullptr);
-            f(arg, true);
-        }
-    }
-
-    drop_safe_thunk(const drop_safe_thunk&) = delete;
-    drop_safe_thunk& operator=(const drop_safe_thunk&) = delete;
-
-    inline drop_safe_thunk(drop_safe_thunk&& other) noexcept
-        : fn(std::exchange(other.fn, nullptr)), arg(std::exchange(other.arg, nullptr)) {}
-
-    inline drop_safe_thunk& operator=(drop_safe_thunk&& other) noexcept {
-        if (this != &other) {
-            if (fn != nullptr) {
-                const auto f = std::exchange(fn, nullptr);
-                f(arg, true);
-            }
-            fn = std::exchange(other.fn, nullptr);
-            arg = std::exchange(other.arg, nullptr);
-        }
-        return *this;
-    }
-
-    inline void operator()() noexcept {
-        if (fn != nullptr) {
-            const auto f = std::exchange(fn, nullptr);
-            f(arg, false);
-        }
-    }
-};
 
 struct ambient_ctx {
     stop_token tok{};
@@ -160,12 +119,22 @@ inline void resume_with_scheduler(std::coroutine_handle<> h, const ambient_ctx& 
 }
 
 // Shared timer target for timed (_in) awaits so a late timer never touches a destroyed awaiter.
-// Uses a single waiter_state shared across signal, stop_waiter, and timer callbacks.
+// Uses an intrusive refcount + `new (std::nothrow)` so `noexcept await_suspend` never throws or
+// aborts on OOM under either exception-enabled or `-fno-exceptions` builds.
 struct timer_cell {
+    std::atomic<std::size_t> refs{1};
     waiter_state state{};
-    std::atomic<void*> handle_addr{nullptr};
+    alignas(cache_line_size) std::atomic<void*> handle_addr{nullptr};
     coro_scheduler sched{};
     priority prio{priority::normal};
+
+    inline void retain() noexcept { refs.fetch_add(1, std::memory_order_relaxed); }
+
+    inline void release() noexcept {
+        if (refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete this;
+        }
+    }
 
     inline void fire(std::uint8_t winner) noexcept {
         if (!state.try_win(winner)) {
@@ -185,21 +154,79 @@ struct timer_cell {
     }
 };
 
+class timer_cell_ptr {
+public:
+    inline timer_cell_ptr() noexcept = default;
+    explicit inline timer_cell_ptr(timer_cell* raw) noexcept : ptr_(raw) {}
+    inline ~timer_cell_ptr() noexcept { reset(); }
+
+    inline timer_cell_ptr(const timer_cell_ptr& other) noexcept : ptr_(other.ptr_) {
+        if (ptr_ != nullptr) {
+            ptr_->retain();
+        }
+    }
+
+    inline timer_cell_ptr& operator=(const timer_cell_ptr& other) noexcept {
+        if (this != &other) {
+            timer_cell_ptr copy{other};
+            std::swap(ptr_, copy.ptr_);
+        }
+        return *this;
+    }
+
+    inline timer_cell_ptr(timer_cell_ptr&& other) noexcept
+        : ptr_(std::exchange(other.ptr_, nullptr)) {}
+
+    inline timer_cell_ptr& operator=(timer_cell_ptr&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = std::exchange(other.ptr_, nullptr);
+        }
+        return *this;
+    }
+
+    inline void reset() noexcept {
+        if (ptr_ != nullptr) {
+            std::exchange(ptr_, nullptr)->release();
+        }
+    }
+
+    [[nodiscard]] inline timer_cell* get() const noexcept { return ptr_; }
+    [[nodiscard]] inline timer_cell* operator->() const noexcept { return ptr_; }
+    [[nodiscard]] explicit inline operator bool() const noexcept { return ptr_ != nullptr; }
+
+private:
+    timer_cell* ptr_{nullptr};
+};
+
+[[nodiscard]] inline timer_cell_ptr try_make_timer_cell(std::coroutine_handle<> h,
+                                                        const ambient_ctx& ctx) noexcept {
+    auto* raw = new (std::nothrow) timer_cell{};
+    if (raw == nullptr) {
+        return {};
+    }
+    raw->handle_addr.store(h.address(), std::memory_order_release);
+    raw->sched = ctx.sched;
+    raw->prio = ctx.prio;
+    return timer_cell_ptr{raw};
+}
+
 struct timer_cell_thunk_arg {
-    std::shared_ptr<timer_cell> cell;
+    timer_cell_ptr cell;
 };
 
 inline void timer_cell_thunk(void* raw, bool dropped) noexcept {
     auto* box = static_cast<timer_cell_thunk_arg*>(raw);
     auto cell = std::move(box->cell);
     delete box;
-    if (!dropped && cell) {
-        cell->fire(waiter_timed_out);
+    if (cell) {
+        // Wake stranded timed awaiters as cancelled when stop() discards queued timers.
+        cell->fire(dropped ? waiter_cancelled : waiter_timed_out);
     }
 }
 
-inline void arm_timer_cell(const std::shared_ptr<timer_cell>& cell, deadline d) noexcept {
-    if (d.when() == time_point::max()) {
+inline void arm_timer_cell(const timer_cell_ptr& cell, deadline d) noexcept {
+    if (!cell || d.when() == time_point::max()) {
         return;
     }
     auto* box = new (std::nothrow) timer_cell_thunk_arg{.cell = cell};
@@ -338,50 +365,6 @@ template <> struct co_promise<void> final : co_promise_base {
 } // namespace mthread::coro_detail
 
 export namespace mthread {
-
-inline coro_scheduler coro_scheduler::from_pool(worker_pool& pool) noexcept {
-    auto sched_fn = [](void* ctx, priority prio, thunk_t fn, void* arg) noexcept -> result<void> {
-        auto* p = static_cast<worker_pool*>(ctx);
-        if (p == nullptr) {
-            return fail(errc::closed);
-        }
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            return p->post(prio, coro_detail::drop_safe_thunk{fn, arg});
-        } catch (...) {
-            return fail(errc::resource_exhausted);
-        }
-#else
-        return p->post(prio, coro_detail::drop_safe_thunk{fn, arg});
-#endif
-    };
-    auto sched_at_fn = [](void* ctx, time_point when, priority prio, thunk_t fn,
-                          void* arg) noexcept -> result<void> {
-        auto* p = static_cast<worker_pool*>(ctx);
-        if (p == nullptr) {
-            return fail(errc::closed);
-        }
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            return p->post_at(when, prio, coro_detail::drop_safe_thunk{fn, arg});
-        } catch (...) {
-            return fail(errc::resource_exhausted);
-        }
-#else
-        return p->post_at(when, prio, coro_detail::drop_safe_thunk{fn, arg});
-#endif
-    };
-    auto in_fn = [](void* ctx) noexcept -> bool {
-        auto* p = static_cast<worker_pool*>(ctx);
-        return p != nullptr && p->in_worker();
-    };
-    return coro_scheduler{
-        .ctx = &pool,
-        .schedule = sched_fn,
-        .schedule_at = sched_at_fn,
-        .in_scheduler = in_fn,
-    };
-}
 
 template <typename T> class [[nodiscard]] co_task {
 public:

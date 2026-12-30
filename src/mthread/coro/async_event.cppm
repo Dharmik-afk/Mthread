@@ -10,8 +10,8 @@ import :co_task;
 namespace mthread::coro_detail {
 
 struct async_event_waiter {
-    waiter_state state{};
-    std::shared_ptr<timer_cell> cell{};
+    coro_detail::waiter_state state{};
+    timer_cell_ptr cell{};
     std::coroutine_handle<> caller{};
     ambient_ctx ctx{};
     async_event_waiter* prev{nullptr};
@@ -148,6 +148,7 @@ public:
             coro_detail::async_event_waiter waiter{};
             stop_waiter sw{};
             bool sw_reg{false};
+            bool maybe_queued{false};
             bool immediate_done{false};
             result<void> immediate_res{ok()};
 
@@ -155,10 +156,23 @@ public:
                                  stop_token tk) noexcept
                 : state(std::move(st)), dl(ddl), tok(std::move(tk)) {}
 
+            inline void unlink_if_queued() noexcept {
+                if (maybe_queued) {
+                    std::scoped_lock lk(state->mtx);
+                    state->unlink(&waiter);
+                    maybe_queued = false;
+                }
+            }
+
             inline ~event_awaiter() noexcept {
                 if (sw_reg) {
                     unregister_stop_waiter(tok, sw);
                 }
+                if (waiter.cell) {
+                    (void)waiter.cell->state.try_win(coro_detail::waiter_cancelled);
+                    waiter.cell->handle_addr.store(nullptr, std::memory_order_release);
+                }
+                unlink_if_queued();
             }
 
             event_awaiter(const event_awaiter&) = delete;
@@ -214,12 +228,14 @@ public:
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
                 const deadline local_dl = dl;
-                std::shared_ptr<coro_detail::timer_cell> local_cell;
+                coro_detail::timer_cell_ptr local_cell;
                 if (local_dl.when() != time_point::max()) {
-                    local_cell = std::make_shared<coro_detail::timer_cell>();
-                    local_cell->handle_addr.store(h.address(), std::memory_order_release);
-                    local_cell->sched = waiter.ctx.sched;
-                    local_cell->prio = waiter.ctx.prio;
+                    local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
+                    if (!local_cell) {
+                        immediate_done = true;
+                        immediate_res = fail(errc::resource_exhausted);
+                        return false;
+                    }
                     waiter.cell = local_cell;
                 }
                 // Register stop_waiter before publishing `&waiter` so we never touch `this`
@@ -246,6 +262,7 @@ public:
                         immediate_res = fail(errc::cancelled);
                     } else {
                         state->push(&waiter);
+                        maybe_queued = true;
                         pushed = true;
                     }
                 }
@@ -272,8 +289,10 @@ public:
                 }
                 const auto out = waiter.outcome();
                 if (out == coro_detail::waiter_signalled) {
+                    maybe_queued = false;
                     return ok();
                 }
+                unlink_if_queued();
                 return fail(coro_detail::waiter_error(out, tok));
             }
         };

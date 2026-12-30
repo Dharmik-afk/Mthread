@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.5.0` (`VERSION` `0.5.0` — Wave 3: `mthread.coro`, pre-M4 manager/sim fixes, intrusive `stop_waiter` / `task_waiter` / `task_completer<T>`, Manager M4 `mthread.manager:coro`, `sim_manager` M4, `specs/async_scope_teardown.tla`, `examples/07_coroutines_and_scopes.cpp`; 16/16 CI jobs green on `5d89d29`; prior `v0.4.0` tagged at `67aa3e8` and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.5.1` (`VERSION` `0.5.1` — Wave 3 patch: `mthread.coro` dropped-timer wakeup, intrusive `nothrow` `timer_cell_ptr`, and waiter unlink UAF fix; prior `v0.5.0` tagged at `78738c3` with 16/16 CI jobs green, `v0.4.0` at `67aa3e8`, and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,7 +13,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.5.0` / `VERSION` `0.5.0`) vs. Planned Roadmap (`v0.6.0`–`v1.0.0`):**
+> **Current State (`v0.5.1` / `VERSION` `0.5.1`) vs. Planned Roadmap (`v0.6.0`–`v1.0.0`):**
 > `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.memory`, `mthread.coro`, `mthread.sim` (incl. M3–M4), `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), `mthread.manager` (M1–M2, M4), the umbrella `mthread` module, macro headers, CMake build modules, `examples/01`–`08` (plus `examples/README.md`), `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount,async_scope_teardown}.tla`, `tests/{model_check,fuzz,sim,install_consumer}/`, layout/unit/parity/alloc/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
@@ -115,7 +115,7 @@ Changes here affect the entire module graph, ABI stability, cancellation semanti
 | File | Importance | Description |
 | :--- | :--- | :--- |
 | `CMakeLists.txt` | Critical | Top-level CMake 4.5+ build definition: reads `VERSION`, guards top-level C++23 module scanning, configures `mthread_configure_submodule()` (configure-time `*_SHARED`), defines private support targets `mthread_time`/`mthread_fn`/`mthread_wait`/`mthread_os`, public `mthread_core`/`mthread_sync`/`mthread_exec`/optional `mthread_memory`/`mthread_coro`/`mthread_sim`/`mthread_diag`/optional leaf `mthread_manager`, umbrella `mthread`, wires `tests/`/`examples/`/`benchmarks/`, and exports `MthreadTargets.cmake`. |
-| `VERSION` | Critical | Single canonical SemVer (`0.5.0`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
+| `VERSION` | Critical | Single canonical SemVer (`0.5.1`) source of truth tracked via `CMAKE_CONFIGURE_DEPENDS` to drive `PROJECT_VERSION` and `version.hpp`. |
 | `include/mthread/macros.hpp` | Critical | Macro-only public header (zero std/OS headers) defining active-target DLL visibility macros (`MTHREAD_*_API`, including `MTHREAD_TIME_API`, `MTHREAD_FN_API`, `MTHREAD_WAIT_API`, `MTHREAD_OS_API`, `MTHREAD_MEMORY_API`, `MTHREAD_CORO_API`, `MTHREAD_SIM_API`, and `MTHREAD_MANAGER_API`), `extern "C" mthread_on_assert_fail`, `MTHREAD_ASSERT`, `MTHREAD_REQUIRE` (always-on), `MTHREAD_CO_TRY`, and `MTHREAD_CO_TRY_VOID`. |
 | `src/mthread/core/result.cppm` | Critical | Module partition `mthread.core:result`: 1-byte lock-free `errc` (incl. `resource_exhausted`, `would_block`) and `error` (`code()`, `operator==(error, errc)`), `result<T>` (`std::expected<T, error>`), `ok`/`fail` helpers (`MTHREAD_REQUIRE` against `errc::ok` when `!consteval`), `std::formatter<errc/error>`, and `#if !MTHREAD_NO_EXCEPTIONS` helpers. |
 | `src/mthread/core/stop.cppm` | Critical | Module partition `mthread.core:stop`: public `stop_source` (`request_stop() -> bool`, `stop_requested()`, cycle-free `link(const stop_token&)`), copyable `stop_token` (`.requested()`, `.sleep(deadline)`, `.check()`, `.on_request()`, `.on_request_weak(weak_ptr<T>, fn(T&))`), and movable RAII `stop_hook` (private module-linkage `stop_state` / `register_stop_callback`). |

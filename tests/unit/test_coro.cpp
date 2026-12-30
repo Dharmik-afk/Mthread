@@ -342,6 +342,251 @@ TEST("drop-safe coro_scheduler cleans up queued items dropped by worker_pool::st
     EXPECT_LE(dropped_count.load(std::memory_order_acquire), 1);
 }
 
+TEST("dropped timers wake stranded timed awaiters as cancelled") {
+    // 1. Deterministic fake scheduler dropping a queued timer while coroutine has no stop_token.
+    {
+        struct fake_sched_state {
+            std::array<std::pair<mthread::coro_scheduler::thunk_t, void*>, 4> timers{};
+            std::size_t timer_count{0};
+            bool closed{false};
+        } fs;
+        mthread::coro_scheduler fake_sched{
+            .ctx = &fs,
+            .schedule = [](void* ctx, mthread::priority, mthread::coro_scheduler::thunk_t fn,
+                           void* arg) noexcept -> mthread::result<void> {
+                auto* s = static_cast<fake_sched_state*>(ctx);
+                if (s->closed) {
+                    return mthread::fail(mthread::errc::closed);
+                }
+                fn(arg, false);
+                return mthread::ok();
+            },
+            .schedule_at = [](void* ctx, mthread::time_point, mthread::priority,
+                              mthread::coro_scheduler::thunk_t fn,
+                              void* arg) noexcept -> mthread::result<void> {
+                auto* s = static_cast<fake_sched_state*>(ctx);
+                if (s->closed) {
+                    return mthread::fail(mthread::errc::closed);
+                }
+                if (s->timer_count >= s->timers.size()) {
+                    return mthread::fail(mthread::errc::resource_exhausted);
+                }
+                s->timers[s->timer_count++] = {fn, arg};
+                return mthread::ok();
+            },
+            .in_scheduler = nullptr,
+        };
+
+        mthread::async_event ev;
+        mthread::error observed{};
+        bool finished = false;
+        auto waiter = [&]() -> mthread::co_task<void> {
+            auto r = co_await ev.await_in(1h);
+            observed = r.has_value() ? mthread::error{} : r.error();
+            finished = true;
+            co_return mthread::ok();
+        };
+        auto task_obj = waiter();
+        auto h = task_obj.release_handle();
+        h.promise().ctx.sched = fake_sched;
+        h.resume();
+        REQUIRE_EQ(fs.timer_count, std::size_t{1});
+        EXPECT_FALSE(finished);
+
+        fs.closed = true;
+        const std::size_t n_timers = fs.timer_count;
+        fs.timer_count = 0;
+        for (std::size_t i = 0; i < n_timers; ++i) {
+            auto [fn, arg] = fs.timers[i];
+            fn(arg, true);
+        }
+        EXPECT(finished);
+        EXPECT((observed == mthread::errc::cancelled));
+        h.destroy();
+        // Post-drop signal must not touch destroyed waiter node (ASan checks UAF).
+        ev.set();
+    }
+
+    // 2. Real worker_pool::stop() dropping delayed timers across all timed coro primitives.
+    {
+        auto pool = mthread::worker_pool::create(1).value();
+        struct counting_ctx {
+            mthread::coro_scheduler base;
+            std::atomic<int> armed{0};
+        } cctx{.base = mthread::coro_scheduler::from_pool(pool)};
+        mthread::coro_scheduler counting_sched{
+            .ctx = &cctx,
+            .schedule = [](void* ctx, mthread::priority prio, mthread::coro_scheduler::thunk_t fn,
+                           void* arg) noexcept -> mthread::result<void> {
+                return static_cast<counting_ctx*>(ctx)->base.post(prio, fn, arg);
+            },
+            .schedule_at = [](void* ctx, mthread::time_point when, mthread::priority prio,
+                              mthread::coro_scheduler::thunk_t fn,
+                              void* arg) noexcept -> mthread::result<void> {
+                auto* cc = static_cast<counting_ctx*>(ctx);
+                auto r = cc->base.post_at(when, prio, fn, arg);
+                if (r) {
+                    cc->armed.fetch_add(1, std::memory_order_release);
+                }
+                return r;
+            },
+            .in_scheduler = nullptr,
+        };
+
+        mthread::async_event ev;
+        mthread::async_lock lk;
+        auto lk_guard = lk.try_hold();
+        REQUIRE(lk_guard.has_value());
+        mthread::async_limit lim{1};
+        auto lim_guard = lim.try_hold();
+        REQUIRE(lim_guard.has_value());
+        mthread::stream<int> empty_s{1};
+        mthread::stream<int> full_s{1};
+        REQUIRE(full_s.try_put(1).has_value());
+
+        std::array<std::atomic<int>, 5> done{};
+        std::array<mthread::error, 5> errs{};
+
+        auto make_waiter = [&](mthread::co_task<void> body) {
+            auto h = body.release_handle();
+            h.promise().ctx.sched = counting_sched;
+            return h;
+        };
+
+        auto w_ev = [&]() -> mthread::co_task<void> {
+            auto r = co_await ev.await_in(1h);
+            errs[0] = r.has_value() ? mthread::error{} : r.error();
+            done[0].store(1, std::memory_order_release);
+            co_return mthread::ok();
+        };
+        auto w_lk = [&]() -> mthread::co_task<void> {
+            auto r = co_await lk.hold_in(1h);
+            errs[1] = r.has_value() ? mthread::error{} : r.error();
+            done[1].store(1, std::memory_order_release);
+            co_return mthread::ok();
+        };
+        auto w_lim = [&]() -> mthread::co_task<void> {
+            auto r = co_await lim.hold_in(1h);
+            errs[2] = r.has_value() ? mthread::error{} : r.error();
+            done[2].store(1, std::memory_order_release);
+            co_return mthread::ok();
+        };
+        auto w_get = [&]() -> mthread::co_task<void> {
+            auto r = co_await empty_s.get_in(1h);
+            errs[3] = r.has_value() ? mthread::error{} : r.error();
+            done[3].store(1, std::memory_order_release);
+            co_return mthread::ok();
+        };
+        auto w_put = [&]() -> mthread::co_task<void> {
+            auto r = co_await full_s.put_in(1h, 99);
+            errs[4] = r.has_value() ? mthread::error{} : r.error();
+            done[4].store(1, std::memory_order_release);
+            co_return mthread::ok();
+        };
+
+        std::array<std::coroutine_handle<>, 5> handles{
+            make_waiter(w_ev()),  make_waiter(w_lk()),  make_waiter(w_lim()),
+            make_waiter(w_get()), make_waiter(w_put()),
+        };
+
+        for (auto h : handles) {
+            auto resume = [](void* arg, bool dropped) noexcept {
+                if (!dropped) {
+                    std::coroutine_handle<>::from_address(arg).resume();
+                }
+            };
+            REQUIRE(
+                counting_sched.post(mthread::priority::normal, resume, h.address()).has_value());
+        }
+        // Barrier on single-worker pool ensures all 5 frames finished suspending and arming timers.
+        REQUIRE(pool.run([] {}).get().has_value());
+        REQUIRE_EQ(cctx.armed.load(std::memory_order_acquire), 5);
+
+        EXPECT(pool.stop().has_value());
+
+        for (std::size_t i = 0; i < handles.size(); ++i) {
+            EXPECT_EQ(done[i].load(std::memory_order_acquire), 1);
+            EXPECT((errs[i] == mthread::errc::cancelled));
+            handles[i].destroy();
+        }
+        // Rejected post()/post_at() on a closed pool must NOT invoke the callback.
+        int rejected_invoked = 0;
+        auto rej_cb = [](void* arg, bool) noexcept { ++(*static_cast<int*>(arg)); };
+        EXPECT((counting_sched.post(mthread::priority::normal, rej_cb, &rejected_invoked).error() ==
+                mthread::errc::closed));
+        EXPECT((counting_sched
+                    .post_at(mthread::clock::now() + 1h, mthread::priority::normal, rej_cb,
+                             &rejected_invoked)
+                    .error() == mthread::errc::closed));
+        EXPECT_EQ(rejected_invoked, 0);
+
+        ev.set();
+        if (lk_guard) {
+            lk_guard->release();
+        }
+        if (lim_guard) {
+            lim_guard->release();
+        }
+        empty_s.close();
+        full_s.close();
+    }
+}
+
+TEST("timed-out awaiters unlink cleanly before subsequent signals") {
+    mthread::async_event ev;
+    auto ev_wait = [&]() -> mthread::co_task<void> { co_return co_await ev.await_in(5ms); };
+    EXPECT((mthread::sync_wait(ev_wait()).error() == mthread::errc::timed_out));
+    ev.set();
+
+    mthread::async_lock lk;
+    auto lk_guard = lk.try_hold();
+    REQUIRE(lk_guard.has_value());
+    auto lk_wait = [&]() -> mthread::co_task<void> {
+        auto r = co_await lk.hold_in(5ms);
+        co_return r ? mthread::result<void>{mthread::ok()} : mthread::fail(r.error());
+    };
+    EXPECT((mthread::sync_wait(lk_wait()).error() == mthread::errc::timed_out));
+    if (lk_guard) {
+        lk_guard->release();
+    }
+
+    mthread::async_limit lim{1};
+    auto lim_guard = lim.try_hold();
+    REQUIRE(lim_guard.has_value());
+    auto lim_wait = [&]() -> mthread::co_task<void> {
+        auto r = co_await lim.hold_in(5ms);
+        co_return r ? mthread::result<void>{mthread::ok()} : mthread::fail(r.error());
+    };
+    EXPECT((mthread::sync_wait(lim_wait()).error() == mthread::errc::timed_out));
+    if (lim_guard) {
+        lim_guard->release();
+    }
+
+    mthread::stream<int> empty_s{1};
+    auto get_wait = [&]() -> mthread::co_task<int> { co_return co_await empty_s.get_in(5ms); };
+    EXPECT((mthread::sync_wait(get_wait()).error() == mthread::errc::timed_out));
+    EXPECT(empty_s.try_put(7).has_value());
+    empty_s.close();
+
+    mthread::stream<int> full_s{1};
+    REQUIRE(full_s.try_put(1).has_value());
+    auto put_wait = [&]() -> mthread::co_task<void> { co_return co_await full_s.put_in(5ms, 2); };
+    EXPECT((mthread::sync_wait(put_wait()).error() == mthread::errc::timed_out));
+    EXPECT_EQ(full_s.try_get().value(), 1);
+    full_s.close();
+
+    // Destroying a suspended timed awaiter frame directly must also unlink before later signal.
+    mthread::async_event ev2;
+    auto suspended = [&]() -> mthread::co_task<void> { co_return co_await ev2.await_in(1h); };
+    {
+        auto c = suspended();
+        auto h = c.release_handle();
+        h.resume();
+        h.destroy();
+    }
+    ev2.set();
+}
+
 SUITE_END()
 
 #else
