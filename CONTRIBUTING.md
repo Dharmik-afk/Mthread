@@ -32,3 +32,29 @@ python3 scripts/CheckHygiene.py
 python3 scripts/CheckCacheLines.py
 python3 scripts/CheckVersionSync.py
 ```
+
+## Branching, PR & Release Workflow
+
+### Branch Hierarchy
+
+- **`main`** — Production-ready only. Must always build and pass CI checks. Protected against direct pushes, force-pushes, and deletion via GitHub Repository Rulesets (`protect-main`).
+- **`dev`** — Active integration branch where features, fixes, and CI changes land before promotion to `main`.
+
+### Pull Request Flow
+
+- **`feature/<name>` & `fix/<name>`:** Branch off `dev` and merge into `dev` via PR.
+- **`docs/<name>`:** Branch off `main` and merge into `main` via PR (no version tag), then sync `main` back into `dev` with a merge commit (do not rebase `main` → `dev` syncs):
+  ```bash
+  git checkout dev && git pull --ff-only origin dev
+  git fetch origin main && git merge --no-ff origin/main
+  git push origin dev
+  ```
+- **CI / workflow changes (`chore/<name>`):** Test on `dev` first via PR, then promote `dev` to `main` via PR.
+- **Required checks & docs-only PRs:** Never add workflow-level `paths-ignore` for `*.md` or `docs/**` to workflows backing required status checks—skipped workflows leave required checks stuck in `Expected`. If skipping build steps for docs-only diffs, detect changed files *inside* the job so it still reports success.
+- **SHA-256 Git repository:** Keep `actions/checkout@v6` (or newer) in all workflows.
+
+### SemVer Tagging
+
+- Use unique **annotated** tags only (`git tag -a vX.Y.Z -m "..."`); never reuse or move an existing tag. Protected `v*` tags are enforced by the `protect-version-tags` ruleset.
+- **Pre-releases (`vX.Y.Z-alpha.N`, `vX.Y.Z-beta.N`):** Tag on `dev`.
+- **Stable releases (`vMAJOR.MINOR.PATCH`):** Tag on `main` only, after verifying `VERSION` and docs match (`python3 scripts/CheckVersionSync.py`).
