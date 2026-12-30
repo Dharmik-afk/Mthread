@@ -49,7 +49,7 @@ python3 scripts/CheckVersionSync.py
   git fetch origin main && git merge --no-ff origin/main
   git push origin dev
   ```
-- **CI / workflow changes (`chore/<name>`):** Test on `dev` first via PR, then promote `dev` to `main` via PR.
+- **CI / workflow changes (`chore/<name>`):** Test on `dev` first via PR, then promote `dev` to `main` via PR. On `dev`, CI runs fast presets (`hygiene-and-sync`, `layout-audit`, `Ubuntu Clang 21 (Debug)`, `TLC`, and `GenMC`); `main` runs all 16/16 checks (including `Release Shared`, `GCC 16`, `macOS`, `Windows`, `clang-tidy`, sanitizers, and fuzz smoke).
 - **Required checks & docs-only PRs:** Never add workflow-level `paths-ignore` for `*.md` or `docs/**` to workflows backing required status checks—skipped workflows leave required checks stuck in `Expected`. If skipping build steps for docs-only diffs, detect changed files *inside* the job so it still reports success.
 - **SHA-256 Git repository:** Keep `actions/checkout@v6` (or newer) in all workflows.
 
