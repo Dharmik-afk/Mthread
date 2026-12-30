@@ -6,52 +6,113 @@ on:
   pull_request:
     branches: [main, dev]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  matrix-plan:
+    name: Select Build Matrix
+    runs-on: ubuntu-24.04
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - name: Choose matrix for target branch
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ ( "${EVENT_NAME}" == "pull_request" && "${BASE_REF}" == "main" ) || ( "${EVENT_NAME}" == "push" && "${REF}" == "refs/heads/main" ) ]]; then
+            mode="full"
+          else
+            mode="dev"
+          fi
+          echo "Selected matrix mode: ${mode}"
+          python3 - "${mode}" >> "${GITHUB_OUTPUT}" <<'PY'
+          import json
+          import sys
+
+          mode = sys.argv[1]
+          dev_fast = [
+              {
+                  "name": "Ubuntu Clang 21 (Debug)",
+                  "os": "ubuntu-24.04",
+                  "cc": "clang-21",
+                  "cxx": "clang++-21",
+                  "preset": "dev",
+                  "extra_args": "",
+              },
+          ]
+          # GCC 15 hits upstream module bugs (dwarf2out.cc:23025 with -g, and Bad import
+          # dependency on exec.cppm). GCC 16 compiles all of Mthread cleanly, but hits an
+          # ICE in external mtest-platform_posix.cpp:159 (nonnull_arg_p, tree.cc:14919).
+          # Mtest v0.1.0 currently fails to build on macOS (sa_handler macro) and Windows (POSIX-only);
+          # keep Mthread, examples, and shared install-consumer verified on both platforms.
+          full = dev_fast + [
+              {
+                  "name": "Ubuntu Clang 21 (Release Shared)",
+                  "os": "ubuntu-24.04",
+                  "cc": "clang-21",
+                  "cxx": "clang++-21",
+                  "preset": "release",
+                  "extra_args": "-DBUILD_SHARED_LIBS=ON",
+              },
+              {
+                  "name": "Ubuntu GCC 16 (Release)",
+                  "os": "ubuntu-24.04",
+                  "cc": "gcc-16",
+                  "cxx": "g++-16",
+                  "preset": "release",
+                  "extra_args": "-DMTHREAD_BUILD_TESTS=OFF",
+              },
+              {
+                  "name": "macOS Clang (Debug)",
+                  "os": "macos-15",
+                  "cc": "",
+                  "cxx": "",
+                  "preset": "dev",
+                  "extra_args": "-DMTHREAD_BUILD_TESTS=OFF",
+              },
+              {
+                  "name": "macOS Clang (Release Shared)",
+                  "os": "macos-15",
+                  "cc": "",
+                  "cxx": "",
+                  "preset": "release",
+                  "extra_args": "-DBUILD_SHARED_LIBS=ON -DMTHREAD_BUILD_TESTS=OFF",
+              },
+              {
+                  "name": "Windows MSVC (Debug)",
+                  "os": "windows-2022",
+                  "cc": "",
+                  "cxx": "",
+                  "preset": "dev",
+                  "extra_args": "-DMTHREAD_BUILD_TESTS=OFF",
+              },
+              {
+                  "name": "Windows MSVC (Release Shared)",
+                  "os": "windows-2022",
+                  "cc": "",
+                  "cxx": "",
+                  "preset": "release",
+                  "extra_args": "-DBUILD_SHARED_LIBS=ON -DMTHREAD_BUILD_TESTS=OFF",
+              },
+          ]
+          selected = full if mode == "full" else dev_fast
+          print(f"include={json.dumps(selected, separators=(',', ':'))}")
+          PY
+
   build-matrix:
     name: ${{ matrix.name }}
+    needs: matrix-plan
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Ubuntu Clang 21 (Debug)
-            os: ubuntu-24.04
-            cc: clang-21
-            cxx: clang++-21
-            preset: dev
-          - name: Ubuntu Clang 21 (Release Shared)
-            os: ubuntu-24.04
-            cc: clang-21
-            cxx: clang++-21
-            preset: release
-            extra_args: -DBUILD_SHARED_LIBS=ON
-          # GCC 15 hits upstream module bugs (dwarf2out.cc:23025 with -g, and Bad import
-          # dependency on exec.cppm). GCC 16 compiles all of Mthread cleanly, but hits an
-          # ICE in external mtest-platform_posix.cpp:159 (nonnull_arg_p, tree.cc:14919).
-          - name: Ubuntu GCC 16 (Release)
-            os: ubuntu-24.04
-            cc: gcc-16
-            cxx: g++-16
-            preset: release
-            extra_args: -DMTHREAD_BUILD_TESTS=OFF
-          # Mtest v0.1.0 currently fails to build on macOS (sa_handler macro) and Windows (POSIX-only);
-          # keep Mthread, examples, and shared install-consumer verified on both platforms.
-          - name: macOS Clang (Debug)
-            os: macos-15
-            preset: dev
-            extra_args: -DMTHREAD_BUILD_TESTS=OFF
-          - name: macOS Clang (Release Shared)
-            os: macos-15
-            preset: release
-            extra_args: -DBUILD_SHARED_LIBS=ON -DMTHREAD_BUILD_TESTS=OFF
-          - name: Windows MSVC (Debug)
-            os: windows-2022
-            preset: dev
-            extra_args: -DMTHREAD_BUILD_TESTS=OFF
-          - name: Windows MSVC (Release Shared)
-            os: windows-2022
-            preset: release
-            extra_args: -DBUILD_SHARED_LIBS=ON -DMTHREAD_BUILD_TESTS=OFF
+        include: ${{ fromJSON(needs.matrix-plan.outputs.include) }}
 
     steps:
       - uses: actions/checkout@v6
@@ -149,6 +210,7 @@ jobs:
 
   clang-tidy:
     name: clang-tidy (Ubuntu Clang 21)
+    if: (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
 
     steps:

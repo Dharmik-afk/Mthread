@@ -20,6 +20,10 @@ on:
         required: false
         default: "10"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   GENMC_VERSION: "v0.20.0"
 

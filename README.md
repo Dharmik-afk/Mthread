@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.5.1** (`VERSION` `0.5.1`, Wave 3 patch — fixes `mthread.coro` dropped-timer wakeups, `nothrow` `timer_cell` allocation, timed-out waiter unlinking, rejected-submit drop guard, and `manager::stop()` cancellation ordering; 16/16 CI jobs green on `09dac61`, prior `v0.5.0` tagged at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.5.2** (`VERSION` `0.5.2`, Wave 3 patch — intrusive `async_scope_state` refcounts for TSan, `clang-tidy` optional-access guard in `async_scope.cppm`, `main`/`dev` branch workflow with Repository Rulesets, and fast `dev` CI presets keeping all 16/16 checks on `main`; prior `v0.5.1` tagged at `c652990`, `v0.5.0` at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 

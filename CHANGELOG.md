@@ -5,6 +5,18 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
+## [0.5.2] - 2026-12-30
+
+Patch release **`v0.5.2`** (`VERSION` `0.5.2`): switches `async_scope_state` to intrusive strong/weak refcounts for TSan, resolves the resulting `clang-tidy` warning in `async_scope.cppm`, adopts the `main` + `dev` branch workflow with GitHub Repository Rulesets, and streamlines `dev` CI to fast presets while keeping all 16/16 checks on `main`. Non-breaking patch on top of `v0.5.1`.
+
+### Fixed
+- **Intrusive refcounts for `async_scope_state` (`mthread.coro:async_scope`):** replaced `std::shared_ptr` / `std::weak_ptr` control block with intrusive `async_scope_ctrl` strong/weak refcounts to avoid `libc++` `__release_weak` TSan blind spots (`0cb96da`), matching `core::stop_state`.
+- **`clang-tidy` optional-access guard (`mthread.coro:async_scope`):** added `MTHREAD_REQUIRE(ctrl_ != nullptr && ctrl_->payload.has_value());` in `scope_state_ptr::operator->()` (`3195367`, PR #2) to satisfy `bugprone-unchecked-optional-access` (`-warnings-as-errors`) across all 34 affected TUs.
+
+### Changed
+- **Branch workflow & rulesets:** migrated to `main` + `dev` + `feature/*` / `fix/*` / `docs/*` / `chore/*` workflow documented in `CONTRIBUTING.md` (PR #1), protected by active GitHub Repository Rulesets (`protect-main` and `protect-version-tags`).
+- **Fast `dev` CI presets:** extended `ci-layout-audit.yml`, `ci-matrix.yml`, and `ci-model-check.yml` to run fast checks on `dev` (`hygiene-and-sync`, `layout-audit`, `Ubuntu Clang 21 (Debug)`, `TLC`, and `GenMC`), scoped `ci-sanitizers.yml`, `clang-tidy`, `GCC 16`, `Release Shared`, `macOS`, and `Windows` legs to `main`, and added `concurrency:` cancellation for stale PR/`dev` runs.
+
 ## [0.5.1] - 2026-12-29
 
 Patch release **`v0.5.1`** (`VERSION` `0.5.1`): fixes coroutine timed-awaiter drop wakeups, non-throwing `timer_cell` allocation under `noexcept await_suspend`, and timed-out/dropped waiter-queue unlinking across `mthread.coro`. Non-breaking patch on top of `v0.5.0`.
