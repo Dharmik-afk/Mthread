@@ -206,6 +206,7 @@ public:
 
     [[nodiscard]] inline async_scope_ctrl* ctrl() const noexcept { return ctrl_; }
     [[nodiscard]] inline async_scope_state* operator->() const noexcept {
+        MTHREAD_REQUIRE(ctrl_ != nullptr && ctrl_->payload.has_value());
         return std::addressof(*ctrl_->payload);
     }
     [[nodiscard]] explicit inline operator bool() const noexcept { return ctrl_ != nullptr; }
