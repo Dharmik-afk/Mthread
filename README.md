@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.5.1** (`VERSION` `0.5.1`, Wave 3 patch — fixes `mthread.coro` dropped-timer wakeups, `nothrow` `timer_cell` allocation, and timed-out waiter unlinking; prior `v0.5.0` tagged at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.5.1** (`VERSION` `0.5.1`, Wave 3 patch — fixes `mthread.coro` dropped-timer wakeups, `nothrow` `timer_cell` allocation, timed-out waiter unlinking, rejected-submit drop guard, and `manager::stop()` cancellation ordering; 16/16 CI jobs green on `09dac61`, prior `v0.5.0` tagged at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 

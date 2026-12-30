@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.5.1` (`VERSION` `0.5.1` — Wave 3 patch: `mthread.coro` dropped-timer wakeup, intrusive `nothrow` `timer_cell_ptr`, and waiter unlink UAF fix; prior `v0.5.0` tagged at `78738c3` with 16/16 CI jobs green, `v0.4.0` at `67aa3e8`, and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.5.1` (`VERSION` `0.5.1` — Wave 3 patch: `mthread.coro` dropped-timer wakeup, intrusive `nothrow` `timer_cell_ptr`, waiter unlink UAF fix, rejected-submit drop guard, and `manager::stop()` `root_stop` ordering; 16/16 CI jobs green on `09dac61`; prior `v0.5.0` tagged at `78738c3`, `v0.4.0` at `67aa3e8`, and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.

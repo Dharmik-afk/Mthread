@@ -56,7 +56,7 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` 
 | `v0.3.0` | Wave 1B | API Ergonomics (`#10`–`#14`), Slab Allocator, EBR, Hazard Pointers, `errc::would_block`, Split Channels & Manager M1–M2 (`mthread.manager`) | `v0.2.0` | Completed & CI Verified (16/16 jobs green incl. TLC, GenMC `v0.20.0`, TSan) | `v0.3.0` (`b8ad436`, docs `8624807`) |
 | `v0.4.0` | Wave 2 | Deterministic Simulation Core, Fault Injection & `sim_manager` (M3) (`mthread.sim`) | `v0.2.0` *(M3: `v0.3.0-beta.2`)* | Tagged on `origin/main` | `v0.4.0` (`67aa3e8`) |
 | `v0.5.0` | Wave 3 | Coroutines, Structured Scopes, Async Sync, Strands, Combinators, Pre-M4 Fixes, Examples `01`–`08` & Manager M4 (`mthread.coro`) | `v0.3.0`, `v0.4.0` | Completed & CI Verified (16/16 jobs green on `78738c3`) | `v0.5.0` (`78738c3`) |
-| `v0.5.1` | Wave 3 *(Current)* | Patch: `mthread.coro` dropped-timer wakeups, intrusive `nothrow` `timer_cell_ptr`, and waiter unlink UAF fix | `v0.5.0` | Implemented Locally | `v0.5.1` |
+| `v0.5.1` | Wave 3 *(Current)* | Patch: `mthread.coro` dropped-timer wakeups, intrusive `nothrow` `timer_cell_ptr`, waiter unlink UAF fix, rejected-submit drop guard & `manager::stop()` ordering | `v0.5.0` | Completed & CI Verified (16/16 jobs green on `09dac61`) | `v0.5.1` (code `09dac61`) |
 | `v0.6.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC, Processes & Manager M5 (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.5.0` | Planned | — |
 | `v0.7.0` | Wave 5 | Data Parallelism, Task Graphs, `sync::lock_all` & Manager M6 (`mthread.par`) | `v0.2.0` *(M6: `v0.3.0-beta.3`)* | Planned | — |
 | `v0.8.0` | Wave 6 | Diagnostics (`deadlock`, `metrics`), Fuzzing, Debugger Tooling, Manager M7 & opt. M8 | `v0.6.0`, `v0.7.0` | Planned | — |
