@@ -21,7 +21,7 @@ flowchart LR
     V020["Wave 1A: v0.2.0\nSync Ext, Work-Stealing\n& put_in Normalization"]
     V030["Wave 1B: v0.3.0\nMemory, Channels, Ergonomics\n& Manager M1-M2"]
     V040["Wave 2: v0.4.0\nSim Core, Fault Injection\n& sim_manager (M3)"]
-    V050["Wave 3: v0.5.0 (Current)\nCoroutines, Async Sync,\nCombinators & Manager M4"]
+    V050["Wave 3: v0.5.0–v0.5.1 (Current)\nCoroutines, Async Sync,\nCombinators & Manager M4"]
     V060["Wave 4: v0.6.0\nTiming Wheel, IO Driver, Net,\nFiles, IPC, Process & Manager M5"]
     V070["Wave 5: v0.7.0\nData Parallelism, Task Graphs,\nsync::lock_all & Manager M6"]
     V080["Wave 6: v0.8.0\nDiagnostics, Fuzzing,\nManager M7 & opt. M8"]

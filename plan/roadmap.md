@@ -168,7 +168,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
   - `benchmarks/bench_pool_scaling.cpp`, `specs/{chase_lev_deque,eventcount}.tla`, and shared-header GenMC litmus tests (`tests/model_check/litmus_{chase_lev,eventcount,eventcount_multi}.cpp`).
 - **Weak-Memory CI Gate *(Closed on `9c108fa`; GenMC bumped to `v0.20.0`)*:** Both TLC specs (`chase_lev_deque.tla`, `eventcount.tla`) and all three GenMC `v0.20.0` (`-std=c++23`, cached `Release` install prefix) litmus tests (`chase_lev`, `eventcount`, `eventcount_multi`) pass in `.github/workflows/ci-model-check.yml` (originally closed on `9c108fa` with `v0.19.0`).
 
-## Planned Milestones (`v0.3.0` – `v1.0.0`)
+## Completed & Planned Milestones (`v0.3.0` – `v1.0.0`)
 
 All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`.
 

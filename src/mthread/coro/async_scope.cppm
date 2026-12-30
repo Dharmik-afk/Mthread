@@ -121,8 +121,163 @@ struct async_scope_state {
     }
 };
 
+// Intrusive strong/weak control block avoids libc++ __release_weak TSan blind spots
+// (same rationale as core::stop_state).
+struct async_scope_ctrl {
+    // mthread-packed-atomics: control-block strong/weak refcounts share one cache line.
+    std::atomic<std::size_t> strong{1};
+    // +1 implicit weak reference held while strong > 0.
+    std::atomic<std::size_t> weak{1};
+    std::optional<async_scope_state> payload;
+
+    explicit inline async_scope_ctrl(coro_scheduler s, const stop_token& parent = {}) {
+        payload.emplace(s, parent);
+    }
+
+    inline void retain_strong() noexcept { strong.fetch_add(1, std::memory_order_relaxed); }
+
+    inline void retain_weak() noexcept { weak.fetch_add(1, std::memory_order_relaxed); }
+
+    inline void release_weak() noexcept {
+        if (weak.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete this;
+        }
+    }
+
+    inline void release_strong() noexcept {
+        if (strong.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            payload.reset();
+            release_weak();
+        }
+    }
+
+    [[nodiscard]] inline bool try_lock_strong() noexcept {
+        std::size_t cur = strong.load(std::memory_order_relaxed);
+        while (cur != 0) {
+            if (strong.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel,
+                                             std::memory_order_relaxed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] inline bool is_expired() const noexcept {
+        return strong.load(std::memory_order_acquire) == 0;
+    }
+};
+
+class scope_state_ptr {
+public:
+    inline scope_state_ptr() noexcept = default;
+    explicit inline scope_state_ptr(async_scope_ctrl* ctrl) noexcept : ctrl_(ctrl) {}
+    inline ~scope_state_ptr() noexcept { reset(); }
+
+    inline scope_state_ptr(const scope_state_ptr& other) noexcept : ctrl_(other.ctrl_) {
+        if (ctrl_ != nullptr) {
+            ctrl_->retain_strong();
+        }
+    }
+
+    inline scope_state_ptr& operator=(const scope_state_ptr& other) noexcept {
+        if (this != &other) {
+            scope_state_ptr copy{other};
+            std::swap(ctrl_, copy.ctrl_);
+        }
+        return *this;
+    }
+
+    inline scope_state_ptr(scope_state_ptr&& other) noexcept
+        : ctrl_(std::exchange(other.ctrl_, nullptr)) {}
+
+    inline scope_state_ptr& operator=(scope_state_ptr&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctrl_ = std::exchange(other.ctrl_, nullptr);
+        }
+        return *this;
+    }
+
+    inline void reset() noexcept {
+        if (ctrl_ != nullptr) {
+            std::exchange(ctrl_, nullptr)->release_strong();
+        }
+    }
+
+    [[nodiscard]] inline async_scope_ctrl* ctrl() const noexcept { return ctrl_; }
+    [[nodiscard]] inline async_scope_state* operator->() const noexcept {
+        return std::addressof(*ctrl_->payload);
+    }
+    [[nodiscard]] explicit inline operator bool() const noexcept { return ctrl_ != nullptr; }
+
+    friend inline bool operator==(const scope_state_ptr&,
+                                  const scope_state_ptr&) noexcept = default;
+    friend inline bool operator==(const scope_state_ptr& p, std::nullptr_t) noexcept {
+        return p.ctrl_ == nullptr;
+    }
+
+private:
+    async_scope_ctrl* ctrl_{nullptr};
+};
+
+class scope_weak_ptr {
+public:
+    inline scope_weak_ptr() noexcept = default;
+    explicit inline scope_weak_ptr(const scope_state_ptr& strong) noexcept : ctrl_(strong.ctrl()) {
+        if (ctrl_ != nullptr) {
+            ctrl_->retain_weak();
+        }
+    }
+    inline ~scope_weak_ptr() noexcept { reset(); }
+
+    inline scope_weak_ptr(const scope_weak_ptr& other) noexcept : ctrl_(other.ctrl_) {
+        if (ctrl_ != nullptr) {
+            ctrl_->retain_weak();
+        }
+    }
+
+    inline scope_weak_ptr& operator=(const scope_weak_ptr& other) noexcept {
+        if (this != &other) {
+            scope_weak_ptr copy{other};
+            std::swap(ctrl_, copy.ctrl_);
+        }
+        return *this;
+    }
+
+    inline scope_weak_ptr(scope_weak_ptr&& other) noexcept
+        : ctrl_(std::exchange(other.ctrl_, nullptr)) {}
+
+    inline scope_weak_ptr& operator=(scope_weak_ptr&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctrl_ = std::exchange(other.ctrl_, nullptr);
+        }
+        return *this;
+    }
+
+    inline void reset() noexcept {
+        if (ctrl_ != nullptr) {
+            std::exchange(ctrl_, nullptr)->release_weak();
+        }
+    }
+
+    [[nodiscard]] inline bool expired() const noexcept {
+        return ctrl_ == nullptr || ctrl_->is_expired();
+    }
+
+    [[nodiscard]] inline scope_state_ptr lock() const noexcept {
+        if (ctrl_ != nullptr && ctrl_->try_lock_strong()) {
+            return scope_state_ptr{ctrl_};
+        }
+        return {};
+    }
+
+private:
+    async_scope_ctrl* ctrl_{nullptr};
+};
+
 template <typename T> struct scope_task_driver {
-    std::shared_ptr<async_scope_state> scope;
+    scope_state_ptr scope;
     typename co_task<T>::handle_type handle{nullptr};
 
     static inline void on_complete(void* raw) noexcept {
@@ -214,25 +369,23 @@ public:
 private:
     friend class async_scope;
 
-    explicit inline async_scope_ref(std::weak_ptr<coro_detail::async_scope_state> state) noexcept
+    explicit inline async_scope_ref(coro_detail::scope_weak_ptr state) noexcept
         : state_(std::move(state)) {}
 
-    std::weak_ptr<coro_detail::async_scope_state> state_;
+    coro_detail::scope_weak_ptr state_;
 };
 
 // Move-only structured concurrency scope for coroutines.
 // Mirrors task_scope (run, token, cancel_all) plus co_await join() and safe shutdown helpers.
 class async_scope {
 public:
-    inline async_scope()
-        : state_(std::make_shared<coro_detail::async_scope_state>(coro_scheduler{})) {}
+    inline async_scope() : state_(new coro_detail::async_scope_ctrl(coro_scheduler{})) {}
 
     explicit inline async_scope(worker_pool& pool, const stop_token& parent = {})
-        : state_(std::make_shared<coro_detail::async_scope_state>(coro_scheduler::from_pool(pool),
-                                                                  parent)) {}
+        : state_(new coro_detail::async_scope_ctrl(coro_scheduler::from_pool(pool), parent)) {}
 
     explicit inline async_scope(coro_scheduler sched, const stop_token& parent = {})
-        : state_(std::make_shared<coro_detail::async_scope_state>(sched, parent)) {}
+        : state_(new coro_detail::async_scope_ctrl(sched, parent)) {}
 
     [[nodiscard]] static inline async_scope make_closed(coro_scheduler sched,
                                                         const stop_token& parent = {}) {
@@ -297,7 +450,7 @@ public:
 
     [[nodiscard]] inline async_scope_ref ref() const noexcept {
         MTHREAD_REQUIRE(state_ != nullptr);
-        return async_scope_ref{state_};
+        return async_scope_ref{coro_detail::scope_weak_ptr{state_}};
     }
 
     template <typename T> [[nodiscard]] result<void> run(co_task<T> task) {
@@ -353,7 +506,7 @@ public:
 
     [[nodiscard]] inline auto join() noexcept {
         struct join_awaiter {
-            std::shared_ptr<coro_detail::async_scope_state> state;
+            coro_detail::scope_state_ptr state;
             coro_detail::scope_join_waiter waiter{};
 
             inline void bind_coro_context(const coro_detail::ambient_ctx& ctx) noexcept {
@@ -399,7 +552,7 @@ public:
     }
 
 private:
-    std::shared_ptr<coro_detail::async_scope_state> state_;
+    coro_detail::scope_state_ptr state_;
 };
 
 } // namespace mthread

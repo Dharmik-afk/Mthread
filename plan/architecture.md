@@ -149,7 +149,7 @@ Mthread/
 │       │
 │       ├── coro/                          # mthread.coro (optional coroutines, MTHREAD_ENABLE_CORO=ON)
 │       │   ├── coro.cppm                  # export module mthread.coro;
-│       │   ├── coro.cpp                   # coro_abi_version()
+│       │   ├── coro.cpp                   # coro_abi_version() & coro_scheduler::from_pool() (private drop guard)
 │       │   ├── coro_timer.cpp             # Lazy standalone timer thread (<= 24h Bionic cap, Win32 DLL-safe detach)
 │       │   ├── co_task.cppm               # co_task<T>, this_coro::stop_token(), drop-safe coro_scheduler, task<T> awaiter
 │       │   ├── async_scope.cppm           # async_scope, async_scope_ref
