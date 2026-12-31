@@ -424,10 +424,15 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **API Impact:** Non-breaking patch (strict bugfixes only).
 - **Fixes:** Wake stranded timed awaiters with `errc::cancelled` when a scheduler drops queued timers (`timer_cell_thunk`); replace throwing/aborting `std::make_shared<timer_cell>()` inside `noexcept await_suspend` with intrusive `new (std::nothrow)` `timer_cell_ptr` (`errc::resource_exhausted` on OOM); unlink waiter nodes on timeout/drop/destroy across `async_event`, `async_lock`, `async_limit`, and `stream`; move `coro_scheduler::from_pool()` and its private `drop_safe_thunk` guard into `coro.cpp` (plus `drop_armed` in `sim_coro_drop_thunk`) so rejected `post()`/`post_at()` calls never invoke `fn(arg, true)`; request `root_stop` before marking `stopping` or requesting `close_stop` in `stop_manager()`.
 
-### `v0.5.2` — Wave 3 Patch: `async_scope` Intrusive Refcounts, Branch Workflow & Fast `dev` CI *(Current)*
+### `v0.5.2` — Wave 3 Patch: `async_scope` Intrusive Refcounts, Branch Workflow & Fast `dev` CI (Completed — 16/16 CI jobs green on `d087675`)
 - **Depends On:** `v0.5.1`
 - **API Impact:** Non-breaking patch (bugfixes, docs, and CI/workflow updates only).
 - **Fixes & Changes:** Replace `async_scope_state`'s `std::shared_ptr` / `std::weak_ptr` control block with intrusive `async_scope_ctrl` strong/weak refcounts for TSan (`0cb96da`); guard `scope_state_ptr::operator->()` with `MTHREAD_REQUIRE(ctrl_ != nullptr && ctrl_->payload.has_value());` to resolve `clang-tidy` `bugprone-unchecked-optional-access` (PR #2); migrate to the `main` + `dev` workflow with `protect-main` and `protect-version-tags` Repository Rulesets and `CONTRIBUTING.md` docs (PR #1); run fast presets on `dev` while keeping all 16/16 CI checks on `main`.
+
+### `v0.5.3` — Wave 3 Patch: Manager `stop()`/Admission Race Fix *(Current)*
+- **Depends On:** `v0.5.2`
+- **API Impact:** Non-breaking patch (strict bugfix only).
+- **Fixes:** Unconditionally re-check `cancelled > closed` after `limit::hold_in()` in `acquire_class_permit()` (`admission.cppm`) and check `caller_tok.requested() || state_->root_stop.stop_requested()` before `try_enter_submit()` in `admit_and_run()` (`runtime.cppm`) so concurrently freed permits never admit tasks after `stop()` / `close()` / caller cancellation; remove unused `hold2_release` and `500ms` caps in `tests/unit/test_manager.cpp` (PR #6).
 
 ### `v0.6.0` — Wave 4: Timing Wheel, Async I/O, Networking, Files, IPC & Processes (`mthread.io`, `mthread.sim.io`)
 - **Depends On:** `v0.4.0`, `v0.5.0`

@@ -5,6 +5,14 @@ All notable changes to Mthread are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Releases prior to `v0.2.0` predate the `0.MINOR.0` feature / `0.MINOR.PATCH` bugfix policy in [plan/roadmap.md](plan/roadmap.md).
 
+## [0.5.3] - 2026-12-31
+
+Patch release **`v0.5.3`** (`VERSION` `0.5.3`): closes a `mthread.manager` `stop()`/admission cancellation race and stabilizes the M2 cancellation test. Non-breaking patch on top of `v0.5.2`.
+
+### Fixed
+- **Manager `stop()`/admission cancellation race (`mthread.manager:{admission,runtime}`):** unconditionally re-checked `cancelled > closed` after `limit::hold_in()` returns in `acquire_class_permit()`, and checked `caller_tok.requested() || state_->root_stop.stop_requested()` before `try_enter_submit()` in `admit_and_run()` (`f4f66e8`, PR #6). Permits freed concurrently with `stop()` / `close()` / caller cancellation are released immediately and report `errc::cancelled` / `errc::closed` instead of admitting a new task.
+- **Stabilized M2 cancellation test (`tests/unit/test_manager.cpp`):** removed unused `hold2_release`, switched `hold2` to `deadline::never()`, and raised `waiter`'s `run_in` timeout from `500ms` to `5s` (PR #6).
+
 ## [0.5.2] - 2026-12-30
 
 Patch release **`v0.5.2`** (`VERSION` `0.5.2`): switches `async_scope_state` to intrusive strong/weak refcounts for TSan, resolves the resulting `clang-tidy` warning in `async_scope.cppm`, adopts the `main` + `dev` branch workflow with GitHub Repository Rulesets, and streamlines `dev` CI to fast presets while keeping all 16/16 checks on `main`. Non-breaking patch on top of `v0.5.1`.
