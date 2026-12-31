@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.5.2** (`VERSION` `0.5.2`, Wave 3 patch — intrusive `async_scope_state` refcounts for TSan, `clang-tidy` optional-access guard in `async_scope.cppm`, `main`/`dev` branch workflow with Repository Rulesets, and fast `dev` CI presets keeping all 16/16 checks on `main`; prior `v0.5.1` tagged at `c652990`, `v0.5.0` at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.5.3** (`VERSION` `0.5.3`, Wave 3 patch — closes `mthread.manager` `stop()`/admission cancellation race and stabilizes `test_manager.cpp` M2 cancellation test; prior `v0.5.2` tagged at `873abd9`, `v0.5.1` at `c652990`, `v0.5.0` at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 
