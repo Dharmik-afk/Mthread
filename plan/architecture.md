@@ -99,13 +99,13 @@ Mthread/
 │       │   ├── oneshot_ctrl.hpp           # Private shared oneshot state machine harness (mthread.sync + GenMC)
 │       │   ├── watch.cppm                 # mthread.sync:watch (split watch_sender/watch_receiver, seen_version)
 │       │   ├── event.cppm                 # mthread.sync:event (move-only manual-reset event)
-│       │   └── [Planned]                  # v0.7.0: lock_all
+│       │   └── [Planned]                  # v0.8.0: lock_all
 │       │
 │       ├── exec/                          # mthread.exec (tasks, scopes & worker pools)
 │       │   ├── exec.cppm                  # export module mthread.exec;
 │       │   ├── chase_lev.hpp              # Private shared Chase-Lev deque harness (mthread.exec + GenMC + fuzz)
 │       │   ├── eventcount.hpp             # Private shared two-phase eventcount harness (mthread.exec + GenMC)
-│       │   ├── exec.cpp                   # Work-stealing pool, 3-hop LIFO, sharded priority lanes, min-heap timers
+│       │   ├── exec.cpp                   # [Planned v0.6.0 split: exec, task_state, scope_state, pool_internal.hpp, pool_scheduler, pool_worker, pool_lifecycle, exec_cache_line.hpp]
 │       │   ├── task.cppm                  # mthread.exec:task (move-only task<T>, task_state, spawn, failed)
 │       │   ├── scope.cppm                 # mthread.exec:scope (task_scope, scoped_task<R>, thread_scope)
 │       │   └── worker_pool.cppm           # mthread.exec:worker_pool (move-only worker_pool, pool_state, priority, options)
@@ -118,23 +118,24 @@ Mthread/
 │       │   ├── ebr.cppm                   # mthread.memory:ebr (move-only ebr_domain, ebr_guard)
 │       │   ├── ebr.cpp                    # 3-epoch reclamation, monotonic stamps, off-lock deletion
 │       │   ├── hazard_ptr.cppm            # mthread.memory:hazard_ptr (move-only hazard_domain, hazard_guard<T>)
-│       │   └── hazard_ptr.cpp             # Michael (2004) hazard pointers, seq_cst handshake, off-lock deletion
+│       │   ├── hazard_ptr.cpp             # Michael (2004) hazard pointers, seq_cst handshake, off-lock deletion
+│       │   └── [Planned v0.6.0]           # retire_list.hpp, tls_domain_cache.hpp (private shared helpers)
 │       │
 │       ├── sim/                           # mthread.sim (optional deterministic sim, MTHREAD_ENABLE_SIM=ON)
 │       │   ├── sim.cppm.in                # Umbrella-style template gating :manager via @MTHREAD_SIM_MANAGER_EXPORTS@
 │       │   ├── sim.cpp                    # sim_abi_version() & monotonic sim_manager owner id generator
 │       │   ├── clock.cppm                 # mthread.sim:clock (sim_clock anchored at epoch zero)
 │       │   ├── faults.cppm                # mthread.sim:faults (fault_policy, integer ppm rates, validation)
-│       │   ├── scheduler.cppm             # mthread.sim:scheduler (sim_scheduler, sim_task<T>, PRNG, traces)
-│       │   └── manager.cppm               # mthread.sim:manager (M3 sim_manager; enabled when MTHREAD_ENABLE_MANAGER=ON)
+│       │   ├── scheduler.cppm             # mthread.sim:scheduler [Planned v0.6.0 split: sim_rng.hpp, sim_task.cppm, sim_scheduler.{cppm,cpp}]
+│       │   └── manager.cppm               # mthread.sim:manager (M3 sim_manager; [Planned v0.6.0: sim_manager_state.cpp + public-only Manual-Equivalence])
 │       │
 │       ├── diag/                          # mthread.diag (optional diagnostics & formatters)
 │       │   ├── diag.cppm                  # export module mthread.diag;
 │       │   ├── diag.cpp                   # diag_abi_version()
 │       │   ├── stacktrace.cppm            # mthread.diag:stacktrace (is_supported, capture_addresses, capture)
 │       │   ├── stacktrace.cpp             # GMF std::stacktrace / _Unwind_Backtrace+dladdr+demangle / CaptureStackBackTrace / stub
-│       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations)
-│       │   └── [Planned]                  # v0.8.0: deadlock, metrics
+│       │   ├── formatters.cppm            # mthread.diag:formatters (std::formatter specializations; v0.6.0 removes time_point)
+│       │   └── [Planned]                  # v0.9.0: deadlock, metrics
 │       │
 │       ├── manager/                       # mthread.manager (optional leaf, MTHREAD_ENABLE_MANAGER=ON; M1-M2, M4)
 │       │   ├── manager.cppm.in            # Template gating :coro via @MTHREAD_MANAGER_CORO_EXPORTS@
@@ -154,17 +155,18 @@ Mthread/
 │       │   ├── co_task.cppm               # co_task<T>, this_coro::stop_token(), drop-safe coro_scheduler, task<T> awaiter
 │       │   ├── async_scope.cppm           # async_scope, async_scope_ref
 │       │   ├── sync_wait.cppm             # sync_wait / sync_wait_in
-│       │   ├── stream.cppm                # bounded drain-on-close stream<T>
+│       │   ├── stream.cppm                # bounded drain-on-close stream<T> [Planned v0.6.0: async_queue.cppm]
 │       │   ├── async_lock.cppm            # intrusive async_lock / async_lock_guard
 │       │   ├── async_limit.cppm           # intrusive async_limit / async_limit_guard
 │       │   ├── async_event.cppm           # intrusive manual-reset async_event
 │       │   ├── strand.cppm                # FIFO strand with cooperative budget & inline drain
-│       │   └── combinators.cppm           # lazy when_all, when_any, then, transfer
+│       │   ├── combinators.cppm           # lazy when_all, when_any, then, transfer
+│       │   └── [Planned v0.6.0]           # waiter_detail.hpp + out-of-line async_sync.cpp / async_scope.cpp / strand.cpp
 │       │
 │       └── [Planned Sub-Modules]
-│           ├── manager/ [extensions]      # v0.6.0 M5: io; v0.7.0 M6: par; v0.8.0 M7: diag, opt. M8: state
-│           ├── par/                       # mthread.par (v0.7.0: partitioner, algorithms, mdspan, task_graph)
-│           └── io/                        # mthread.io (v0.6.0: timer, buffer, driver, linux_uring/epoll, bsd_kqueue, win_iocp, tcp, udp, dns, signal, file, ipc, process) + mthread.sim.io (v0.6.0)
+│           ├── manager/ [extensions]      # v0.7.0 M5: io; v0.8.0 M6: par; v0.9.0 M7: diag, opt. M8: state
+│           ├── par/                       # mthread.par (v0.8.0: partitioner, algorithms, mdspan, task_graph)
+│           └── io/                        # mthread.io (v0.7.0: timer, buffer, driver, linux_uring/epoll, bsd_kqueue, win_iocp, tcp, udp, dns, signal, file, ipc, process) + mthread.sim.io (v0.7.0)
 │
 ├── tests/
 │   ├── CMakeLists.txt
@@ -209,9 +211,9 @@ Mthread/
 │   │   └── main.cpp                       # Exercises import mthread; and exported mthread_on_assert_fail
 │
 ├── specs/                                 # TLA+ proofs (chase_lev_deque, eventcount, async_scope_teardown)
-├── benchmarks/                            # bench_pool_scaling, bench_latency_contention (bench_timers planned v0.6.0)
+├── benchmarks/                            # bench_pool_scaling, bench_latency_contention (bench_timers planned v0.7.0)
 ├── [Planned] packaging/                   # conanfile.py, vcpkg/portfile.cmake, mthread.cps.in
-├── [Planned] docs/                        # API docs finalized at v0.9.0
+├── [Planned] docs/                        # API docs finalized at v0.10.0
 │
 ├── examples/
 │   ├── CMakeLists.txt
@@ -268,9 +270,10 @@ Mthread/
   - `worker_pool` lock order is strictly `pool_shared::mtx -> task_shared_base::mtx`, never reversed; discarded tasks and cancelled items are always dropped outside `pool_shared::mtx` so user destructors cannot deadlock the pool.
   - `worker_pool` handles are move-only and shut down in `~worker_pool()`, while worker threads hold `std::shared_ptr<pool_shared>` with no reference cycle back to handles.
 
-### C. Implemented `v0.3.0`–`v0.5.0` & Planned Extension Architecture (`v0.6.0` – `v0.9.0`)
+### C. Implemented `v0.3.0`–`v0.5.3` & Planned Refactor / Extension Architecture (`v0.5.4` – `v0.10.0`)
 - **API Conventions & Proposals:** Defined once in [roadmap.md](roadmap.md) (do not duplicate convention prose here).
-- **No Duplicate Public Names:** `queue<T>` remains the single public MPMC channel name; `co_task<T>` remains the single coroutine task type (implemented in `v0.5.0`, with an awaiter adapter for `mthread::task<T>`).
-- **Optional Leaf Policy Layer (`mthread.manager`, M1–M2 & M4 implemented across `v0.3.0`–`v0.5.0`, Decision #15):** Topmost optional module (gated by `MTHREAD_ENABLE_MANAGER`, default `ON`; never imported by any other Mthread module; enforced in CI by `scripts/check_manager_imports.py`). Imports public modules only — never `mthread.{time,fn,wait,os}` or private headers (`chase_lev.hpp`, `eventcount.hpp`, `spsc_ring.hpp`, `oneshot_ctrl.hpp`) — contains zero `virtual`s, preserves `-fno-exceptions -fno-rtti` parity, and exposes escape hatches (`compute()`, `blocking()`, `token()`, later `io()` / `timers()`) returning the underlying public objects. Slices that compose optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching `MTHREAD_ENABLE_*` option is also `ON`. See [roadmap.md](roadmap.md#mthreadmanager-design-charter-decision-15) for the Charter and M1–M9 slices.
+- **Planned `v0.6.0` Structural Decomposition:** Split `exec.cpp` (7 units + `pool_internal.hpp` + `exec_cache_line.hpp`), `sync.cpp` (per-primitive units + `sync_wait_internal.hpp`), `sim/scheduler.cppm` (`sim_rng.hpp`, `sim_task.cppm`, `sim_scheduler.{cppm,cpp}`), and `sim/manager.cppm` (`sim_manager_state.cpp`), extract `memory/{retire_list,tls_domain_cache}.hpp` and `coro/waiter_detail.hpp` (collapsing duplicated intrusive waiter/list/timed-awaiter state machines and moving non-template coro pimpl states into `.cpp` units), and export `chrono_duration`, `saturating_duration`, `saturating_deadline`, `is_result_v`, and `unwrap_result_t` from `mthread.core` to remove cross-module duplication.
+- **No Duplicate Public Names:** `queue<T>` remains the single public MPMC channel name; `co_task<T>` remains the single coroutine task type (implemented in `v0.5.0`, with an awaiter adapter for `mthread::task<T>`); `stream<T>` is planned to be renamed to `async_queue<T>` in `v0.6.0`.
+- **Optional Leaf Policy Layer (`mthread.manager`, M1–M2 & M4 implemented across `v0.3.0`–`v0.5.3`, Decision #15):** Topmost optional module (gated by `MTHREAD_ENABLE_MANAGER`, default `ON`; never imported by any other Mthread module; enforced in CI by `scripts/check_manager_imports.py`). Imports public modules only — never `mthread.{time,fn,wait,os}` or private headers (`chase_lev.hpp`, `eventcount.hpp`, `spsc_ring.hpp`, `oneshot_ctrl.hpp`) — contains zero `virtual`s, preserves `-fno-exceptions -fno-rtti` parity, and exposes escape hatches (`compute()`, `blocking()`, `token()`, later `io()` / `timers()`) returning the underlying public objects. Slices that compose optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching `MTHREAD_ENABLE_*` option is also `ON`. In `v0.6.0`, `mthread.sim:manager` drops its `friend class sim_manager` access by composing public `coro_scheduler::from_sim()` and `make_sim_task_pair<T>()`, enforced by tightened `scripts/check_manager_imports.py` rules forbidding `sim_detail::` in `sim/manager*`. See [roadmap.md](roadmap.md#mthreadmanager-design-charter-decision-15) for the Charter and M1–M9 slices.
 - **Backend Quarantine:** Thread affinity (`src/mthread/os/affinity.cpp`), stacktrace unwinding (`src/mthread/diag/stacktrace.cpp`), and future OS I/O backends (`linux_uring.cpp`, `linux_epoll.cpp`, `bsd_kqueue.cpp`, `win_iocp.cpp`) isolate all platform headers inside `.cpp` GMFs; `mthread.io:driver` exposes pure-C++23 completion contracts mirrored by `mthread.sim.io`.
 - **Shared Weak-Memory Harnesses *(CI verified on GenMC `v0.20.0` + TLC)*:** Because GenMC does not consume C++23 `import std;` modules directly, atomic state machines live in private CMake-scoped headers (`src/mthread/exec/{chase_lev,eventcount}.hpp` and `src/mthread/sync/{spsc_ring,oneshot_ctrl}.hpp`, never installed or exported), compiled by both library units and `tests/model_check/` litmus tests (`<pthread.h>`, namespace-scope `ctx`, no-op `mc_yield()`, explicit slot init under `MTHREAD_GENMC_SINGLE_SHOT`) via `scripts/RunModelCheck.py`.

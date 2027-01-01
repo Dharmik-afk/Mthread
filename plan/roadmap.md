@@ -15,13 +15,13 @@ Effective after `v0.1.1`:
 - **Pre-`1.0.0` (`0.MINOR.PATCH`):**
   - **`0.MINOR.0`** — Cohesive feature wave or new subsystem. Intentional pre-1.0 breaking changes are allowed **only** on `MINOR` bumps and must include a `### Upgrading from <prev>` section in [CHANGELOG.md](../CHANGELOG.md).
   - **`0.MINOR.PATCH` (`PATCH >= 1`)** — Strictly reserved for bugfixes, documentation, build/CI fixes, and non-breaking internal refinements.
-  - **Incremental checkpoints inside a minor** — Tagged as git prereleases (e.g., `v0.5.0-alpha.1`, `v0.5.0-beta.1`, `v0.9.0-rc.1`) rather than skipping patch numbers.
+  - **Incremental checkpoints inside a minor** — Tagged as git prereleases (e.g., `v0.7.0-alpha.1`, `v0.7.0-beta.1`, `v0.10.0-rc.1`) rather than skipping patch numbers.
 - **Post-`1.0.0` (`MAJOR.MINOR.PATCH`):** Standard SemVer 2.0.0 (breaking changes require `MAJOR`, additive features require `MINOR`, bugfixes require `PATCH`).
 - **Historical baseline:** `v0.0.1`, `v0.0.2-alpha`, `v0.1.0`, and `v0.1.1` predate this policy and remain immutable in git tags and [CHANGELOG.md](../CHANGELOG.md).
 
 ## API Conventions (Baseline: `v0.2.0`)
 
-All planned public APIs follow these five conventions until frozen at `v0.9.0-rc.1`:
+All planned public APIs follow these five conventions until frozen at `v0.10.0-rc.1`:
 
 1. **Construction:** Direct construction when valid-by-default; `T::create(...) -> result<T>` when runtime input, allocation, or OS setup can fail. No `make_*` factories.
 2. **Verbs:** `verb(..., stop_token = {})` waits without limit; `verb_in(deadline, ..., stop_token = {})` is bounded (`deadline` first); `try_verb(...)` never blocks (`std::optional<guard>` on non-closeable lock/limit guards; `result<...>` with `errc::would_block` vs. `errc::closed` on closeable channels). Completion wins over cancellation; cancellation beats timeout.
@@ -48,7 +48,7 @@ All planned public APIs follow these five conventions until frozen at `v0.9.0-rc
 
 ### Manager Track at a Glance
 
-All signatures are proposals until implemented and frozen at `v0.9.0-rc.1`. A slice lands only when the public features it composes exist.
+All signatures are proposals until implemented and frozen at `v0.10.0-rc.1`. A slice lands only when the public features it composes exist.
 
 | Slice | Lands In | Manager Capability | Composes (public primitives) | By-Hand Equivalent |
 | :--- | :--- | :--- | :--- | :--- |
@@ -56,11 +56,11 @@ All signatures are proposals until implemented and frozen at `v0.9.0-rc.1`. A sl
 | **M2** Blocking Pool, Topology & Admission | `v0.3.0-beta.3` | Optional blocking pool + `run_blocking`, topology policy (non-oversubscribing pools), per-class concurrency caps (`add_class`, `run`/`run_in`/`try_run` with a class), debug misuse guard | second `worker_pool`, `pool_options` / `affinity_policy`, `limit` / `limit_guard`, `errc::would_block` (beta.1), `in_worker()` | Two `worker_pool`s with disjoint `pool_options`; acquire a `limit_guard` before submit and move it into the task |
 | **M3** Deterministic Runtime | `v0.4.0-beta.2` | `sim_manager` mirroring the manager's submit/track/shutdown surface on `sim_scheduler` (decision #17); shutdown-race sweeps | `mthread.sim:{scheduler,clock,faults}` | Drive `sim_scheduler` directly |
 | **M4** Coroutine Runtime | `v0.5.0-beta.2` | `run(co_task<T>)` overload, `strand()` factory, `async_scope()`, root-token propagation into coroutine scopes, manager shutdown covered by `async_scope_teardown.tla` | `co_task`, `async_scope`, `strand`, `when_all` / `when_any` | Build `async_scope` / `strand` on `compute()` yourself |
-| **M5** I/O Runtime | `v0.6.0-beta.2` | `io()` / `timers()` accessors, owned `io_driver` + `timer_wheel` (when `MTHREAD_ENABLE_IO=ON`), blocking-pool fallback for blocking file work, extended shutdown ordering | `io_driver`, `timer_wheel`, `file`, `tcp_listener` | `io_driver::create`, `timer_wheel`, close in reverse order |
-| **M6** Parallel Defaults | `v0.7.0` | `for_each` / `reduce` / `transform_reduce` / `scan` / `sort` / `run_graph` sugar defaulting to `compute()` + root token | `mthread.par` free functions, `task_graph` | Call `par::*(pool, ...)` with your own pool/token |
-| **M7** Observability | `v0.8.0` | `metrics()` composing per-pool `pool_metrics` plus in-flight and per-class counters; debugger-visible manager state; shutdown fuzz target | `pool_metrics`, `deadlock_detector`, `metrics_snapshot` | Call `pool_metrics(pool)` per pool |
-| **M8** Optional State Slots | `v0.8.0` *(non-blocking for GA, see decision #20)* | Typed shared-state slots with directional handles and deadlock-free multi-slot locking | `rw_lock`, `lock`, `guarded<T>`, `sync::lock_all` (`v0.7.0`) | `guarded<T>` + `sync::lock_all` directly |
-| **M9** Freeze | `v0.9.0-rc.1` | API audit against the five conventions and this Charter; manager cookbook where every recipe shows its by-hand equivalent | — | — |
+| **M5** I/O Runtime | `v0.7.0-beta.2` | `io()` / `timers()` accessors, owned `io_driver` + `timer_wheel` (when `MTHREAD_ENABLE_IO=ON`), blocking-pool fallback for blocking file work, extended shutdown ordering | `io_driver`, `timer_wheel`, `file`, `tcp_listener` | `io_driver::create`, `timer_wheel`, close in reverse order |
+| **M6** Parallel Defaults | `v0.8.0` | `for_each` / `reduce` / `transform_reduce` / `scan` / `sort` / `run_graph` sugar defaulting to `compute()` + root token | `mthread.par` free functions, `task_graph` | Call `par::*(pool, ...)` with your own pool/token |
+| **M7** Observability | `v0.9.0` | `metrics()` composing per-pool `pool_metrics` plus in-flight and per-class counters; debugger-visible manager state; shutdown fuzz target | `pool_metrics`, `deadlock_detector`, `metrics_snapshot` | Call `pool_metrics(pool)` per pool |
+| **M8** Optional State Slots | `v0.9.0` *(non-blocking for GA, see decision #20)* | Typed shared-state slots with directional handles and deadlock-free multi-slot locking | `rw_lock`, `lock`, `guarded<T>`, `sync::lock_all` (`v0.8.0`) | `guarded<T>` + `sync::lock_all` directly |
+| **M9** Freeze | `v0.10.0-rc.1` | API audit against the five conventions and this Charter; manager cookbook where every recipe shows its by-hand equivalent | — | — |
 
 ```mermaid
 flowchart LR
@@ -68,12 +68,12 @@ flowchart LR
     M1 --> M3["M3 sim_manager\nv0.4.0-beta.2"]
     M2 --> M4["M4 Coroutine Runtime\nv0.5.0-beta.2"]
     M3 --> M4
-    M4 --> M5["M5 I/O Runtime\nv0.6.0-beta.2"]
-    M2 --> M6["M6 Parallel Defaults\nv0.7.0"]
-    M5 --> M7["M7 Observability\nv0.8.0"]
+    M4 --> M5["M5 I/O Runtime\nv0.7.0-beta.2"]
+    M2 --> M6["M6 Parallel Defaults\nv0.8.0"]
+    M5 --> M7["M7 Observability\nv0.9.0"]
     M6 --> M7
-    M7 --> M8["M8 Optional State Slots\nv0.8.0"]
-    M7 --> M9["M9 Freeze\nv0.9.0-rc.1"]
+    M7 --> M8["M8 Optional State Slots\nv0.9.0"]
+    M7 --> M9["M9 Freeze\nv0.10.0-rc.1"]
 ```
 
 ## Additive `errc` Evolution (`mthread.core:result`)
@@ -83,8 +83,8 @@ flowchart LR
 | Target Version | Checkpoint | Proposed `errc` Additions | Primary Consumers |
 | :--- | :--- | :--- | :--- |
 | `v0.3.0` | `v0.3.0-beta.1` | `would_block` *(decided — #2)* | `spsc_sender::try_put`, `spsc_receiver::try_get`, `oneshot_sender::try_put`, `oneshot_receiver::try_get`, `manager::try_run` *(M2)* |
-| `v0.6.0` | `v0.6.0-alpha.2` | `io_error`, `connection_refused`, `connection_reset`, `broken_pipe`, `address_in_use`, `dns_failed` | `mthread.io:{tcp,udp,dns,signal}`, `mthread.sim.io` |
-| `v0.6.0` | `v0.6.0-beta.1` | `not_found`, `permission_denied`, `already_exists`, `process_failed` | `mthread.io:{file,ipc,process}` |
+| `v0.7.0` | `v0.7.0-alpha.2` | `io_error`, `connection_refused`, `connection_reset`, `broken_pipe`, `address_in_use`, `dns_failed` | `mthread.io:{tcp,udp,dns,signal}`, `mthread.sim.io` |
+| `v0.7.0` | `v0.7.0-beta.1` | `not_found`, `permission_denied`, `already_exists`, `process_failed` | `mthread.io:{file,ipc,process}` |
 
 `mthread.manager` adds **no** error codes of its own; it reuses `timed_out`, `cancelled`, `closed`, `misuse`, `would_block`, and `resource_exhausted`.
 
@@ -98,8 +98,8 @@ Existing options in [FeatureOptions.cmake](../cmake/FeatureOptions.cmake): `MTHR
 | `MTHREAD_ENABLE_MANAGER` | `v0.3.0` (default `ON`) | `mthread.manager` (`MTHREAD_MANAGER_API`). Manager slices that compose optional modules (`sim`, `coro`, `io`, `par`) compile only when the matching option is also `ON`. |
 | `MTHREAD_ENABLE_SIM` | `v0.4.0` | `mthread.sim` (`MTHREAD_SIM_API`) |
 | `MTHREAD_ENABLE_CORO` | `v0.5.0` | `mthread.coro` (`MTHREAD_CORO_API`) |
-| `MTHREAD_ENABLE_IO` *(exists)* | `v0.6.0` | `mthread.io` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`) |
-| `MTHREAD_ENABLE_PAR` | `v0.7.0` | `mthread.par` (`MTHREAD_PAR_API`) |
+| `MTHREAD_ENABLE_IO` *(exists)* | `v0.7.0` | `mthread.io` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`) |
+| `MTHREAD_ENABLE_PAR` | `v0.8.0` | `mthread.par` (`MTHREAD_PAR_API`) |
 
 Visibility macros in [macros.hpp](../include/mthread/macros.hpp) are kept strictly for active targets only; each planned `MTHREAD_<MOD>_API` macro (`MTHREAD_MEMORY_API`, `MTHREAD_MANAGER_API`, `MTHREAD_SIM_API`, `MTHREAD_CORO_API`, `MTHREAD_IO_API`, `MTHREAD_SIM_IO_API`, `MTHREAD_PAR_API`) is added when its sub-module target lands, following the `MTHREAD_<MOD>_SHARED` / `MTHREAD_<MOD>_EXPORTS` pattern.
 
@@ -128,6 +128,11 @@ Visibility macros in [macros.hpp](../include/mthread/macros.hpp) are kept strict
 | 5 | `v0.5.0` | Return shape of `when_all`, `when_any`, `then`, `transfer` | **Decided:** **(a)** Always return lazy `co_task<...>` for coroutine composition (single coroutine task type, zero handle-duplication matrix). |
 | 6 | `v0.5.0` | `strand` construction | **Decided:** **(a)** `strand(worker_pool&)` / `strand::create(worker_pool&)` (plus `strand(coro_scheduler)` for deterministic sim), keeping `mthread.exec` free of `MTHREAD_ENABLE_CORO`; `manager::strand()` forwards directly. |
 | 21 | `v0.5.0` | Intrusive boundary hooks & async completion bridge for `mthread.coro` | **Decided:** Minimal additive non-virtual hooks in `mthread.core:stop` (`stop_waiter`, non-synchronous return when already stopped, reusing `runner_thread`) and `mthread.exec:task` (`task_waiter` with `running_waiter`, `task::try_get()`, `cancel_and_detach()`, `task_completer<T>` / `make_task_pair<T>()`, `worker_pool::post(priority, ...)` / `post_at(...)`), plus drop-safe `coro_scheduler` (`void (*)(void*, bool dropped) noexcept`). |
+| 22 | `v0.5.4` / `v0.6.0` | Two-release clean-code & API-rework split + roadmap wave shift | **Decided:** Ship strictly non-breaking bugfixes/races/deadlocks/UAFs/perf in `v0.5.4` (`PATCH`), then ship monolith splits, internal deduplication, and targeted breaking API rework in `v0.6.0` (`MINOR`, shifting planned Wave 4 `mthread.io` → `v0.7.0`, Wave 5 `mthread.par` → `v0.8.0`, Wave 6 → `v0.9.0`, Wave 7 RC → `v0.10.0`; GA remains `v1.0.0`). |
+| 23 | `v0.6.0` | Cross-module terminology & naming clashes (guards, reclaim, `stream<T>`) | **Decided:** Rename guard `release()` → `unlock()` (keeping `active()`; reclamation guards `ebr_guard`/`hazard_guard` keep `reset()`), rename `ebr_domain::try_reclaim()` → `ebr_domain::reclaim()`, and rename `stream<T>` → `async_queue<T>` (`requires std::move_constructible<T>`, `T&&`/`const T&` overloads). *(Confirm `limit_guard`/`async_limit_guard` `unlock()` vs `release_permit()` before coding `v0.6.0`.)* |
+| 24 | `v0.6.0` | `std::formatter<mthread::time_point, char>` IFNDR fix | **Decided:** Remove the standard-library-type specialization (`[namespace.std]/2`) and replace with `mthread::format_ns(time_point)` (casting to `mthread::duration` before printing `"ns"`). |
+| 25 | `v0.6.0` | `stop_waiter`/`task_waiter` encapsulation & `stop_source::link` constness | **Decided:** Make intrusive node fields (`prev`, `next`, `registered`, `owner`) private with `friend` access, drop the `tok` param from `unregister_stop_waiter(stop_waiter& node)`, and make `stop_source::link(const stop_token&)` non-`const`. |
+| 26 | `v0.6.0` | `sim_manager` Manual-Equivalence & `mthread.sim` cleanup | **Decided:** Expose public `coro_scheduler::from_sim(sim_scheduler&)` and `make_sim_task_pair<T>()`, drop `friend class sim_manager` from `sim_scheduler`/`sim_task`, and tighten `scripts/check_manager_imports.py` to forbid `sim_detail::` and `friend class sim_manager` inside `sim/manager*`. |
 
 ### Open Decisions
 
@@ -135,8 +140,9 @@ Resolve each open decision before starting its owning milestone:
 
 | # | Target Version | Decision | Options |
 | :--- | :--- | :--- | :--- |
-| 7 | `v0.6.0` | `io_driver` threading model & OS error preservation | **(a)** Thread-per-core driver vs. shared driver, and **(b)** pure `errc` vs. `errc` + optional OS error detail inside `mthread.io`. The manager's defaults (M5) pick a model, but users can still construct `io_driver` by hand. |
-| 20 | `v0.8.0` | Typed shared-state slots on the manager (M8) | **(a)** Ship `mthread.manager:state` from the earlier slot/handle draft, with prerequisites: a cross-slot nested-access guard (callback holding slot A must not acquire slot B outside `lock_all`), `slot_handle` layout independent of `NDEBUG`, and `lock_all` shipping first in `mthread.sync`, or **(b)** defer to a post-`1.0` additive `MINOR`. **Non-blocking for GA either way.** |
+| 27 | `v0.6.0` | Final micro-choices for `v0.6.0` API rework (`limit_guard`, `ebr_guard`, `oneshot_sender`, `release_handle`, `post_at`) | **(a) Defaults:** `unlock()` across all 6 lock/limit guards; immovable `ebr_guard`; `oneshot_sender` keeps only `try_put()`; add public `schedule_coro()` + keep `release_handle()` documented escape hatch; move `priority` first & optional on `post_at(priority, time_point, ...)`. **(b) Alternatives:** `release_permit()` on limit guards; movable `ebr_guard` with atomic `pin_depth`; add non-blocking `oneshot_sender::send()`; restrict `release_handle()`. |
+| 7 | `v0.7.0` | `io_driver` threading model & OS error preservation | **(a)** Thread-per-core driver vs. shared driver, and **(b)** pure `errc` vs. `errc` + optional OS error detail inside `mthread.io`. The manager's defaults (M5) pick a model, but users can still construct `io_driver` by hand. |
+| 20 | `v0.9.0` | Typed shared-state slots on the manager (M8) | **(a)** Ship `mthread.manager:state` from the earlier slot/handle draft, with prerequisites: a cross-slot nested-access guard (callback holding slot A must not acquire slot B outside `lock_all`), `slot_handle` layout independent of `NDEBUG`, and `lock_all` shipping first in `mthread.sync`, or **(b)** defer to a post-`1.0` additive `MINOR`. **Non-blocking for GA either way.** |
 
 ## Historical & Current Milestones (`v0.0.1` – `v0.2.0`)
 
@@ -170,7 +176,7 @@ Full released change details live in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Completed & Planned Milestones (`v0.3.0` – `v1.0.0`)
 
-All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`.
+All signatures below are proposals until implemented and frozen at `v0.10.0-rc.1`.
 
 ### `v0.3.0` — Wave 1B: Memory Reclamation, Lock-Free Channels & Manager Core (`mthread.memory`, `mthread.sync`, `mthread.manager`) *(Completed — `b8ad436`; 16/16 CI jobs green)*
 - **Depends On:** `v0.2.0`
@@ -397,7 +403,7 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
       [[nodiscard]] const std::vector<sim_trace_event>& trace() const noexcept;
   };
   ```
-  - `fault_policy` configures deterministic delay ranges, drop probabilities, and injected `errc` codes and attaches directly to a `sim_scheduler` (or `sim_io_driver` in `v0.6.0`) with zero global state.
+  - `fault_policy` configures deterministic delay ranges, drop probabilities, and injected `errc` codes and attaches directly to a `sim_scheduler` (or `sim_io_driver` in `v0.7.0`) with zero global state.
   - **Manager M3 (proposed):** `sim_manager` mirrors the manager's submit / track / lifecycle surface (`run*`, `post`, `in_flight`, `wait_idle_in`, `close`, `stop`, `shutdown_in`) on a `sim_scheduler`, so the same shutdown tests run against both the real manager and `sim_manager`. **By-hand parity:** drive `sim_scheduler` directly.
 - **Constraints:** Zero hidden global RNG or wall-clock calls inside `mthread.sim`.
 - **Exit Gate:** Identical 64-bit `--seed` produces bit-identical scheduling traces; 10,000 randomized cancellation and close schedules execute deterministically under 30 seconds in CI; the same sweep includes randomized `close` / `stop` / `shutdown_in` races on `sim_manager` (**Manager Shutdown Determinism** gate).
@@ -434,14 +440,50 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **API Impact:** Non-breaking patch (strict bugfix only).
 - **Fixes:** Unconditionally re-check `cancelled > closed` after `limit::hold_in()` in `acquire_class_permit()` (`admission.cppm`) and check `caller_tok.requested() || state_->root_stop.stop_requested()` before `try_enter_submit()` in `admit_and_run()` (`runtime.cppm`) so concurrently freed permits never admit tasks after `stop()` / `close()` / caller cancellation; remove unused `hold2_release` and `500ms` caps in `tests/unit/test_manager.cpp` (PR #6).
 
-### `v0.6.0` — Wave 4: Timing Wheel, Async I/O, Networking, Files, IPC & Processes (`mthread.io`, `mthread.sim.io`)
-- **Depends On:** `v0.4.0`, `v0.5.0`
+### `v0.5.4` — Wave 3 Patch: Cross-Module Bugfixes, Races, UAFs & Hot-Path Fixes *(Planned)*
+- **Depends On:** `v0.5.3`
+- **API Impact:** Non-breaking patch (strict bugfixes, safety hardening, and internal performance fixes only; zero breaking public API changes).
+- **Planned Fixes:**
+  - **`core` / `time` / `fn` / `os` / `diag`:** destroy `stop_state` callbacks off-lock in `request_stop()` and `unregister_callback()`; switch `stop_state::requested` to `std::atomic<bool>`; guard null `stop_waiter::callback`; fix `saturating_duration` integer overflow / dead branch / false saturation; fix `unique_fn` move-assign/reset re-entrancy and null function pointers; switch `mthread_on_assert_fail` from `std::cerr` to `std::fprintf(stderr, ...)`; spawn into temporary in `os_thread::start()` before `reset()` and guard self-join; unify Android/Linux `os/affinity.cpp` pragmas and drop dead `<numa.h>`; fix `stacktrace` `skip + 1` wrap/truncation, `__cxa_demangle` throw leak, and `dli_saddr` offset check.
+  - **`sync` / `memory`:** eliminate `retire()` double-alloc and UAF-on-OOM immediate `deleter(ptr)`; switch `memory::*::create()` to single-alloc nothrow intrusive refcounts and remove throwing `std::vector` growth under `-fno-exceptions` `noexcept` paths; prune expired TLS cache entries in `slab`/`ebr`; remove dead `g_next_hp_domain_id`/`domain_id` and dead exports (`signal_event_state`, `reclaim_hp_nodes`); fix `retire_hp_node()` double-lock; add debug owner-thread `MTHREAD_ASSERT` on `ebr_guard`; switch `sharded_counter::state_` from `shared_ptr` to `unique_ptr`; target the relevant CV in `spsc_sync_state::notify_waiters()`; validate `spsc_queue::create()` max capacity, fix `approx_size()` wrap, and add `std::launder`; add `oneshot_ctrl::abort_put()` rollback on throwing `emplace`; stop `rw_lock::try_hold()` writer barging over waiting writers.
+  - **`exec`:** fix shutdown deadlock on enqueue rollback (`queued_count` 1→0 without `park_ec.notify(true)`); fix `finish_error` vs `scope_join_and_finish` lost-error race; route repeating-task cancellation through off-lock `finish_error(errc::cancelled)` so `notify_done_waiters()` fires; drain `shards` when external `stop()` upgrades an in-progress `close()`; fix `run_every` lvalue/rvalue trait mismatch and cv-stripped `is_result`; guard `chase_lev` power-of-two overflow; guard `!is_final` on non-void `execute_task_body` and reset moved-from `s->value`; remove dead `record_scope_error` export; separate hot atomics from mutexes in `eventcount`/`injection_shard`; skip appending to `scope_state::tasks` once `cancelled_all == true`; avoid double `clock::now()` in `run_after` and 1-thread affinity skip.
+  - **`coro`:** capture `std::shared_ptr<strand_state>` in lazy `transfer(co_task<T>, strand&)` (dangling pointer UB fix); honor `dropped == true` in `resume_handle_thunk`, `strand::schedule()`, and `hop_awaiter::thunk`; fix `arm_timer_cell` double-alloc and false `errc::timed_out` reporting; defer `try_make_timer_cell()` until contention is confirmed under `state->mtx`; fix `sync_wait_in` to register `stop_waiter` on `linked_stop.token()` and preserve non-value task errors on race; guard throwing `T` move in `stream.cppm`; fix `strand::post` throwing `noexcept` termination and unlock/relock; use conditional `cv.notify_one()` in `coro_timer.cpp`.
+  - **`sim` / `manager`:** fix `sim_manager::{wait_idle_in,shutdown_in,pump_coro_work}` silent `ok()` and discarded `sched_.close()`; link `root_stop` (and `repeating_stop`) in `sim_manager` non-coro wrappers and request `root_stop` before `stopping`/`close_stop`; fix `sim_manager::run_in` signed-overflow UB via saturating duration conversion; upgrade `sim_scheduler_state` to min-heap timers, O(1) pending/repeating counters, dirty-bucket sort, and slim fire-and-forget entries; fix `sim_task::failed` `MTHREAD_REQUIRE`, `next_entry_seq_`/`next_trace_seq_` split, `sim_rng::next_duration` bias, validate-before-alloc, `sim_scheduler::stop()` self-call cancel, and `fault_policy::error_rate_ppm` on coro thunks; dedup `manager::create` init plan, check `repeating_stop` in `manager::run_every`, and clamp `hardware_cpus >= 1`.
+- **Exit Gate:** Regression tests for every fixed bug pass across `Verify.py --full`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`, `RunTidy.py`, and 16/16 CI checks on `main` (incl. TSan, TLC, GenMC `v0.20.0`, GCC 16, macOS, Windows, `Release Shared`, and LibFuzzer smoke).
+
+### `v0.6.0` — Clean-Code Refactor, Monolith Splits & Public API Rework *(Planned)*
+- **Depends On:** `v0.5.4`
+- **API Impact:** Intentional pre-1.0 targeted breaking public API rework (no `[[deprecated]]` forwarders; `### Upgrading from 0.5.4` table required in `CHANGELOG.md`). Shifts planned Waves 4–7 up by one minor (`mthread.io` → `v0.7.0`, `mthread.par` → `v0.8.0`, Wave 6 → `v0.9.0`, Wave 7 RC → `v0.10.0`).
+- **Breaking Public API Rework (Decisions #23–#27):**
+  - `mthread.diag:formatters`: remove IFNDR `std::formatter<mthread::time_point, char>`; replace with `mthread::format_ns(time_point)`.
+  - `mthread.core:stop`: non-`const` `stop_source::link(const stop_token&)`; encapsulate `stop_waiter` intrusive fields (`prev`/`next`/`registered`/`owner`) and drop `tok` from `unregister_stop_waiter(stop_waiter&)`.
+  - `mthread.sync` & `mthread.coro` guards: rename `.release()` → `.unlock()` (keeping `.active()`) on lock/limit guards (open micro-choice #27 for limit guards; `ebr_guard`/`hazard_guard` keep `.reset()`).
+  - `mthread.memory:ebr`: rename `ebr_domain::try_reclaim()` → `reclaim()`; make `ebr_guard` immovable (open micro-choice #27).
+  - `mthread.sync:guarded`: reorder `with(Fn&&, const stop_token& = {})`, add `[[nodiscard]]` and `const` overloads, collapse double heap allocation.
+  - `mthread.sync:latch`: split middle-default `arrive_and_await*` into `(const stop_token& = {})` and `(std::ptrdiff_t n, const stop_token& = {})`.
+  - `mthread.sync:oneshot`: remove non-blocking-yet-faked `put()`/`put_in()` on `oneshot_sender` (open micro-choice #27).
+  - `mthread.exec:{task,scope,worker_pool}`: move-only `[[nodiscard]] scoped_task<T>` with `valid()`, `try_get()`, and `MTHREAD_REQUIRE`; conditional `noexcept` on `task_completer::{set_value,set_result}`; encapsulate `task_waiter` intrusive fields; `[[nodiscard]]` on `task_scope::run`, `thread_scope`, `worker_pool::scope`; align `post_at` `priority` placement (open micro-choice #27); move `priority` into `:task`.
+  - `mthread.coro`: rename `stream<T>` → `async_queue<T>` (`requires std::move_constructible<T>`, `T&&`/`const T&` overloads); fix `co_task::valid()` (`handle_ != nullptr`); hide `failed_allocation()`; move `default_coop_budget` to `:strand`; remove unused `strand::scheduler()` and `async_scope::make_closed()`; add `schedule_coro()` (open micro-choice #27); change `transfer` to `const stop_token&` with ambient stop, `ctx.prio`, and completion-wins; enforce uniform `ready/done > cancelled > timed_out` across all coro awaiters; add `async_scope::{is_idle,join(tok),join_in(d,tok),wait_idle(tok)}`, `async_scope_ref::wait_idle_in` `stop_token`, and `strand::create(coro_scheduler, budget)`.
+  - `mthread.sim` & `mthread.manager`: expose `coro_scheduler::from_sim(sim_scheduler&)` and `make_sim_task_pair<T>()` (dropping `friend class sim_manager`); add `[[nodiscard]]` on `sim_task<T>` and strict `in_task()` `errc::misuse` in `sim_task::get()`; add `sim_task_class::valid()`, `trace_truncated()`, `manager::post(priority, ...)`, `sim_manager::post(priority, ...)`, `const` `manager::{compute,blocking}()`, `[[nodiscard]] manager::scope()`; accept templated `std::chrono::duration<Rep, Period>` on `sim_clock::advance`, `sim_scheduler::run_for`, and `sim_manager::{run_in,wait_idle_in,shutdown_in}`; emit `sim_trace_kind::shutdown_timeout`; align `run_every(-1ms)` precedence and terminal-state `close()`/`shutdown_in()` idempotency; rename shadowed `task` param to `body`.
+- **Internal Structural Refactor & Deduplication:**
+  - Export additive `chrono_duration`, `saturating_duration`, `saturating_deadline`, `is_result_v`, `unwrap_result_t`, `deadline::operator<=>`, `stop_source::{valid,operator==}`, `version_info` defaults/`operator==`, `core_abi_version()`, and `MTHREAD_ABI_VERSION`.
+  - Split `src/mthread/exec/exec.cpp` (1,320 LOC) into 7 units (`exec.cpp`, `task_state.cpp`, `scope_state.cpp`, `pool_internal.hpp`, `pool_scheduler.cpp`, `pool_worker.cpp`, `pool_lifecycle.cpp`) + `exec_cache_line.hpp`.
+  - Split `src/mthread/sync/sync.cpp` (888 LOC) into per-primitive `.cpp` units + `sync_wait_internal.hpp`.
+  - Add shared `src/mthread/memory/{retire_list,tls_domain_cache}.hpp`.
+  - Extract `src/mthread/coro/waiter_detail.hpp` (`intrusive_ptr<T>`, `intrusive_waiter`, `waiter_list<Node>`, `timed_stop_awaiter_base`), move coro pimpl states into `.cpp` units, and reuse `mthread.wait` for 24h Bionic wait caps.
+  - Split `src/mthread/sim/scheduler.cppm` (1,218 LOC) and `src/mthread/sim/manager.cppm` (1,066 LOC); tighten `scripts/check_manager_imports.py` to forbid `sim_detail::` and `friend class sim_manager` in `sim/manager*`.
+  - Deduplicate `manager` submission/admission/shutdown helpers (preserving `v0.5.3` `cancelled > closed` ordering) and evaluate converting `manager/{tracking,shutdown,coro}.cppm` to non-exported internal partitions once Clang/GCC/MSVC install exports are confirmed.
+- **Intentionally Deferred:** splitting `task<T>` vs `detached_task<T>`, changing `try_hold*` from `std::optional` to `result`, changing `worker_pool::run*` to `result<task<R>>`, `stacktrace` `std::span` return, and new `errc` codes (defer to `v0.7.0` `mthread.io` expansion).
+- **Exit Gate:** `test_coro_alloc.cpp` verifies 0 heap allocations on contended non-timed handoffs post-refactor; `test_manager_parity.cpp` and `test_sim_manager_parity.cpp` prove Manual-Equivalence using public APIs only; `compile_fail` covers all new contracts; `Verify.py --full`, all `-DMTHREAD_ENABLE_*=OFF` builds, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`, `RunTidy.py`, and 16/16 CI checks on `main` pass.
+
+### `v0.7.0` — Wave 4: Timing Wheel, Async I/O, Networking, Files, IPC & Processes (`mthread.io`, `mthread.sim.io`)
+- **Depends On:** `v0.4.0`, `v0.6.0`
 - **API Impact:** Additive (new I/O and OS `errc` codes listed above).
 - **Checkpoints:**
-  - `v0.6.0-alpha.1` — `timer_wheel`, `buffer_pool`, `io_driver`, `linux_uring.cpp`, `linux_epoll.cpp`, `mthread.sim.io`, `benchmarks/bench_timers.cpp`
-  - `v0.6.0-alpha.2` — `bsd_kqueue.cpp`, `win_iocp.cpp`, `tcp`, `udp`, `dns`, `signal`
-  - `v0.6.0-beta.1` — `file`, `ipc`, `process`
-  - `v0.6.0-beta.2` — **Manager M5: I/O Runtime**
+  - `v0.7.0-alpha.1` — `timer_wheel`, `buffer_pool`, `io_driver`, `linux_uring.cpp`, `linux_epoll.cpp`, `mthread.sim.io`, `benchmarks/bench_timers.cpp`
+  - `v0.7.0-alpha.2` — `bsd_kqueue.cpp`, `win_iocp.cpp`, `tcp`, `udp`, `dns`, `signal`
+  - `v0.7.0-beta.1` — `file`, `ipc`, `process`
+  - `v0.7.0-beta.2` — **Manager M5: I/O Runtime**
 - **Targets / Deliverables:** `mthread.io:{timer,buffer,driver,tcp,udp,dns,signal,file,ipc,process}` (`MTHREAD_IO_API`) and `mthread.sim.io` (`MTHREAD_SIM_IO_API`), both gated by `MTHREAD_ENABLE_IO=ON`; `mthread.manager:io` (M5, requires `MTHREAD_ENABLE_IO=ON`); `sim_manager` gains `sim_io_driver` support.
 - **Proposed Public API:**
   - `timer_wheel`: `schedule_after(duration, fn)` / `schedule_at(time_point, fn)` returning movable RAII `timer_handle` with `cancel()`.
@@ -454,8 +496,8 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
 - **Constraints:** Runtime fallback from `io_uring` to `epoll` on `ENOSYS`/`EPERM`; all OS headers (`<liburing.h>`, `<sys/epoll.h>`, `<sys/event.h>`, `<winsock2.h>`, `<netdb.h>`, `<signal.h>`) quarantined strictly inside `.cpp` GMFs.
 - **Exit Gate:** `benchmarks/bench_timers.cpp` handles 1M active timers with sub-microsecond insert/cancel; zero ASan use-after-free on in-flight cancellation; identical TCP/UDP/timeout/signal/IPC/process suite passes on Linux (`io_uring` + `epoll`), macOS (`kqueue`), and Windows (`IOCP`) with zero zombie processes or leaked descriptors, plus `mthread.sim.io` fault-injection tests; manager shutdown leaks no descriptors or timers; Manual Parity green for M5.
 
-### `v0.7.0` — Wave 5: Data Parallelism & Task Dependency Graphs (`mthread.par`)
-- **Depends On:** `v0.2.0` *(independent of `v0.4.0`–`v0.6.0`; the manager slice M6 additionally needs `v0.3.0-beta.3`)*
+### `v0.8.0` — Wave 5: Data Parallelism & Task Dependency Graphs (`mthread.par`)
+- **Depends On:** `v0.2.0` *(independent of `v0.4.0`–`v0.7.0`; the manager slice M6 additionally needs `v0.3.0-beta.3`)*
 - **API Impact:** Additive.
 - **Targets / Deliverables:** `mthread.par:{partitioner,algorithms,mdspan,task_graph}` (`MTHREAD_PAR_API`, gated by `MTHREAD_ENABLE_PAR`); `mthread.sync:lock_all` (standalone multi-lock over `guarded<T>` handles with deterministic acquisition order, duplicate rejection, and deadline/`stop_token` variants; prerequisite for M8); `mthread.manager:par` (M6, requires `MTHREAD_ENABLE_PAR=ON`).
 - **Proposed Public API:**
@@ -465,8 +507,8 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - **Manager M6 (proposed):** `manager::for_each` / `reduce` / `transform_reduce` / `scan` / `sort` and `manager::run_graph(task_graph&)` are thin forwards to the `par` functions using `compute()` and `token()`. `par` never imports `mthread.manager`. **By-hand parity:** call `par::*(pool, ...)` with your own pool and token.
 - **Exit Gate:** Near-linear scaling confirmed; dynamic DAGs propagate cancellation and errors cleanly; full `-fno-exceptions` parity verified; `lock_all` stress with opposite-order callers across 2, 3, and 4 locks shows zero deadlock under TSan; Manual Parity green for M6.
 
-### `v0.8.0` — Wave 6: Diagnostics, Fuzzing & Debugger Tooling
-- **Depends On:** `v0.6.0`, `v0.7.0`
+### `v0.9.0` — Wave 6: Diagnostics, Fuzzing & Debugger Tooling
+- **Depends On:** `v0.7.0`, `v0.8.0`
 - **API Impact:** Additive.
 - **Targets / Deliverables:** `mthread.diag:{deadlock,metrics}` (`MTHREAD_DIAG_API`), GDB/LLDB/Natvis debugger scripts, `tests/fuzz/` LibFuzzer targets (including a manager shutdown/admission fuzz target), `.github/workflows/ci-stress-nightly.yml`, `mthread.manager:diag` (M7), and optionally `mthread.manager:state` (M8, decision #20).
 - **Proposed Public API:**
@@ -476,14 +518,14 @@ All signatures below are proposals until implemented and frozen at `v0.9.0-rc.1`
   - **Manager M8 (optional, decision #20):** typed shared-state slots with compile-time directional handles on top of `guarded<T>` and `sync::lock_all`. Not a GA blocker.
 - **Exit Gate:** Debugger scripts dump active tasks/pools cleanly; continuous LibFuzzer targets report zero crashes or hangs; Manual Parity green for M7 (and M8 if shipped).
 
-### `v0.9.0` — Wave 7: Release Candidate — API Freeze, Docs & Packaging
-- **Depends On:** `v0.8.0`
-- **API Impact:** Freeze at `v0.9.0-rc.1` (no breaking changes afterward).
+### `v0.10.0` — Wave 7: Release Candidate — API Freeze, Docs & Packaging
+- **Depends On:** `v0.9.0`
+- **API Impact:** Freeze at `v0.10.0-rc.1` (no breaking changes afterward).
 - **Deliverables:** Public API audit across `mthread` and all dotted sub-modules against the 5 conventions above **and the Manager Design Charter** (**Manager M9**: freeze the shipped manager surface), installable `MthreadConfig.cmake`, `packaging/` (`conanfile.py`, `vcpkg/portfile.cmake`, `mthread.cps.in`), and `docs/` (including a manager cookbook where every recipe is shown next to its by-hand equivalent).
 - **Exit Gate:** Downstream `find_package(Mthread CONFIG REQUIRED)` builds succeed across Linux, macOS, and Windows (static and `BUILD_SHARED_LIBS=ON`); public API frozen for 1.0; every shipped manager capability has a passing by-hand parity test and a cookbook recipe.
 
 ### `v1.0.0` — Wave 8: General Availability & Stability Guarantee
-- **Depends On:** `v0.9.0`
+- **Depends On:** `v0.10.0`
 - **Deliverables:** Final RC bugfixes, signed release artifacts via `.github/workflows/release.yml`, updated `CHANGELOG.md`, `SECURITY.md`, and documented `1.x` SemVer and module-interface compatibility policy (the manager's module interface is covered; any manager capability without by-hand parity is removed or demoted to a post-`1.0` additive `MINOR`).
 - **Exit Gate:** Zero open P0/P1 issues; 100% green matrix across CI sanitizers, GenMC model checks, ARM64/x86-64 stress suites, and deterministic sim sweeps.
 
