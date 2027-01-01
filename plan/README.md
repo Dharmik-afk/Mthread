@@ -22,10 +22,12 @@ flowchart LR
     V030["Wave 1B: v0.3.0\nMemory, Channels, Ergonomics\n& Manager M1-M2"]
     V040["Wave 2: v0.4.0\nSim Core, Fault Injection\n& sim_manager (M3)"]
     V050["Wave 3: v0.5.0–v0.5.3 (Current)\nCoroutines, Async Sync,\nCombinators & Manager M4"]
-    V060["Wave 4: v0.6.0\nTiming Wheel, IO Driver, Net,\nFiles, IPC, Process & Manager M5"]
-    V070["Wave 5: v0.7.0\nData Parallelism, Task Graphs,\nsync::lock_all & Manager M6"]
-    V080["Wave 6: v0.8.0\nDiagnostics, Fuzzing,\nManager M7 & opt. M8"]
-    V090["Wave 7: v0.9.0\nRC: API Freeze, Docs,\nPackaging & Manager M9"]
+    V054["v0.5.4 (Planned Patch)\nBugfixes, Races, UAFs,\nPerf & Dead Exports"]
+    V060["v0.6.0 (Planned)\nClean-Code Refactor,\nMonolith Splits & API Rework"]
+    V070["Wave 4: v0.7.0\nTiming Wheel, IO Driver, Net,\nFiles, IPC, Process & Manager M5"]
+    V080["Wave 5: v0.8.0\nData Parallelism, Task Graphs,\nsync::lock_all & Manager M6"]
+    V090["Wave 6: v0.9.0\nDiagnostics, Fuzzing,\nManager M7 & opt. M8"]
+    V0100["Wave 7: v0.10.0\nRC: API Freeze, Docs,\nPackaging & Manager M9"]
     V100["Wave 8: v1.0.0\nGeneral Availability"]
 
     V011 --> V020
@@ -33,16 +35,17 @@ flowchart LR
     V020 --> V040
     V030 --> V050
     V040 --> V050
-    V040 --> V060
-    V050 --> V060
-    V020 --> V070
-    V060 --> V080
-    V070 --> V080
+    V050 --> V054
+    V054 --> V060
+    V060 --> V070
+    V020 --> V080
+    V070 --> V090
     V080 --> V090
-    V090 --> V100
+    V090 --> V0100
+    V0100 --> V100
 ```
 
-Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` (`mthread.memory` / lock-free channels), and `v0.7.0` (`mthread.par`) depends only on `v0.2.0`.
+Parallelizable tracks: `v0.4.0` (`mthread.sim`) progressed alongside `v0.3.0` (`mthread.memory` / lock-free channels), and `v0.8.0` (`mthread.par`) depends only on `v0.2.0` (with M6 requiring `v0.3.0-beta.3`).
 
 ## Milestone Tracker
 
@@ -59,11 +62,13 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) can progress alongside `v0.3.0` 
 | `v0.5.1` | Wave 3 | Patch: `mthread.coro` dropped-timer wakeups, intrusive `nothrow` `timer_cell_ptr`, waiter unlink UAF fix, rejected-submit drop guard & `manager::stop()` ordering | `v0.5.0` | Completed & CI Verified (16/16 jobs green on `09dac61`) | `v0.5.1` (`c652990`, code `09dac61`) |
 | `v0.5.2` | Wave 3 | Patch: intrusive `async_scope_state` refcounts (TSan), `clang-tidy` optional-access guard, `main`/`dev` workflow with Repository Rulesets & fast `dev` CI presets | `v0.5.1` | Completed & CI Verified (16/16 jobs green on `d087675`) | `v0.5.2` (`873abd9`) |
 | `v0.5.3` | Wave 3 *(Current)* | Patch: `mthread.manager` `stop()`/admission cancellation race fix & M2 cancellation test stabilization | `v0.5.2` | Release Candidate (`main` 16/16 CI gate) | `v0.5.3` |
-| `v0.6.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC, Processes & Manager M5 (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.5.0` | Planned | — |
-| `v0.7.0` | Wave 5 | Data Parallelism, Task Graphs, `sync::lock_all` & Manager M6 (`mthread.par`) | `v0.2.0` *(M6: `v0.3.0-beta.3`)* | Planned | — |
-| `v0.8.0` | Wave 6 | Diagnostics (`deadlock`, `metrics`), Fuzzing, Debugger Tooling, Manager M7 & opt. M8 | `v0.6.0`, `v0.7.0` | Planned | — |
-| `v0.9.0` | Wave 7 | Release Candidate — API & Manager M9 Freeze (`v0.9.0-rc.1`), Docs & Packaging | `v0.8.0` | Planned | — |
-| `v1.0.0` | Wave 8 | General Availability & Stability Guarantee | `v0.9.0` | Planned | — |
+| `v0.5.4` | Wave 3 | Patch: strictly non-breaking bugfixes (deadlocks, lost-error race, UAF-on-OOM, dangling `strand*`, `dropped` thunks, `sim_manager` silent `ok()`/stop-link/overflow, `sharded_counter` bouncing, TLS leaks, dead exports) | `v0.5.3` | Planned | — |
+| `v0.6.0` | Cleanup | Clean-Code Refactor, Monolith Splits (`exec.cpp`, `sync.cpp`, `sim/*`, `coro/*`), Deduplication, Manual-Equivalence for `sim_manager` & Targeted Public API Rework | `v0.5.4` | Planned | — |
+| `v0.7.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC, Processes & Manager M5 (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.6.0` | Planned | — |
+| `v0.8.0` | Wave 5 | Data Parallelism, Task Graphs, `sync::lock_all` & Manager M6 (`mthread.par`) | `v0.2.0` *(M6: `v0.3.0-beta.3`)* | Planned | — |
+| `v0.9.0` | Wave 6 | Diagnostics (`deadlock`, `metrics`), Fuzzing, Debugger Tooling, Manager M7 & opt. M8 | `v0.7.0`, `v0.8.0` | Planned | — |
+| `v0.10.0` | Wave 7 | Release Candidate — API & Manager M9 Freeze (`v0.10.0-rc.1`), Docs & Packaging | `v0.9.0` | Planned | — |
+| `v1.0.0` | Wave 8 | General Availability & Stability Guarantee | `v0.10.0` | Planned | — |
 
 ## Promotion Gates Summary
 
