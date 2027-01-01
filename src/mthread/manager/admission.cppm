@@ -75,17 +75,15 @@ acquire_class_permit(manager_state& state, const std::shared_ptr<limit>& sem, st
         merged.link(caller_tok);
     }
     auto res = sem->hold_in(d, merged.token());
-    if (!res) {
-        // Strict failure precedence: cancelled > closed > timed_out.
-        if (caller_tok.requested() || state.root_stop.stop_requested()) {
-            return fail(errc::cancelled);
-        }
-        const bool still_open = state.counts.with(
-            [](const tracking_counts& c) { return c.phase == lifecycle_phase::open; });
-        if (!still_open || state.close_stop.stop_requested()) {
-            return fail(errc::closed);
-        }
-        return fail(res.error());
+    // Strict failure precedence: cancelled > closed > timed_out. Re-check even when hold_in()
+    // acquired a permit so a concurrent stop()/close()/caller cancel never slips through.
+    if (caller_tok.requested() || state.root_stop.stop_requested()) {
+        return fail(errc::cancelled);
+    }
+    const bool still_open = state.counts.with(
+        [](const tracking_counts& c) { return c.phase == lifecycle_phase::open; });
+    if (!still_open || state.close_stop.stop_requested()) {
+        return fail(errc::closed);
     }
     return res;
 }

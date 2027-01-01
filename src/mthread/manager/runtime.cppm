@@ -74,6 +74,11 @@ class manager {
         if (!permit) {
             return fail(permit.error());
         }
+        // Check root_stop before try_enter_submit() to close the window between
+        // stop_manager() signalling root_stop and transitioning phase to stopping.
+        if (!try_only && (caller_tok.requested() || state_->root_stop.stop_requested())) {
+            return fail(errc::cancelled);
+        }
         if (!state_->try_enter_submit()) {
             // Strict precedence: cancelled > closed.
             if (!try_only && (caller_tok.requested() || state_->root_stop.stop_requested())) {

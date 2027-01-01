@@ -242,11 +242,9 @@ TEST("manager M2 supports blocking pool, topology policy partitioning, and task_
 
     // Cancelling a blocked run(cls, ...) via manager::stop() returns errc::cancelled.
     mthread::event hold2_started;
-    mthread::event hold2_release;
     auto held = mgr.try_run(cls, [&](const mthread::stop_token& tok) {
         hold2_started.set();
-        (void)tok.sleep(mthread::deadline{500ms});
-        hold2_release.set();
+        (void)tok.sleep(mthread::deadline::never());
     });
     REQUIRE(held.has_value());
     EXPECT(hold2_started.await().has_value());
@@ -254,7 +252,7 @@ TEST("manager M2 supports blocking pool, topology policy partitioning, and task_
     std::atomic<mthread::errc> blocked_err{mthread::errc::ok};
     std::thread waiter([&] {
         waiter_ready.set();
-        auto r = mgr.run_in(500ms, cls, [] { return 1; });
+        auto r = mgr.run_in(5s, cls, [] { return 1; });
         if (!r) {
             blocked_err.store(r.error().code(), std::memory_order_release);
         }
