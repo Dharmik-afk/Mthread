@@ -21,8 +21,7 @@ flowchart LR
     V020["Wave 1A: v0.2.0\nSync Ext, Work-Stealing\n& put_in Normalization"]
     V030["Wave 1B: v0.3.0\nMemory, Channels, Ergonomics\n& Manager M1-M2"]
     V040["Wave 2: v0.4.0\nSim Core, Fault Injection\n& sim_manager (M3)"]
-    V050["Wave 3: v0.5.0–v0.5.3 (Current)\nCoroutines, Async Sync,\nCombinators & Manager M4"]
-    V054["v0.5.4 (Planned Patch)\nBugfixes, Races, UAFs,\nPerf & Dead Exports"]
+    V050["Wave 3: v0.5.0–v0.5.4 (Current)\nCoroutines, Async Sync,\nCombinators, Manager M4 & Fixes"]
     V060["v0.6.0 (Planned)\nClean-Code Rewrite,\nMonolith Splits & API Rework"]
     V070["Wave 4: v0.7.0\nTiming Wheel, IO Driver, Net,\nFiles, IPC, Process & Manager M5"]
     V080["Wave 5: v0.8.0\nData Parallelism, Task Graphs,\nsync::lock_all & Manager M6"]
@@ -35,8 +34,7 @@ flowchart LR
     V020 --> V040
     V030 --> V050
     V040 --> V050
-    V050 --> V054
-    V054 --> V060
+    V050 --> V060
     V060 --> V070
     V020 --> V080
     V070 --> V090
@@ -61,8 +59,8 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) progressed alongside `v0.3.0` (`
 | `v0.5.0` | Wave 3 | Coroutines, Structured Scopes, Async Sync, Strands, Combinators, Pre-M4 Fixes, Examples `01`–`08` & Manager M4 (`mthread.coro`) | `v0.3.0`, `v0.4.0` | Completed & CI Verified (16/16 jobs green on `78738c3`) | `v0.5.0` (`78738c3`) |
 | `v0.5.1` | Wave 3 | Patch: `mthread.coro` dropped-timer wakeups, intrusive `nothrow` `timer_cell_ptr`, waiter unlink UAF fix, rejected-submit drop guard & `manager::stop()` ordering | `v0.5.0` | Completed & CI Verified (16/16 jobs green on `09dac61`) | `v0.5.1` (`c652990`, code `09dac61`) |
 | `v0.5.2` | Wave 3 | Patch: intrusive `async_scope_state` refcounts (TSan), `clang-tidy` optional-access guard, `main`/`dev` workflow with Repository Rulesets & fast `dev` CI presets | `v0.5.1` | Completed & CI Verified (16/16 jobs green on `d087675`) | `v0.5.2` (`873abd9`) |
-| `v0.5.3` | Wave 3 *(Current)* | Patch: `mthread.manager` `stop()`/admission cancellation race fix & M2 cancellation test stabilization | `v0.5.2` | Release Candidate (`main` 16/16 CI gate) | `v0.5.3` |
-| `v0.5.4` | Wave 3 | Patch: strictly non-breaking bugfixes (deadlocks, lost-error race, UAF-on-OOM, dangling `strand*`, `dropped` thunks, `sim_manager` silent `ok()`/stop-link/overflow, `sharded_counter` bouncing, TLS leaks, dead exports) | `v0.5.3` | Planned | — |
+| `v0.5.3` | Wave 3 | Patch: `mthread.manager` `stop()`/admission cancellation race fix & M2 cancellation test stabilization | `v0.5.2` | Completed & CI Verified | `v0.5.3` (`00a2c92`) |
+| `v0.5.4` | Wave 3 *(Current)* | Patch: strictly non-breaking bugfixes (deadlocks, lost-error race, UAF-on-OOM, dangling `strand*`, `dropped` thunks, `sim_manager` silent `ok()`/stop-link/overflow, `sharded_counter` bouncing, TLS leaks, dead exports) | `v0.5.3` | Local Verified (Pending PR & CI) | `v0.5.4` |
 | `v0.6.0` | Cleanup | Clean-Code Architecture Rewrite (`schedule_handle`, unified `basic_manager.hpp`, `lock_order.hpp`, `submit_scope`, `cancellable_wait_queue`), Monolith Splits, `result<T>` `try_*`/`run*`, Manual-Equivalence & Gate #9 | `v0.5.4` | Planned | — |
 | `v0.7.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC, Processes & Manager M5 (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.6.0` | Planned | — |
 | `v0.8.0` | Wave 5 | Data Parallelism, Task Graphs, `sync::lock_all` & Manager M6 (`mthread.par`) | `v0.2.0` *(M6: `v0.3.0-beta.3`)* | Planned | — |
