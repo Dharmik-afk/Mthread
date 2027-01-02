@@ -11,9 +11,6 @@ module;
 #elif defined(__linux__)
 #include <pthread.h>
 #include <sched.h>
-#if defined(MTHREAD_HAS_LIBNUMA) && MTHREAD_HAS_LIBNUMA
-#include <numa.h>
-#endif
 #endif
 
 module mthread.os;
@@ -65,43 +62,26 @@ bool set_current_thread_affinity(std::size_t worker_index, std::size_t core_offs
         target -= count;
     }
     return false;
-#elif defined(__ANDROID__)
-    // Bionic lacks pthread_setaffinity_np; use sched_setaffinity(gettid(), ...).
+#elif defined(__ANDROID__) || defined(__linux__)
+    // Android Bionic lacks pthread_setaffinity_np; use sched_setaffinity(gettid(), ...).
     // Treat EPERM/EINVAL from cgroups, SELinux, or big.LITTLE hotplug as best-effort degradation.
+    auto get_mask = [](cpu_set_t& mask) noexcept {
+#if defined(__ANDROID__)
+        return sched_getaffinity(gettid(), sizeof(mask), &mask) == 0;
+#else
+        return pthread_getaffinity_np(pthread_self(), sizeof(mask), &mask) == 0;
+#endif
+    };
+    auto set_mask = [](const cpu_set_t& mask) noexcept {
+#if defined(__ANDROID__)
+        return sched_setaffinity(gettid(), sizeof(mask), &mask) == 0;
+#else
+        return pthread_setaffinity_np(pthread_self(), sizeof(mask), &mask) == 0;
+#endif
+    };
     cpu_set_t allowed{};
     CPU_ZERO(&allowed);
-    const pid_t tid = gettid();
-    if (sched_getaffinity(tid, sizeof(allowed), &allowed) != 0) {
-        return false;
-    }
-    const int allowed_count = CPU_COUNT(&allowed);
-    if (allowed_count <= 0) {
-        return false;
-    }
-    const std::size_t pick = compute_affinity_cpu_index(worker_index, core_offset, core_count,
-                                                        static_cast<std::size_t>(allowed_count));
-    std::size_t seen = 0;
-    int chosen_cpu = -1;
-    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
-        if (CPU_ISSET(cpu, &allowed)) {
-            if (seen == pick) {
-                chosen_cpu = cpu;
-                break;
-            }
-            ++seen;
-        }
-    }
-    if (chosen_cpu < 0) {
-        return false;
-    }
-    cpu_set_t target{};
-    CPU_ZERO(&target);
-    CPU_SET(chosen_cpu, &target);
-    return sched_setaffinity(tid, sizeof(target), &target) == 0;
-#elif defined(__linux__)
-    cpu_set_t allowed{};
-    CPU_ZERO(&allowed);
-    if (pthread_getaffinity_np(pthread_self(), sizeof(allowed), &allowed) != 0) {
+    if (!get_mask(allowed)) {
         return false;
     }
     const int allowed_count = CPU_COUNT(&allowed);
@@ -142,7 +122,7 @@ bool set_current_thread_affinity(std::size_t worker_index, std::size_t core_offs
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
-    return pthread_setaffinity_np(pthread_self(), sizeof(target), &target) == 0;
+    return set_mask(target);
 #else
     (void)worker_index;
     (void)core_offset;

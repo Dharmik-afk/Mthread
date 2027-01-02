@@ -10,79 +10,82 @@ namespace mthread::memory {
 namespace {
 
 inline constexpr std::size_t k_hp_min_threshold = 32;
-
-std::atomic<std::uint64_t> g_next_hp_domain_id{1};
-
-struct hp_retire_node {
-    void* guarded_ptr{nullptr};
-    void* ptr{nullptr};
-    void (*deleter)(void*) noexcept {nullptr};
-    hp_retire_node* next{nullptr};
-};
+inline constexpr std::size_t k_hp_inline_scan_cap = 64;
 
 } // namespace
 
 struct alignas(cache_line_size) hp_slot {
     std::atomic<void*> ptr{nullptr};
     bool in_use{false};
+    hp_slot* next{nullptr};
 };
 
 struct hazard_state {
-    std::uint64_t domain_id;
-    std::mutex slots_mtx;
-    std::vector<std::unique_ptr<hp_slot>> slots;
-    std::mutex retired_mtx;
+    alignas(cache_line_size) std::atomic<std::size_t> refs{1};
+    alignas(cache_line_size) std::mutex slots_mtx;
+    hp_slot* slots_head{nullptr};
+    std::size_t slot_count{0};
+    alignas(cache_line_size) std::mutex retired_mtx;
     hp_retire_node* retired_head{nullptr};
     std::size_t retired_count{0};
 
-    hazard_state() noexcept
-        : domain_id(g_next_hp_domain_id.fetch_add(1, std::memory_order_relaxed)) {}
+    hazard_state() noexcept = default;
 
     ~hazard_state() noexcept {
         drain_list(retired_head);
         retired_head = nullptr;
         retired_count = 0;
+        hp_slot* slot = slots_head;
+        slots_head = nullptr;
+        while (slot != nullptr) {
+            hp_slot* next = slot->next;
+            delete slot;
+            slot = next;
+        }
     }
 
     hazard_state(const hazard_state&) = delete;
     hazard_state& operator=(const hazard_state&) = delete;
 
+    static void retain(hazard_state* st) noexcept {
+        st->refs.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static void release(hazard_state* st) noexcept {
+        if (st->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete st;
+        }
+    }
+
     static void drain_list(hp_retire_node* head) noexcept {
         while (head != nullptr) {
             hp_retire_node* next = head->next;
-            if (head->deleter != nullptr) {
-                head->deleter(head->ptr);
+            // Node callback deletes the concrete derived node to avoid non-virtual base delete UB.
+            if (head->run != nullptr) {
+                head->run(head);
             }
-            delete head;
             head = next;
         }
     }
 
     [[nodiscard]] hp_slot* acquire_slot() noexcept {
         std::scoped_lock lk(slots_mtx);
-        for (auto& slot : slots) {
-            if (slot && !slot->in_use) {
+        for (hp_slot* slot = slots_head; slot != nullptr; slot = slot->next) {
+            if (!slot->in_use) {
                 slot->in_use = true;
                 slot->ptr.store(nullptr, std::memory_order_release);
-                return slot.get();
+                return slot;
             }
         }
-        auto slot = std::unique_ptr<hp_slot>(new (std::nothrow) hp_slot{});
-        if (!slot) {
+        auto* slot = new (std::nothrow) hp_slot{};
+        if (slot == nullptr) {
             return nullptr;
         }
         slot->in_use = true;
-        hp_slot* raw = slot.get();
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            slots.push_back(std::move(slot));
-        } catch (...) {
-            return nullptr;
-        }
-#else
-        slots.push_back(std::move(slot));
-#endif
-        return raw;
+        slot->next = slots_head;
+        slots_head = slot;
+        ++slot_count;
+        return slot;
     }
 
     void release_slot(hp_slot* slot) noexcept {
@@ -96,43 +99,34 @@ struct hazard_state {
 
     [[nodiscard]] std::size_t slot_threshold() noexcept {
         std::scoped_lock lk(slots_mtx);
-        return std::max<std::size_t>(k_hp_min_threshold, slots.size() * 2);
+        return std::max<std::size_t>(k_hp_min_threshold, slot_count * 2);
     }
 
     void scan_and_reclaim() noexcept {
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        std::vector<void*> protected_ptrs;
+        std::array<void*, k_hp_inline_scan_cap> inline_buf{};
+        std::unique_ptr<void*[]> heap_buf;
+        void** protected_data = inline_buf.data();
+        std::size_t protected_count = 0;
+
         {
             std::scoped_lock lk(slots_mtx);
-#if !MTHREAD_NO_EXCEPTIONS
-            try {
-                protected_ptrs.reserve(slots.size());
-                for (const auto& slot : slots) {
-                    if (!slot) {
-                        continue;
-                    }
-                    void* p = slot->ptr.load(std::memory_order_acquire);
-                    if (p != nullptr) {
-                        protected_ptrs.push_back(p);
-                    }
+            if (slot_count > k_hp_inline_scan_cap) {
+                heap_buf.reset(new (std::nothrow) void*[slot_count]);
+                if (!heap_buf) {
+                    return;
                 }
-            } catch (...) {
-                return;
+                protected_data = heap_buf.get();
             }
-#else
-            protected_ptrs.reserve(slots.size());
-            for (const auto& slot : slots) {
-                if (!slot) {
-                    continue;
-                }
+            for (const hp_slot* slot = slots_head; slot != nullptr; slot = slot->next) {
                 void* p = slot->ptr.load(std::memory_order_acquire);
                 if (p != nullptr) {
-                    protected_ptrs.push_back(p);
+                    protected_data[protected_count++] = p;
                 }
             }
-#endif
         }
-        std::ranges::sort(protected_ptrs);
+        std::span<void*> protected_span{protected_data, protected_count};
+        std::ranges::sort(protected_span);
 
         hp_retire_node* to_delete = nullptr;
         {
@@ -142,7 +136,7 @@ struct hazard_state {
             hp_retire_node* node = std::exchange(retired_head, nullptr);
             while (node != nullptr) {
                 hp_retire_node* next = node->next;
-                if (std::ranges::binary_search(protected_ptrs, node->guarded_ptr)) {
+                if (std::ranges::binary_search(protected_span, node->guarded_ptr)) {
                     node->next = keep_head;
                     keep_head = node;
                     ++keep_count;
@@ -161,6 +155,18 @@ struct hazard_state {
     }
 };
 
+void retain_hp_state(hazard_state* state) noexcept {
+    if (state != nullptr) {
+        hazard_state::retain(state);
+    }
+}
+
+void release_hp_state(hazard_state* state) noexcept {
+    if (state != nullptr) {
+        hazard_state::release(state);
+    }
+}
+
 hp_slot* acquire_hp_slot(hazard_state& state) noexcept {
     return state.acquire_slot();
 }
@@ -171,46 +177,25 @@ void store_hp_slot_and_fence(hp_slot* slot, void* ptr) noexcept {
     std::atomic_thread_fence(std::memory_order_seq_cst);
 }
 
-void release_hp_slot(const std::shared_ptr<hazard_state>& state, hp_slot* slot) noexcept {
-    if (state && slot != nullptr) {
-        state->release_slot(slot);
-    }
+void release_hp_slot(hazard_state& state, hp_slot* slot) noexcept {
+    state.release_slot(slot);
 }
 
-void retire_hp_node(hazard_state& state, void* guarded_ptr, void* node_ptr,
-                    void (*deleter)(void*) noexcept) noexcept {
-    auto* node = new (std::nothrow) hp_retire_node{
-        .guarded_ptr = guarded_ptr,
-        .ptr = node_ptr,
-        .deleter = deleter,
-        .next = nullptr,
-    };
-    if (node == nullptr) {
-        MTHREAD_REQUIRE(false);
-        return;
-    }
-
-    bool should_scan = false;
+void enqueue_hp_node(hazard_state& state, hp_retire_node* node) noexcept {
+    MTHREAD_REQUIRE(node != nullptr);
+    std::size_t count = 0;
     {
         std::scoped_lock rlk(state.retired_mtx);
         node->next = state.retired_head;
         state.retired_head = node;
-        ++state.retired_count;
-        should_scan = state.retired_count >= k_hp_min_threshold;
+        count = ++state.retired_count;
     }
-    if (should_scan) {
-        std::size_t count = 0;
-        {
-            std::scoped_lock rlk(state.retired_mtx);
-            count = state.retired_count;
-        }
-        if (count >= state.slot_threshold()) {
-            state.scan_and_reclaim();
-        }
+    if (count >= k_hp_min_threshold && count >= state.slot_threshold()) {
+        state.scan_and_reclaim();
     }
 }
 
-void reclaim_hp_nodes(hazard_state& state) noexcept {
+void scan_hp_state(hazard_state& state) noexcept {
     state.scan_and_reclaim();
 }
 
@@ -218,19 +203,19 @@ void reclaim_hp_nodes(hazard_state& state) noexcept {
 
 namespace mthread {
 
-hazard_domain::hazard_domain() : state_(std::make_shared<memory::hazard_state>()) {}
+hazard_domain::hazard_domain() : state_(new memory::hazard_state()) {}
 
 result<hazard_domain> hazard_domain::create() {
-    auto st = std::shared_ptr<memory::hazard_state>(new (std::nothrow) memory::hazard_state());
-    if (!st) {
+    auto* st = new (std::nothrow) memory::hazard_state();
+    if (st == nullptr) {
         return fail(errc::resource_exhausted);
     }
-    return ok(hazard_domain{std::move(st)});
+    return ok(hazard_domain{st});
 }
 
 void hazard_domain::reclaim() noexcept {
     MTHREAD_REQUIRE(state_ != nullptr);
-    memory::reclaim_hp_nodes(*state_);
+    state_->scan_and_reclaim();
 }
 
 } // namespace mthread

@@ -91,6 +91,11 @@ public:
                 std::is_nothrow_invocable_r_v<R, std::decay_t<Fn>&, Args...>
     explicit(false) unique_fn(Fn&& fn) {
         using decayed = std::decay_t<Fn>;
+        if constexpr (std::is_pointer_v<decayed> || std::is_member_pointer_v<decayed>) {
+            if (fn == nullptr) {
+                return;
+            }
+        }
         if constexpr (fits_inline<decayed>) {
             std::construct_at(reinterpret_cast<decayed*>(storage_), std::forward<Fn>(fn));
             ops_ = &inline_vtable<decayed>::table;
@@ -114,10 +119,18 @@ public:
 
     inline unique_fn& operator=(unique_fn&& other) noexcept {
         if (this != &other) {
-            reset();
+            const ops* doomed_ops = std::exchange(ops_, nullptr);
+            alignas(inline_align) std::byte doomed_storage[inline_capacity];
+            if (doomed_ops != nullptr) {
+                doomed_ops->move_to(doomed_storage, storage_);
+            }
             ops_ = std::exchange(other.ops_, nullptr);
             if (ops_ != nullptr) {
                 ops_->move_to(storage_, other.storage_);
+            }
+            if (doomed_ops != nullptr) {
+                // Destroy previous callable after moving `other` in (safe if old payload owns it).
+                doomed_ops->destroy(doomed_storage);
             }
         }
         return *this;
@@ -130,8 +143,10 @@ public:
 
     inline void reset() noexcept {
         if (ops_ != nullptr) {
-            ops_->destroy(storage_);
-            ops_ = nullptr;
+            const ops* doomed_ops = std::exchange(ops_, nullptr);
+            alignas(inline_align) std::byte doomed_storage[inline_capacity];
+            doomed_ops->move_to(doomed_storage, storage_);
+            doomed_ops->destroy(doomed_storage);
         }
     }
 

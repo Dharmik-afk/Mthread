@@ -16,6 +16,7 @@ MTHREAD_SYNC_API void oneshot_close(oneshot_sync_state& state) noexcept;
 [[nodiscard]] MTHREAD_SYNC_API result<void>
 oneshot_try_begin_put(oneshot_sync_state& state) noexcept;
 MTHREAD_SYNC_API void oneshot_commit_put(oneshot_sync_state& state) noexcept;
+MTHREAD_SYNC_API void oneshot_abort_put(oneshot_sync_state& state) noexcept;
 [[nodiscard]] MTHREAD_SYNC_API result<void>
 oneshot_try_begin_take(oneshot_sync_state& state) noexcept;
 [[nodiscard]] MTHREAD_SYNC_API result<void> oneshot_wait_take(oneshot_sync_state& state, deadline d,
@@ -96,7 +97,16 @@ public:
         if (!r) {
             return r;
         }
+#if !MTHREAD_NO_EXCEPTIONS
+        try {
+            storage_->value.emplace(std::move(value));
+        } catch (...) {
+            sync::oneshot_abort_put(*storage_->sync_state);
+            throw;
+        }
+#else
         storage_->value.emplace(std::move(value));
+#endif
         sync::oneshot_commit_put(*storage_->sync_state);
         return ok();
     }
@@ -109,7 +119,16 @@ public:
         if (!r) {
             return r;
         }
+#if !MTHREAD_NO_EXCEPTIONS
+        try {
+            storage_->value.emplace(value);
+        } catch (...) {
+            sync::oneshot_abort_put(*storage_->sync_state);
+            throw;
+        }
+#else
         storage_->value.emplace(value);
+#endif
         sync::oneshot_commit_put(*storage_->sync_state);
         return ok();
     }

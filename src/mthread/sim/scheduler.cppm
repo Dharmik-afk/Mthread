@@ -118,7 +118,13 @@ public:
             return duration{static_cast<duration::rep>(next_u64())};
         }
         const std::uint64_t mod = span + 1U;
-        return duration{static_cast<duration::rep>(lo_rep + (next_u64() % mod))};
+        // Rejection sampling eliminates modulo bias while preserving deterministic replay.
+        const std::uint64_t threshold = (0ULL - mod) % mod;
+        std::uint64_t r = 0;
+        do {
+            r = next_u64();
+        } while (r < threshold);
+        return duration{static_cast<duration::rep>(lo_rep + (r % mod))};
     }
 
 private:
@@ -312,8 +318,19 @@ struct sim_entry {
     priority prio{priority::normal};
     duration interval{duration::zero()};
     bool is_repeating{false};
+    std::uint64_t task_id{0};
+    bool is_internal_thunk{false};
     std::shared_ptr<sim_task_shared_base> task{};
     fn::unique_fn<bool() noexcept> run_once{};
+};
+
+struct timer_min_heap_cmp {
+    [[nodiscard]] constexpr bool operator()(const sim_entry& a, const sim_entry& b) const noexcept {
+        if (a.due_at != b.due_at) {
+            return a.due_at > b.due_at;
+        }
+        return a.seq > b.seq;
+    }
 };
 
 struct sim_scheduler_state {
@@ -327,13 +344,49 @@ struct sim_scheduler_state {
     fault_policy faults{};
     bool trace_enabled{true};
     std::size_t max_trace_events{0};
-    std::uint64_t next_seq{1};
+    std::uint64_t next_entry_seq{1};
+    std::uint64_t next_trace_seq{1};
     std::uint64_t next_task_id{1};
     std::uint64_t current_task_id{0};
+    std::size_t pending_non_repeating{0};
+    std::size_t repeating{0};
+    std::array<bool, 3> bucket_dirty{};
     sim_phase phase{sim_phase::open};
     std::array<std::vector<sim_entry>, 3> ready{};
     std::vector<sim_entry> timers{};
     std::vector<sim_trace_event> trace{};
+
+    inline void note_added(const sim_entry& e) noexcept {
+        if (e.is_repeating) {
+            ++repeating;
+        } else {
+            ++pending_non_repeating;
+        }
+    }
+
+    inline void note_removed(const sim_entry& e) noexcept {
+        if (e.is_repeating) {
+            if (repeating > 0) {
+                --repeating;
+            }
+        } else if (pending_non_repeating > 0) {
+            --pending_non_repeating;
+        }
+    }
+
+    inline void push_ready(sim_entry&& e) {
+        const auto idx = static_cast<std::size_t>(e.prio);
+        auto& bucket = ready[idx];
+        if (!bucket.empty() && bucket.back().seq > e.seq) {
+            bucket_dirty[idx] = true;
+        }
+        bucket.push_back(std::move(e));
+    }
+
+    inline void push_timer(sim_entry&& e) {
+        timers.push_back(std::move(e));
+        std::ranges::push_heap(timers, timer_min_heap_cmp{});
+    }
 
     inline void record(sim_trace_kind kind, std::uint64_t task_id = 0, error err = {}) {
         if (!trace_enabled) {
@@ -343,7 +396,7 @@ struct sim_scheduler_state {
             return;
         }
         trace.push_back(sim_trace_event{
-            .seq = next_seq++,
+            .seq = next_trace_seq++,
             .when = clk.now(),
             .task_id = task_id,
             .kind = kind,
@@ -374,20 +427,19 @@ struct sim_scheduler_state {
 
     inline void promote_due_timers() {
         const auto now = clk.now();
-        std::size_t idx = 0;
-        while (idx < timers.size()) {
-            if (timers[idx].due_at <= now) {
-                sim_entry e = std::move(timers[idx]);
-                timers.erase(timers.begin() + static_cast<std::ptrdiff_t>(idx));
-                auto& bucket = ready[static_cast<std::size_t>(e.prio)];
-                bucket.push_back(std::move(e));
-            } else {
-                ++idx;
-            }
+        while (!timers.empty() && timers.front().due_at <= now) {
+            std::ranges::pop_heap(timers, timer_min_heap_cmp{});
+            sim_entry e = std::move(timers.back());
+            timers.pop_back();
+            push_ready(std::move(e));
         }
-        for (auto& bucket : ready) {
-            std::ranges::stable_sort(
-                bucket, [](const sim_entry& a, const sim_entry& b) { return a.seq < b.seq; });
+        for (std::size_t idx = 0; idx < ready.size(); ++idx) {
+            if (bucket_dirty[idx]) {
+                std::ranges::stable_sort(ready[idx], [](const sim_entry& a, const sim_entry& b) {
+                    return a.seq < b.seq;
+                });
+                bucket_dirty[idx] = false;
+            }
         }
     }
 
@@ -399,72 +451,42 @@ struct sim_scheduler_state {
         if (timers.empty()) {
             return std::nullopt;
         }
-        time_point best = timers.front().due_at;
-        for (std::size_t i = 1; i < timers.size(); ++i) {
-            if (timers[i].due_at < best) {
-                best = timers[i].due_at;
-            }
-        }
-        return best;
+        return timers.front().due_at;
     }
 
     [[nodiscard]] inline std::size_t pending_non_repeating_count() const noexcept {
-        std::size_t count = 0;
-        for (const auto& bucket : ready) {
-            for (const auto& e : bucket) {
-                if (!e.is_repeating) {
-                    ++count;
-                }
-            }
-        }
-        for (const auto& e : timers) {
-            if (!e.is_repeating) {
-                ++count;
-            }
-        }
-        return count;
+        return pending_non_repeating;
     }
 
-    [[nodiscard]] inline std::size_t repeating_count() const noexcept {
-        std::size_t count = 0;
-        for (const auto& bucket : ready) {
-            for (const auto& e : bucket) {
-                if (e.is_repeating) {
-                    ++count;
-                }
-            }
-        }
-        for (const auto& e : timers) {
-            if (e.is_repeating) {
-                ++count;
-            }
-        }
-        return count;
-    }
+    [[nodiscard]] inline std::size_t repeating_count() const noexcept { return repeating; }
 
     inline void enqueue(priority prio, time_point base_when, duration interval, bool is_repeating,
                         std::shared_ptr<sim_task_shared_base> task,
-                        fn::unique_fn<bool() noexcept> run_once) {
+                        fn::unique_fn<bool() noexcept> run_once, std::uint64_t explicit_id = 0,
+                        bool is_internal_thunk = false) {
         const auto delay = sample_fault_delay();
         const time_point now = clk.now();
         const time_point clamped_base = (base_when > now) ? base_when : now;
         const time_point due = (delay > duration::zero())
                                    ? time::saturating_deadline(clamped_base, delay)
                                    : clamped_base;
-        const std::uint64_t tid = task->id;
+        const std::uint64_t tid = task ? task->id : explicit_id;
         sim_entry entry{
-            .seq = next_seq++,
+            .seq = next_entry_seq++,
             .due_at = due,
             .prio = prio,
             .interval = interval,
             .is_repeating = is_repeating,
+            .task_id = tid,
+            .is_internal_thunk = is_internal_thunk,
             .task = std::move(task),
             .run_once = std::move(run_once),
         };
+        note_added(entry);
         if (due <= now) {
-            ready[static_cast<std::size_t>(prio)].push_back(std::move(entry));
+            push_ready(std::move(entry));
         } else {
-            timers.push_back(std::move(entry));
+            push_timer(std::move(entry));
         }
         record(sim_trace_kind::scheduled, tid);
     }
@@ -496,6 +518,7 @@ struct sim_scheduler_state {
             const std::size_t pick = rng.next_index(window);
             out = std::move(bucket[pick]);
             bucket.erase(bucket.begin() + static_cast<std::ptrdiff_t>(pick));
+            note_removed(out);
             return true;
         }
         return false;
@@ -506,19 +529,26 @@ struct sim_scheduler_state {
         local_ready.swap(ready);
         std::vector<sim_entry> local_timers;
         local_timers.swap(timers);
+        pending_non_repeating = 0;
+        repeating = 0;
+        bucket_dirty = {};
 
         for (auto& bucket : local_ready) {
             for (auto& e : bucket) {
-                e.task->request_cancel();
-                e.task->finish_cancelled();
-                record_nothrow(sim_trace_kind::cancelled, e.task->id, error{errc::cancelled});
+                if (e.task) {
+                    e.task->request_cancel();
+                    e.task->finish_cancelled();
+                }
+                record_nothrow(sim_trace_kind::cancelled, e.task_id, error{errc::cancelled});
                 e.run_once = {};
             }
         }
         for (auto& e : local_timers) {
-            e.task->request_cancel();
-            e.task->finish_cancelled();
-            record_nothrow(sim_trace_kind::cancelled, e.task->id, error{errc::cancelled});
+            if (e.task) {
+                e.task->request_cancel();
+                e.task->finish_cancelled();
+            }
+            record_nothrow(sim_trace_kind::cancelled, e.task_id, error{errc::cancelled});
             e.run_once = {};
         }
     }
@@ -529,9 +559,12 @@ struct sim_scheduler_state {
             for (std::size_t i = 0; i < vec.size(); ++i) {
                 if (vec[i].is_repeating) {
                     auto doomed = std::move(vec[i]);
-                    doomed.task->request_cancel();
-                    doomed.task->finish_cancelled();
-                    record_nothrow(sim_trace_kind::cancelled, doomed.task->id,
+                    note_removed(doomed);
+                    if (doomed.task) {
+                        doomed.task->request_cancel();
+                        doomed.task->finish_cancelled();
+                    }
+                    record_nothrow(sim_trace_kind::cancelled, doomed.task_id,
                                    error{errc::cancelled});
                     doomed.run_once = {};
                 } else {
@@ -549,6 +582,7 @@ struct sim_scheduler_state {
             compact(bucket);
         }
         compact(timers);
+        std::ranges::make_heap(timers, timer_min_heap_cmp{});
     }
 
     inline bool step_one(bool allow_clock_jump) {
@@ -556,10 +590,14 @@ struct sim_scheduler_state {
         if (!pop_next(entry, allow_clock_jump)) {
             return false;
         }
-        const std::uint64_t tid = entry.task->id;
-        if (entry.task->cancel_requested || entry.task->stop_src.stop_requested() ||
-            phase == sim_phase::closed || (entry.is_repeating && phase == sim_phase::closing)) {
-            entry.task->finish_cancelled();
+        const std::uint64_t tid = entry.task_id;
+        const bool cancelled =
+            entry.task && (entry.task->cancel_requested || entry.task->stop_src.stop_requested());
+        if (cancelled || phase == sim_phase::closed ||
+            (entry.is_repeating && phase == sim_phase::closing)) {
+            if (entry.task) {
+                entry.task->finish_cancelled();
+            }
             record(sim_trace_kind::cancelled, tid, error{errc::cancelled});
             entry.run_once = {};
             return true;
@@ -569,55 +607,69 @@ struct sim_scheduler_state {
             record(sim_trace_kind::fault_dropped, tid, error{errc::cancelled});
             if (entry.is_repeating && phase == sim_phase::open) {
                 const time_point next_due = time::saturating_deadline(clk.now(), entry.interval);
-                entry.seq = next_seq++;
+                entry.seq = next_entry_seq++;
                 entry.due_at = next_due;
-                timers.push_back(std::move(entry));
+                note_added(entry);
+                push_timer(std::move(entry));
             } else {
-                entry.task->finish_cancelled();
+                if (entry.task) {
+                    entry.task->finish_cancelled();
+                }
                 entry.run_once = {};
             }
             return true;
         }
 
-        if (faults.error_rate_ppm > 0 &&
+        // Do not inject synthetic errors into internal coroutine resumption thunks (would
+        // masquerade as errc::cancelled via drop_armed instead of delivering injected_error).
+        if (!entry.is_internal_thunk && faults.error_rate_ppm > 0 &&
             rng.next_index(max_fault_rate_ppm) < faults.error_rate_ppm) {
             const error e{faults.injected_error};
             record(sim_trace_kind::fault_injected, tid, e);
-            entry.task->finish_error(e);
+            if (entry.task) {
+                entry.task->finish_error(e);
+            }
             entry.run_once = {};
             return true;
         }
 
         const std::uint64_t prev_id = current_task_id;
         current_task_id = tid;
-        entry.task->state = task_state::running;
+        if (entry.task) {
+            entry.task->state = task_state::running;
+        }
         record(sim_trace_kind::started, tid);
         const bool reschedule = entry.run_once();
         current_task_id = prev_id;
 
-        if (entry.is_repeating && reschedule && phase == sim_phase::open &&
+        if (entry.is_repeating && reschedule && phase == sim_phase::open && entry.task &&
             !entry.task->cancel_requested && !entry.task->stop_src.stop_requested()) {
             entry.task->state = task_state::pending;
             const time_point next_due = time::saturating_deadline(clk.now(), entry.interval);
-            entry.seq = next_seq++;
+            entry.seq = next_entry_seq++;
             entry.due_at = next_due;
+            note_added(entry);
             if (next_due <= clk.now()) {
-                ready[static_cast<std::size_t>(entry.prio)].push_back(std::move(entry));
+                push_ready(std::move(entry));
             } else {
-                timers.push_back(std::move(entry));
+                push_timer(std::move(entry));
             }
             return true;
         }
 
-        if (entry.is_repeating && !is_final(entry.task->state)) {
-            entry.task->finish_cancelled();
-        }
-        if (entry.task->state == task_state::completed) {
+        if (entry.task) {
+            if (entry.is_repeating && !is_final(entry.task->state)) {
+                entry.task->finish_cancelled();
+            }
+            if (entry.task->state == task_state::completed) {
+                record(sim_trace_kind::completed, tid);
+            } else if (entry.task->state == task_state::cancelled) {
+                record(sim_trace_kind::cancelled, tid, entry.task->err);
+            } else if (entry.task->state == task_state::failed) {
+                record(sim_trace_kind::failed, tid, entry.task->err);
+            }
+        } else {
             record(sim_trace_kind::completed, tid);
-        } else if (entry.task->state == task_state::cancelled) {
-            record(sim_trace_kind::cancelled, tid, entry.task->err);
-        } else if (entry.task->state == task_state::failed) {
-            record(sim_trace_kind::failed, tid, entry.task->err);
         }
         entry.run_once = {};
         return true;
@@ -646,6 +698,7 @@ struct sim_scheduler_state {
         if (current_task_id != 0) {
             phase = sim_phase::closed;
             record_nothrow(sim_trace_kind::shutdown_stop);
+            cancel_all_entries();
             return ok();
         }
         if (phase == sim_phase::closed) {
@@ -724,7 +777,8 @@ struct sim_coro_drop_thunk {
                 task_sh->finish_void();
                 return false;
             }};
-        sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once));
+        sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once), 0,
+                         true);
         task_sh->drop_armed = true;
         return ok();
     } catch (...) {
@@ -740,7 +794,7 @@ struct sim_coro_drop_thunk {
             task_sh->finish_void();
             return false;
         }};
-    sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once));
+    sched_st.enqueue(prio, when, duration::zero(), false, task_sh, std::move(run_once), 0, true);
     task_sh->drop_armed = true;
     return ok();
 #endif
@@ -804,6 +858,7 @@ public:
     }
 
     [[nodiscard]] static inline sim_task failed(error err) {
+        MTHREAD_REQUIRE(err.is_error());
         auto shared = std::make_shared<sim_detail::sim_task_shared<T>>();
         shared->finish_error(err);
         return sim_task{std::move(shared), {}};
@@ -868,11 +923,15 @@ class sim_scheduler {
     explicit inline sim_scheduler(std::shared_ptr<sim_detail::sim_scheduler_state> state) noexcept
         : state_(std::move(state)) {}
 
+    [[nodiscard]] static inline sim_scheduler_options
+    validate_options(sim_scheduler_options opts) noexcept {
+        MTHREAD_REQUIRE(validate_fault_policy(opts.faults).has_value());
+        return opts;
+    }
+
 public:
     explicit inline sim_scheduler(std::uint64_t seed, sim_scheduler_options opts = {})
-        : state_(std::make_shared<sim_detail::sim_scheduler_state>(seed, opts)) {
-        MTHREAD_REQUIRE(validate_fault_policy(opts.faults).has_value());
-    }
+        : state_(std::make_shared<sim_detail::sim_scheduler_state>(seed, validate_options(opts))) {}
 
     inline ~sim_scheduler() noexcept {
         if (state_) {
@@ -1032,17 +1091,38 @@ public:
         if (state_->phase != sim_detail::sim_phase::open) {
             return fail(errc::closed);
         }
-        auto shared = std::make_shared<sim_detail::sim_task_shared<void>>();
-        shared->id = state_->next_task_id++;
+        const std::uint64_t tid = state_->next_task_id++;
         auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
         auto bound_args = std::make_tuple(std::forward<Args>(args)...);
-        fn::unique_fn<bool() noexcept> run_once{
-            [shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
-                sim_detail::execute_sim_task<void>(shared, f, a);
-                return false;
-            }};
-        state_->enqueue(prio, state_->clk.now(), duration::zero(), false, shared,
-                        std::move(run_once));
+        fn::unique_fn<bool() noexcept> run_once{[f = std::move(bound_fn),
+                                                 a = std::move(bound_args)]() mutable noexcept {
+#if !MTHREAD_NO_EXCEPTIONS
+            try {
+#endif
+                if constexpr (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>) {
+                    std::apply(
+                        [&](auto&&... xs) {
+                            std::invoke(std::move(f), stop_token{},
+                                        std::forward<decltype(xs)>(xs)...);
+                        },
+                        std::move(a));
+                } else {
+                    std::apply(
+                        [&](auto&&... xs) {
+                            std::invoke(std::move(f), std::forward<decltype(xs)>(xs)...);
+                        },
+                        std::move(a));
+                }
+#if !MTHREAD_NO_EXCEPTIONS
+                // NOLINTNEXTLINE(bugprone-empty-catch) -- fire-and-forget post() must stay noexcept
+            } catch (...) {
+                // Fire-and-forget post cannot propagate exceptions.
+            }
+#endif
+            return false;
+        }};
+        state_->enqueue(prio, state_->clk.now(), duration::zero(), false, nullptr,
+                        std::move(run_once), tid);
         return ok();
     }
 
@@ -1056,16 +1136,37 @@ public:
         if (state_->phase != sim_detail::sim_phase::open) {
             return fail(errc::closed);
         }
-        auto shared = std::make_shared<sim_detail::sim_task_shared<void>>();
-        shared->id = state_->next_task_id++;
+        const std::uint64_t tid = state_->next_task_id++;
         auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
         auto bound_args = std::make_tuple(std::forward<Args>(args)...);
-        fn::unique_fn<bool() noexcept> run_once{
-            [shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
-                sim_detail::execute_sim_task<void>(shared, f, a);
-                return false;
-            }};
-        state_->enqueue(prio, when, duration::zero(), false, shared, std::move(run_once));
+        fn::unique_fn<bool() noexcept> run_once{[f = std::move(bound_fn),
+                                                 a = std::move(bound_args)]() mutable noexcept {
+#if !MTHREAD_NO_EXCEPTIONS
+            try {
+#endif
+                if constexpr (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>) {
+                    std::apply(
+                        [&](auto&&... xs) {
+                            std::invoke(std::move(f), stop_token{},
+                                        std::forward<decltype(xs)>(xs)...);
+                        },
+                        std::move(a));
+                } else {
+                    std::apply(
+                        [&](auto&&... xs) {
+                            std::invoke(std::move(f), std::forward<decltype(xs)>(xs)...);
+                        },
+                        std::move(a));
+                }
+#if !MTHREAD_NO_EXCEPTIONS
+                // NOLINTNEXTLINE(bugprone-empty-catch) -- keep post_at() noexcept
+            } catch (...) {
+                // Fire-and-forget post_at cannot propagate exceptions.
+            }
+#endif
+            return false;
+        }};
+        state_->enqueue(prio, when, duration::zero(), false, nullptr, std::move(run_once), tid);
         return ok();
     }
 

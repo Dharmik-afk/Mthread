@@ -587,6 +587,72 @@ TEST("timed-out awaiters unlink cleanly before subsequent signals") {
     ev2.set();
 }
 
+TEST("v0.5.4 coro regressions: lazy transfer lifetime, repeating cancel, sync_wait_in, timer err") {
+    // 1. Lazy transfer(task, strand) stays valid after strand is destroyed.
+    mthread::worker_pool pool{2};
+    mthread::co_task<int> lazy = [&] {
+        mthread::strand st{pool};
+        auto inner = []() -> mthread::co_task<int> { co_return mthread::ok(42); }();
+        return mthread::transfer(std::move(inner), st);
+    }();
+    auto tr = mthread::sync_wait(std::move(lazy));
+    REQUIRE(tr.has_value());
+    EXPECT_EQ(*tr, 42);
+
+    // 2. Repeating task cancelled by worker_pool::stop() wakes co_await task<void>.
+    {
+        mthread::worker_pool rep_pool{1};
+        auto rep = rep_pool.run_every(1h, [] {});
+        auto waiter = [](mthread::task<void>& r) -> mthread::co_task<void> {
+            co_return co_await r;
+        }(rep);
+        std::thread stopper([&] {
+            std::this_thread::sleep_for(10ms);
+            (void)rep_pool.stop();
+        });
+        auto wr = mthread::sync_wait(std::move(waiter));
+        stopper.join();
+        EXPECT(!wr && wr.error() == mthread::errc::cancelled);
+    }
+
+    // 3. sync_wait_in preserves task error on race and cancels on pre-bound p.ctx.tok.
+    {
+        mthread::stop_source bound_src;
+        mthread::async_event gate;
+        auto inner = [](mthread::async_event& ev) -> mthread::co_task<int> {
+            (void)co_await ev.await();
+            co_return mthread::fail(mthread::errc::invalid_argument);
+        }(gate);
+        auto h = inner.release_handle();
+        h.promise().ctx.tok = bound_src.token();
+        std::thread canceler([&] {
+            std::this_thread::sleep_for(10ms);
+            (void)bound_src.request_stop();
+            gate.set();
+        });
+        auto r = mthread::sync_wait_in(5s, mthread::co_task<int>{h});
+        canceler.join();
+        EXPECT(!r && r.error() == mthread::errc::invalid_argument);
+    }
+
+    // 4. arm_timer_cell propagates scheduler error (errc::closed) instead of fake errc::timed_out.
+    {
+        mthread::worker_pool closed_pool{1};
+        (void)closed_pool.close();
+        auto sched = mthread::coro_scheduler::from_pool(closed_pool);
+        mthread::async_event never_set;
+        auto timed = [](mthread::async_event& ev) -> mthread::co_task<void> {
+            co_return co_await ev.await_in(1h);
+        }(never_set);
+        auto h = timed.release_handle();
+        h.promise().ctx.sched = sched;
+        auto r = mthread::sync_wait(mthread::co_task<void>{h});
+        EXPECT(!r && r.error() == mthread::errc::closed);
+    }
+
+    (void)pool.close();
+}
+
 SUITE_END()
 
 #else

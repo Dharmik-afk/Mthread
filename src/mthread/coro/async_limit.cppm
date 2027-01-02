@@ -273,16 +273,6 @@ public:
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
                 const deadline local_dl = dl;
-                coro_detail::timer_cell_ptr local_cell;
-                if (local_dl.when() != time_point::max()) {
-                    local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
-                    if (!local_cell) {
-                        immediate_done = true;
-                        immediate_err = errc::resource_exhausted;
-                        return false;
-                    }
-                    waiter.cell = local_cell;
-                }
                 // Register stop_waiter before publishing `&waiter` so we never touch `this`
                 // after another thread can resume and destroy the coroutine frame.
                 if (tok.valid()) {
@@ -296,7 +286,9 @@ public:
                         return false;
                     }
                 }
+                coro_detail::timer_cell_ptr local_cell;
                 bool pushed = false;
+                bool alloc_failed = false;
                 {
                     std::scoped_lock lk(state->mtx);
                     if (state->available > 0) {
@@ -307,9 +299,21 @@ public:
                         immediate_done = true;
                         immediate_err = errc::cancelled;
                     } else {
-                        state->push(&waiter);
-                        maybe_queued = true;
-                        pushed = true;
+                        if (local_dl.when() != time_point::max()) {
+                            local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
+                            if (!local_cell) {
+                                alloc_failed = true;
+                                immediate_done = true;
+                                immediate_err = errc::resource_exhausted;
+                            } else {
+                                waiter.cell = local_cell;
+                            }
+                        }
+                        if (!alloc_failed) {
+                            state->push(&waiter);
+                            maybe_queued = true;
+                            pushed = true;
+                        }
                     }
                 }
                 if (!pushed) {
@@ -342,7 +346,7 @@ public:
                     return ok(async_limit_guard{state});
                 }
                 unlink_if_queued();
-                return fail(coro_detail::waiter_error(out, tok));
+                return fail(coro_detail::waiter_error(out, tok, waiter.cell.get()));
             }
         };
         return hold_awaiter{state_, d, tok};

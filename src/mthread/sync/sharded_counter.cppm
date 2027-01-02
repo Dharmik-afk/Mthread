@@ -10,6 +10,16 @@ namespace mthread::sync {
 
 struct sharded_counter_state;
 
+MTHREAD_SYNC_API void destroy_sharded_counter_state(sharded_counter_state* state) noexcept;
+
+struct sharded_counter_deleter {
+    inline void operator()(sharded_counter_state* state) const noexcept {
+        if (state != nullptr) {
+            destroy_sharded_counter_state(state);
+        }
+    }
+};
+
 } // namespace mthread::sync
 
 export namespace mthread {
@@ -32,7 +42,7 @@ public:
     [[nodiscard]] MTHREAD_SYNC_API std::int64_t take() noexcept;
 
 private:
-    std::shared_ptr<sync::sharded_counter_state> state_;
+    std::unique_ptr<sync::sharded_counter_state, sync::sharded_counter_deleter> state_;
 };
 
 } // namespace mthread

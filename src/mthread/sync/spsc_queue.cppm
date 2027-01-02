@@ -53,16 +53,21 @@ template <typename T> struct spsc_storage {
         std::size_t mask = 0;
         spsc_drain_range(*sync_state, tail, head, mask);
         for (std::size_t i = tail; i != head; ++i) {
-            auto* ptr = reinterpret_cast<T*>(slots[i & mask].data);
-            std::destroy_at(ptr);
+            std::destroy_at(slot_ptr(i & mask));
         }
     }
 
     spsc_storage(const spsc_storage&) = delete;
     spsc_storage& operator=(const spsc_storage&) = delete;
 
-    [[nodiscard]] T* slot_ptr(std::size_t slot) noexcept {
+    // Unconstructed storage pointer for placement-new (avoid std::launder before lifetime starts).
+    [[nodiscard]] T* slot_raw(std::size_t slot) noexcept {
         return reinterpret_cast<T*>(slots[slot].data);
+    }
+
+    // Constructed object pointer for read/destroy.
+    [[nodiscard]] T* slot_ptr(std::size_t slot) noexcept {
+        return std::launder(reinterpret_cast<T*>(slots[slot].data));
     }
 };
 
@@ -122,7 +127,7 @@ public:
                 return r;
             }
         }
-        std::construct_at(storage_->slot_ptr(slot), std::move(value));
+        std::construct_at(storage_->slot_raw(slot), std::move(value));
         sync::spsc_commit_push(*storage_->sync_state, head);
         return ok();
     }
@@ -143,7 +148,7 @@ public:
                 return r;
             }
         }
-        std::construct_at(storage_->slot_ptr(slot), value);
+        std::construct_at(storage_->slot_raw(slot), value);
         sync::spsc_commit_push(*storage_->sync_state, head);
         return ok();
     }
@@ -156,7 +161,7 @@ public:
         if (!r) {
             return r;
         }
-        std::construct_at(storage_->slot_ptr(slot), std::move(value));
+        std::construct_at(storage_->slot_raw(slot), std::move(value));
         sync::spsc_commit_push(*storage_->sync_state, head);
         return ok();
     }
@@ -171,7 +176,7 @@ public:
         if (!r) {
             return r;
         }
-        std::construct_at(storage_->slot_ptr(slot), value);
+        std::construct_at(storage_->slot_raw(slot), value);
         sync::spsc_commit_push(*storage_->sync_state, head);
         return ok();
     }
@@ -304,7 +309,8 @@ class spsc_queue {
 public:
     [[nodiscard]] static inline result<std::pair<spsc_sender<T>, spsc_receiver<T>>>
     create(std::size_t capacity) {
-        if (capacity == 0) {
+        constexpr std::size_t max_capacity = (std::numeric_limits<std::size_t>::max() >> 1U) + 1U;
+        if (capacity == 0 || capacity > max_capacity) {
             return fail(errc::invalid_argument);
         }
         auto storage = std::make_shared<sync::spsc_storage<T>>(capacity);

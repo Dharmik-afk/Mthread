@@ -783,4 +783,56 @@ TEST("watch avoids lost updates with explicit seen_version and lets updates win 
     EXPECT_EQ(changed->second, std::uint64_t{1});
 }
 
+TEST("spsc_queue rejects overflow capacity and rw_lock try_hold respects waiting writers") {
+    constexpr std::size_t k_too_big = (std::numeric_limits<std::size_t>::max() >> 1U) + 2U;
+    auto bad = mthread::spsc_queue<int>::create(k_too_big);
+    EXPECT(!bad && bad.error() == mthread::errc::invalid_argument);
+
+    mthread::rw_lock rw;
+    auto reader = rw.hold_shared();
+    std::atomic<bool> writer_waiting{false};
+    std::thread w([&] {
+        writer_waiting.store(true, std::memory_order_release);
+        auto wg = rw.hold();
+        EXPECT(wg.active());
+    });
+    while (!writer_waiting.load(std::memory_order_acquire)) {
+        mthread::cpu_pause();
+    }
+    std::this_thread::sleep_for(5ms);
+    EXPECT_FALSE(rw.try_hold().has_value());
+    reader.release();
+    w.join();
+
+#if !MTHREAD_NO_EXCEPTIONS
+    struct maybe_throw {
+        int val{0};
+        explicit maybe_throw(int v) : val(v) {}
+        // NOLINTNEXTLINE(bugprone-exception-escape,performance-noexcept-move-constructor)
+        maybe_throw(maybe_throw&& other) : val(other.val) {
+            if (other.val < 0) {
+                throw std::runtime_error("boom");
+            }
+        }
+        maybe_throw(const maybe_throw& other) : val(other.val) {
+            if (other.val < 0) {
+                throw std::runtime_error("boom");
+            }
+        }
+    };
+    auto [otx, orx] = mthread::oneshot<maybe_throw>::create().value();
+    bool threw = false;
+    try {
+        (void)otx.try_put(maybe_throw{-1});
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    EXPECT(threw);
+    EXPECT(otx.try_put(maybe_throw{42}).has_value());
+    auto got = orx.try_get();
+    REQUIRE(got.has_value());
+    EXPECT_EQ(got->val, 42);
+#endif
+}
+
 SUITE_END()

@@ -10,8 +10,6 @@ namespace mthread::sync {
 
 struct event_state;
 
-MTHREAD_SYNC_API void signal_event_state(event_state& state) noexcept;
-
 } // namespace mthread::sync
 
 export namespace mthread {

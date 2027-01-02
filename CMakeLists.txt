@@ -217,10 +217,6 @@ target_sources(mthread_os
         src/mthread/os/affinity.cpp
 )
 target_link_libraries(mthread_os PUBLIC mthread::fn)
-target_compile_definitions(mthread_os PRIVATE "MTHREAD_HAS_LIBNUMA=${MTHREAD_HAS_LIBNUMA}")
-if(MTHREAD_HAS_LIBNUMA)
-    target_link_libraries(mthread_os PRIVATE numa)
-endif()
 if(NOT WIN32)
     find_package(Threads REQUIRED)
     target_link_libraries(mthread_os PRIVATE Threads::Threads)

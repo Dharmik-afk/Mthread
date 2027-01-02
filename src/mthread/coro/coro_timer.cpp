@@ -113,6 +113,7 @@ struct standalone_timer_driver {
                 worker = std::thread([this]() noexcept { run(); });
                 started = true;
             }
+            const bool new_earliest = heap.empty() || when < heap.front().when;
             heap.push_back(timer_entry{
                 .when = when,
                 .seq = next_seq++,
@@ -120,7 +121,9 @@ struct standalone_timer_driver {
                 .arg = arg,
             });
             std::ranges::push_heap(heap, std::greater<>{});
-            cv.notify_all();
+            if (new_earliest) {
+                cv.notify_one();
+            }
             return ok();
 #if !MTHREAD_NO_EXCEPTIONS
         } catch (...) {

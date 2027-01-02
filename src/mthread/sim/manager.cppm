@@ -67,7 +67,59 @@ struct sim_manager_state {
     sim_lifecycle_phase phase{sim_lifecycle_phase::open};
     stop_source root_stop{};
     stop_source close_stop{};
+    stop_source repeating_stop{};
 };
+
+template <typename Rep, typename Period>
+[[nodiscard]] inline duration
+saturating_to_duration(std::chrono::duration<Rep, Period> d) noexcept {
+    using src_dur = std::chrono::duration<Rep, Period>;
+    if (d <= src_dur::zero()) {
+        return duration::zero();
+    }
+    if constexpr (std::is_floating_point_v<Rep>) {
+        using ld_ns = std::chrono::duration<long double, std::nano>;
+        constexpr long double max_safe_ns = 9223372036854774784.0L;
+        const long double ns = std::chrono::duration_cast<ld_ns>(d).count();
+        if (!(ns < max_safe_ns)) {
+            return duration::max();
+        }
+        return duration{static_cast<duration::rep>(ns)};
+    } else {
+        using ratio = std::ratio_divide<Period, std::nano>;
+        using umax = std::uintmax_t;
+        constexpr umax max_ns_u = static_cast<umax>(duration::max().count());
+        constexpr umax num = static_cast<umax>(ratio::num);
+        constexpr umax den = static_cast<umax>(ratio::den);
+        const umax raw = static_cast<umax>(d.count());
+#if defined(__SIZEOF_INT128__)
+        using u128 = unsigned __int128;
+        const u128 whole = static_cast<u128>(raw) / static_cast<u128>(den);
+        if (whole > static_cast<u128>(max_ns_u) / static_cast<u128>(num)) {
+            return duration::max();
+        }
+        const u128 rem = static_cast<u128>(raw) % static_cast<u128>(den);
+        const u128 whole_ns = whole * static_cast<u128>(num);
+        const u128 rem_ns = (rem * static_cast<u128>(num)) / static_cast<u128>(den);
+        if (rem_ns >= static_cast<u128>(max_ns_u) - whole_ns) {
+            return duration::max();
+        }
+        return duration{static_cast<duration::rep>(whole_ns + rem_ns)};
+#else
+        const umax whole = raw / den;
+        if (whole > max_ns_u / num) {
+            return duration::max();
+        }
+        const umax whole_ns = whole * num;
+        const umax budget = max_ns_u - whole_ns;
+        const umax rem = raw % den;
+        const umax rem_ns =
+            (rem <= (std::numeric_limits<umax>::max() / num)) ? ((rem * num) / den) : max_ns_u;
+        return (rem_ns >= budget) ? duration::max()
+                                  : duration{static_cast<duration::rep>(whole_ns + rem_ns)};
+#endif
+    }
+}
 
 [[nodiscard]] inline time_point saturating_add_now(time_point now, duration delta) noexcept {
     if (delta <= duration::zero()) {
@@ -207,13 +259,16 @@ template <typename Fn, typename... Args>
     in_flight_guard guard{state};
     auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
     auto bound_args = std::make_tuple(std::forward<Args>(args)...);
-    return [g = std::move(guard), f = std::move(bound_fn),
-            a = std::move(bound_args)](const stop_token& tok) mutable {
+    return [g = std::move(guard), f = std::move(bound_fn), a = std::move(bound_args),
+            state](const stop_token& tok) mutable {
         auto local_guard = std::move(g);
         if constexpr (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>) {
+            stop_source linked;
+            linked.link(tok);
+            linked.link(state->root_stop.token());
             return std::apply(
                 [&](auto&&... xs) {
-                    return std::invoke(f, tok, std::forward<decltype(xs)>(xs)...);
+                    return std::invoke(f, linked.token(), std::forward<decltype(xs)>(xs)...);
                 },
                 std::move(a));
         } else {
@@ -232,13 +287,16 @@ template <typename Fn, typename... Args>
     auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
     auto bound_args = std::make_tuple(std::forward<Args>(args)...);
     return [g = std::move(guard), p = std::move(permit), f = std::move(bound_fn),
-            a = std::move(bound_args)](const stop_token& tok) mutable {
+            a = std::move(bound_args), state](const stop_token& tok) mutable {
         auto local_guard = std::move(g);
         auto local_permit = std::move(p);
         if constexpr (std::invocable<std::decay_t<Fn>, stop_token, std::decay_t<Args>...>) {
+            stop_source linked;
+            linked.link(tok);
+            linked.link(state->root_stop.token());
             return std::apply(
                 [&](auto&&... xs) {
-                    return std::invoke(f, tok, std::forward<decltype(xs)>(xs)...);
+                    return std::invoke(f, linked.token(), std::forward<decltype(xs)>(xs)...);
                 },
                 std::move(a));
         } else {
@@ -260,16 +318,22 @@ template <typename Fn, typename... Args>
     auto bound_args = std::make_tuple(std::forward<Args>(args)...);
     return [state, f = std::move(bound_fn),
             a = std::move(bound_args)](const stop_token& tok) mutable -> result<void> {
-        if (state->phase != sim_lifecycle_phase::open || state->root_stop.stop_requested()) {
+        if (state->phase != sim_lifecycle_phase::open || state->root_stop.stop_requested() ||
+            state->repeating_stop.stop_requested()) {
             return fail(errc::cancelled);
         }
         in_flight_guard tick_guard{state};
         if constexpr (std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...>) {
+            stop_source linked;
+            linked.link(tok);
+            linked.link(state->root_stop.token());
+            linked.link(state->repeating_stop.token());
             if constexpr (std::is_void_v<raw_ret>) {
-                std::apply([&](auto&... xs) { std::invoke(f, tok, xs...); }, a);
+                std::apply([&](auto&... xs) { std::invoke(f, linked.token(), xs...); }, a);
                 return ok();
             } else {
-                return std::apply([&](auto&... xs) { return std::invoke(f, tok, xs...); }, a);
+                return std::apply(
+                    [&](auto&... xs) { return std::invoke(f, linked.token(), xs...); }, a);
             }
         } else {
             (void)tok;
@@ -442,7 +506,7 @@ class sim_manager {
                 }
                 const auto next = sched_.next_timer_at();
                 if (!next.has_value()) {
-                    break;
+                    return fail(errc::misuse);
                 }
                 sched_.clock().advance_to(*next);
             }
@@ -457,7 +521,7 @@ class sim_manager {
             }
             const auto next = sched_.next_timer_at();
             if (!next.has_value()) {
-                break;
+                return fail(errc::misuse);
             }
             sched_.clock().advance_to(*next);
         }
@@ -726,9 +790,7 @@ public:
                      typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
     [[nodiscard]] auto run_in(std::chrono::duration<Rep, Period> timeout, const sim_task_class& cls,
                               Fn&& fn, Args&&... args) {
-        const duration dur = (timeout <= std::chrono::duration<Rep, Period>::zero())
-                                 ? duration::zero()
-                                 : std::chrono::duration_cast<duration>(timeout);
+        const duration dur = sim_manager_detail::saturating_to_duration(timeout);
         return admit_and_run(cls, dur, false, {}, std::forward<Fn>(fn),
                              std::forward<Args>(args)...);
     }
@@ -741,9 +803,7 @@ public:
                       typename sim_manager_detail::invoke_meta<Fn, Args...>::value_type>)
     [[nodiscard]] auto run_in(std::chrono::duration<Rep, Period> timeout, const sim_task_class& cls,
                               const stop_token& tok, Fn&& fn, Args&&... args) {
-        const duration dur = (timeout <= std::chrono::duration<Rep, Period>::zero())
-                                 ? duration::zero()
-                                 : std::chrono::duration_cast<duration>(timeout);
+        const duration dur = sim_manager_detail::saturating_to_duration(timeout);
         return admit_and_run(cls, dur, false, tok, std::forward<Fn>(fn),
                              std::forward<Args>(args)...);
     }
@@ -855,7 +915,11 @@ public:
             }
             const auto next = sched_.next_timer_at();
             if (!next.has_value()) {
-                break;
+                if (timeout == duration::max()) {
+                    return fail(errc::misuse);
+                }
+                sched_.clock().advance_to(limit);
+                return fail(errc::timed_out);
             }
             if (*next > limit) {
                 sched_.clock().advance_to(limit);
@@ -869,11 +933,14 @@ public:
     // Lifecycle mirroring mthread::manager (Decisions #13 and #19).
     [[nodiscard]] inline result<void> stop() noexcept {
         MTHREAD_REQUIRE(state_ != nullptr);
+        // Request root_stop before setting stopping / close_stop so concurrent admission
+        // reports errc::cancelled rather than errc::closed (matching mthread::manager::stop()).
+        (void)state_->root_stop.request_stop();
+        (void)state_->repeating_stop.request_stop();
         if (state_->phase != sim_manager_detail::sim_lifecycle_phase::closed) {
             state_->phase = sim_manager_detail::sim_lifecycle_phase::stopping;
         }
         (void)state_->close_stop.request_stop();
-        (void)state_->root_stop.request_stop();
 #if MTHREAD_ENABLE_CORO
         const auto live_scopes = state_->scopes.close_and_view();
         for (const auto& sc : live_scopes) {
@@ -911,6 +978,7 @@ public:
             return stop();
         }
         state_->phase = sim_manager_detail::sim_lifecycle_phase::closing;
+        (void)state_->repeating_stop.request_stop();
         (void)state_->close_stop.request_stop();
 #if MTHREAD_ENABLE_CORO
         const auto live_scopes = state_->scopes.close_and_view();
@@ -941,6 +1009,7 @@ public:
             return stop();
         }
         state_->phase = sim_manager_detail::sim_lifecycle_phase::closing;
+        (void)state_->repeating_stop.request_stop();
         (void)state_->close_stop.request_stop();
 #if MTHREAD_ENABLE_CORO
         const auto live_scopes = state_->scopes.close_and_view();
@@ -974,7 +1043,8 @@ public:
             }
             const auto next = sched_.next_timer_at();
             if (!next.has_value()) {
-                break;
+                (void)stop();
+                return fail(timeout == duration::max() ? errc::misuse : errc::timed_out);
             }
             if (*next > limit) {
                 sched_.clock().advance_to(limit);
@@ -983,9 +1053,9 @@ public:
             }
             sched_.clock().advance_to(*next);
         }
+        auto close_res = sched_.close();
         state_->phase = sim_manager_detail::sim_lifecycle_phase::closed;
-        (void)sched_.close();
-        return ok();
+        return close_res;
     }
 
 #if MTHREAD_ENABLE_CORO

@@ -44,12 +44,18 @@ struct alignas(std::max_align_t) block_header {
 
 static_assert((sizeof(block_header) % alignof(std::max_align_t)) == 0);
 
+struct slab_chunk {
+    void* raw{nullptr};
+    slab_chunk* next{nullptr};
+};
+
 struct slab_arena {
     std::uint64_t owner_token{0};
     std::array<block_header*, slab_allocator::size_class_count> local_free{};
     std::array<cache_aligned<std::atomic<block_header*>>, slab_allocator::size_class_count>
         remote_inbox{};
-    std::vector<void*> chunks;
+    slab_chunk* chunks_head{nullptr};
+    slab_arena* next{nullptr};
     std::atomic<bool> owner_active{true};
 
     explicit slab_arena(std::uint64_t token) noexcept : owner_token(token) {}
@@ -59,38 +65,71 @@ struct slab_arena {
 };
 
 struct tls_slab_entry {
-    std::weak_ptr<slab_state> state;
+    std::uint64_t domain_id{0};
+    slab_state* state{nullptr};
     slab_arena* arena{nullptr};
+    tls_slab_entry* next{nullptr};
 };
 
 } // namespace
 
 struct slab_state {
+    // mthread-packed-atomics: control-block strong/weak refcounts share one cache line.
+    std::atomic<std::size_t> strong{1};
+    // +1 implicit weak reference held while strong > 0.
+    std::atomic<std::size_t> weak{1};
     std::uint64_t domain_id;
     std::size_t page_blocks;
     std::mutex arenas_mtx;
-    std::vector<std::unique_ptr<slab_arena>> arenas;
+    slab_arena* arenas_head{nullptr};
 
     explicit slab_state(std::size_t blocks) noexcept
         : domain_id(g_next_slab_domain_id.fetch_add(1, std::memory_order_relaxed)),
           page_blocks(blocks) {}
 
     ~slab_state() noexcept {
-        std::scoped_lock lk(arenas_mtx);
-        for (auto& arena : arenas) {
-            if (!arena) {
-                continue;
+        slab_arena* arena = arenas_head;
+        arenas_head = nullptr;
+        while (arena != nullptr) {
+            slab_arena* next_arena = arena->next;
+            slab_chunk* chunk = arena->chunks_head;
+            while (chunk != nullptr) {
+                slab_chunk* next_chunk = chunk->next;
+                ::operator delete(chunk->raw);
+                delete chunk;
+                chunk = next_chunk;
             }
-            for (void* chunk : arena->chunks) {
-                ::operator delete(chunk);
-            }
-            arena->chunks.clear();
+            delete arena;
+            arena = next_arena;
         }
-        arenas.clear();
     }
 
     slab_state(const slab_state&) = delete;
     slab_state& operator=(const slab_state&) = delete;
+
+    static void retain_weak(slab_state* st) noexcept {
+        st->weak.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static void release_weak(slab_state* st) noexcept {
+        if (st->weak.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete st;
+        }
+    }
+
+    static void retain_strong(slab_state* st) noexcept {
+        st->strong.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static void release_strong(slab_state* st) noexcept {
+        if (st->strong.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            release_weak(st);
+        }
+    }
+
+    static bool is_alive(const slab_state* st) noexcept {
+        return st->strong.load(std::memory_order_acquire) != 0;
+    }
 
     void mark_orphaned(slab_arena* arena) noexcept {
         if (arena != nullptr) {
@@ -99,22 +138,14 @@ struct slab_state {
     }
 
     [[nodiscard]] slab_arena* create_arena(std::uint64_t token) noexcept {
+        auto* arena = new (std::nothrow) slab_arena(token);
+        if (arena == nullptr) {
+            return nullptr;
+        }
         std::scoped_lock lk(arenas_mtx);
-        auto arena = std::unique_ptr<slab_arena>(new (std::nothrow) slab_arena(token));
-        if (!arena) {
-            return nullptr;
-        }
-        slab_arena* raw = arena.get();
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            arenas.push_back(std::move(arena));
-        } catch (...) {
-            return nullptr;
-        }
-#else
-        arenas.push_back(std::move(arena));
-#endif
-        return raw;
+        arena->next = arenas_head;
+        arenas_head = arena;
+        return arena;
     }
 
     [[nodiscard]] bool refill_local(slab_arena& arena, std::size_t cls) noexcept {
@@ -135,19 +166,16 @@ struct slab_state {
         if (chunk == nullptr) {
             return false;
         }
+        auto* node = new (std::nothrow) slab_chunk{.raw = chunk, .next = nullptr};
+        if (node == nullptr) {
+            ::operator delete(chunk);
+            return false;
+        }
 
         {
             std::scoped_lock lk(arenas_mtx);
-#if !MTHREAD_NO_EXCEPTIONS
-            try {
-                arena.chunks.push_back(chunk);
-            } catch (...) {
-                ::operator delete(chunk);
-                return false;
-            }
-#else
-            arena.chunks.push_back(chunk);
-#endif
+            node->next = arena.chunks_head;
+            arena.chunks_head = node;
         }
 
         auto* base = static_cast<std::byte*>(chunk);
@@ -169,45 +197,68 @@ struct slab_state {
 namespace {
 
 struct tls_slab_cache {
-    std::vector<std::pair<std::uint64_t, tls_slab_entry>> entries;
+    tls_slab_entry* head{nullptr};
 
     ~tls_slab_cache() noexcept {
-        for (auto& [id, entry] : entries) {
-            (void)id;
-            if (auto st = entry.state.lock()) {
-                st->mark_orphaned(entry.arena);
+        tls_slab_entry* cur = head;
+        head = nullptr;
+        while (cur != nullptr) {
+            tls_slab_entry* next = cur->next;
+            if (cur->state != nullptr) {
+                if (slab_state::is_alive(cur->state)) {
+                    // Protect against concurrent drop with a strong retain while marking orphaned.
+                    std::size_t s = cur->state->strong.load(std::memory_order_acquire);
+                    while (s != 0) {
+                        if (cur->state->strong.compare_exchange_weak(
+                                s, s + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                            cur->state->mark_orphaned(cur->arena);
+                            slab_state::release_strong(cur->state);
+                            break;
+                        }
+                    }
+                }
+                slab_state::release_weak(cur->state);
             }
+            delete cur;
+            cur = next;
         }
-        entries.clear();
     }
 
-    [[nodiscard]] slab_arena* get_or_create(const std::shared_ptr<slab_state>& st) noexcept {
+    [[nodiscard]] slab_arena* get_or_create(slab_state* st) noexcept {
         const std::uint64_t id = st->domain_id;
-        for (auto& [entry_id, entry] : entries) {
-            if (entry_id == id) {
-                if (!entry.state.expired()) {
-                    return entry.arena;
+        tls_slab_entry** link = &head;
+        while (*link != nullptr) {
+            tls_slab_entry* cur = *link;
+            if (cur->state == nullptr || !slab_state::is_alive(cur->state)) {
+                *link = cur->next;
+                if (cur->state != nullptr) {
+                    slab_state::release_weak(cur->state);
                 }
-                entry.state = st;
-                entry.arena = st->create_arena(current_slab_thread_token());
-                return entry.arena;
+                delete cur;
+                continue;
             }
+            if (cur->domain_id == id) {
+                return cur->arena;
+            }
+            link = &cur->next;
         }
 
         slab_arena* arena = st->create_arena(current_slab_thread_token());
         if (arena == nullptr) {
             return nullptr;
         }
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            entries.emplace_back(id, tls_slab_entry{.state = st, .arena = arena});
-        } catch (...) {
+        auto* entry = new (std::nothrow) tls_slab_entry{
+            .domain_id = id,
+            .state = st,
+            .arena = arena,
+            .next = head,
+        };
+        if (entry == nullptr) {
             st->mark_orphaned(arena);
             return nullptr;
         }
-#else
-        entries.emplace_back(id, tls_slab_entry{.state = st, .arena = arena});
-#endif
+        slab_state::retain_weak(st);
+        head = entry;
         return arena;
     }
 };
@@ -219,25 +270,36 @@ struct tls_slab_cache {
 
 } // namespace
 
+void retain_slab_state(slab_state* state) noexcept {
+    if (state != nullptr) {
+        slab_state::retain_strong(state);
+    }
+}
+
+void release_slab_state(slab_state* state) noexcept {
+    if (state != nullptr) {
+        slab_state::release_strong(state);
+    }
+}
+
 } // namespace mthread::memory
 
 namespace mthread {
 
 slab_allocator::slab_allocator(std::size_t blocks_per_page) {
     MTHREAD_REQUIRE(blocks_per_page > 0);
-    state_ = std::make_shared<memory::slab_state>(blocks_per_page);
+    state_ = new memory::slab_state(blocks_per_page);
 }
 
 result<slab_allocator> slab_allocator::create(std::size_t blocks_per_page) {
     if (blocks_per_page == 0) {
         return fail(errc::invalid_argument);
     }
-    auto st =
-        std::shared_ptr<memory::slab_state>(new (std::nothrow) memory::slab_state(blocks_per_page));
-    if (!st) {
+    auto* st = new (std::nothrow) memory::slab_state(blocks_per_page);
+    if (st == nullptr) {
         return fail(errc::resource_exhausted);
     }
-    return ok(slab_allocator{std::move(st)});
+    return ok(slab_allocator{st});
 }
 
 void* slab_allocator::allocate(std::size_t size) noexcept {
