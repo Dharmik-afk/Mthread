@@ -4,7 +4,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
 
 ## Project Overview & Authorities
 
-- **Current Status:** `v0.5.3` (`VERSION` `0.5.3` — Wave 3 patch: closes `mthread.manager` `stop()`/admission cancellation race in `admission.cppm` and `runtime.cppm` and stabilizes `test_manager.cpp` M2 cancellation test; prior `v0.5.2` tagged at `873abd9`, `v0.5.1` at `c652990`, `v0.5.0` at `78738c3`, `v0.4.0` at `67aa3e8`, and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
+- **Current Status:** `v0.5.4` (`VERSION` `0.5.4` — Wave 3 patch: strictly non-breaking cross-module bugfixes, deadlock/race/UAF/UB fixes, TLS cache pruning, `sharded_counter` `unique_ptr`, and `sim_scheduler` min-heap/O(1) hot paths; prior `v0.5.3` tagged at `00a2c92`, `v0.5.2` at `873abd9`, `v0.5.1` at `c652990`, `v0.5.0` at `78738c3`, `v0.4.0` at `67aa3e8`, and `v0.3.0` at `b8ad436`), licensed under Apache-2.0 WITH LLVM-exception ([LICENSE](LICENSE)).
 - **Single Sources of Truth:**
   - [VERSION](VERSION) — canonical SemVer `MAJOR.MINOR.PATCH` string (`CMAKE_CONFIGURE_DEPENDS`).
   - [plan/roadmap.md](plan/roadmap.md) — `v0.0.1`–`v1.0.0` milestones, deliverables, exit gates, and progressive promotion gates.
@@ -13,7 +13,7 @@ Guidance for AI coding agents and contributors working in **Mthread (`mthread`)*
   - [CONTRIBUTING.md](CONTRIBUTING.md) — module/header hygiene rules and formatting/linting workflow.
   - [README.md](README.md) — user-facing overview and quick build instructions.
 
-> **Current State (`v0.5.3` / `VERSION` `0.5.3`) vs. Planned Roadmap (`v0.6.0`–`v1.0.0`):**
+> **Current State (`v0.5.4` / `VERSION` `0.5.4`) vs. Planned Roadmap (`v0.6.0`–`v1.0.0`):**
 > `mthread.core`, `mthread.sync`, `mthread.exec`, `mthread.memory`, `mthread.coro`, `mthread.sim` (incl. M3–M4), `mthread.diag:{stacktrace,formatters}` (`mthread.diag`), `mthread.manager` (M1–M2, M4), the umbrella `mthread` module, macro headers, CMake build modules, `examples/01`–`08` (plus `examples/README.md`), `benchmarks/bench_{pool_scaling,latency_contention}.cpp`, `specs/{chase_lev_deque,eventcount,async_scope_teardown}.tla`, `tests/{model_check,fuzz,sim,install_consumer}/`, layout/unit/parity/alloc/no-except/compile-fail suites, and `scripts/` (`Verify.py`, `RunTidy.py`, `RunModelCheck.py`, `CheckHygiene.py`, `CheckVersionSync.py`, `CheckCacheLines.py`, `check_manager_imports.py`) exist in the repository today. Subsystems such as `mthread.diag:deadlock` / `metrics`, `mthread.io`, `mthread.sim.io`, `mthread.par`, and `tools/` are **planned** in [plan/](plan/README.md) and do not exist in the working tree yet. Always check disk before referencing planned files or targets.
 
 ---
