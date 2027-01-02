@@ -61,14 +61,15 @@ _Unwind_Reason_Code unwind_callback(_Unwind_Context* ctx, void* arg) noexcept {
 
 MTHREAD_STACKTRACE_NOINLINE std::size_t
 capture_addresses_impl(std::uintptr_t* out, std::size_t capacity, std::size_t skip) noexcept {
-    if (out == nullptr || capacity == 0) {
+    if (out == nullptr || capacity == 0 || skip == std::numeric_limits<std::size_t>::max()) {
         return 0;
     }
+    const std::size_t total_skip = skip + 1;
 #if defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE
 #if !MTHREAD_NO_EXCEPTIONS
     try {
 #endif
-        const auto native = std::stacktrace::current(skip + 1, capacity);
+        const auto native = std::stacktrace::current(total_skip, capacity);
         std::size_t count = 0;
         for (const auto& entry : native) {
             if (count >= capacity) {
@@ -88,15 +89,18 @@ capture_addresses_impl(std::uintptr_t* out, std::size_t capacity, std::size_t sk
         .out = out,
         .count = 0,
         .capacity = capacity,
-        .to_skip = skip + 1,
+        .to_skip = total_skip,
     };
     (void)_Unwind_Backtrace(&unwind_callback, &cursor);
     return cursor.count;
 #elif defined(MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE) && MTHREAD_HAS_CAPTURE_STACK_BACK_TRACE
+    if (total_skip > static_cast<std::size_t>(std::numeric_limits<DWORD>::max())) {
+        return 0;
+    }
     constexpr std::size_t hard_cap = 256;
     const std::size_t capped = std::min(capacity, hard_cap);
     std::array<void*, hard_cap> pcs{};
-    const DWORD captured = CaptureStackBackTrace(static_cast<DWORD>(skip + 1),
+    const DWORD captured = CaptureStackBackTrace(static_cast<DWORD>(total_skip),
                                                  static_cast<DWORD>(capped), pcs.data(), nullptr);
     for (DWORD i = 0; i < captured; ++i) {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
@@ -104,7 +108,7 @@ capture_addresses_impl(std::uintptr_t* out, std::size_t capacity, std::size_t sk
     }
     return static_cast<std::size_t>(captured);
 #else
-    (void)skip;
+    (void)total_skip;
     return 0;
 #endif
 }
@@ -117,12 +121,13 @@ std::string resolve_symbol_name(const char* mangled) {
     }
 #if defined(MTHREAD_HAS_CXXABI) && MTHREAD_HAS_CXXABI
     int status = -1;
-    char* demangled = ::abi::__cxa_demangle(mangled, nullptr, nullptr, &status);
-    if (demangled != nullptr) {
-        std::string result = (status == 0) ? std::string{demangled} : std::string{mangled};
-        std::free(
-            demangled); // NOLINT(cppcoreguidelines-no-malloc) -- POSIX __cxa_demangle contract
-        return result;
+    auto free_deleter = [](char* p) noexcept {
+        std::free(p); // NOLINT(cppcoreguidelines-no-malloc) -- POSIX __cxa_demangle contract
+    };
+    std::unique_ptr<char, decltype(free_deleter)> demangled(
+        ::abi::__cxa_demangle(mangled, nullptr, nullptr, &status), free_deleter);
+    if (demangled) {
+        return (status == 0) ? std::string{demangled.get()} : std::string{mangled};
     }
 #endif
     return std::string{mangled};
@@ -143,12 +148,15 @@ bool stacktrace::is_supported() noexcept {
 
 MTHREAD_STACKTRACE_NOINLINE std::size_t stacktrace::capture_addresses(std::span<std::uintptr_t> out,
                                                                       std::size_t skip) noexcept {
+    if (skip == std::numeric_limits<std::size_t>::max()) {
+        return 0;
+    }
     return capture_addresses_impl(out.data(), out.size(), skip + 1);
 }
 
 MTHREAD_STACKTRACE_NOINLINE stacktrace stacktrace::capture(std::size_t skip,
                                                            std::size_t max_depth) noexcept {
-    if (max_depth == 0) {
+    if (max_depth == 0 || skip == std::numeric_limits<std::size_t>::max()) {
         return {};
     }
 #if !MTHREAD_NO_EXCEPTIONS
@@ -156,10 +164,11 @@ MTHREAD_STACKTRACE_NOINLINE stacktrace stacktrace::capture(std::size_t skip,
 #endif
         constexpr std::size_t hard_cap = 256;
         const std::size_t depth = std::min(max_depth, hard_cap);
+        const std::size_t total_skip = skip + 1;
         std::vector<stack_frame> frames;
 
 #if defined(MTHREAD_HAS_STD_STACKTRACE) && MTHREAD_HAS_STD_STACKTRACE
-        const auto native = std::stacktrace::current(skip + 1, depth);
+        const auto native = std::stacktrace::current(total_skip, depth);
         frames.reserve(native.size());
         for (const auto& entry : native) {
             frames.push_back(stack_frame{
@@ -172,7 +181,7 @@ MTHREAD_STACKTRACE_NOINLINE stacktrace stacktrace::capture(std::size_t skip,
         }
 #else
     std::array<std::uintptr_t, hard_cap> pcs{};
-    const std::size_t count = capture_addresses_impl(pcs.data(), depth, skip + 1);
+    const std::size_t count = capture_addresses_impl(pcs.data(), depth, total_skip);
     frames.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const std::uintptr_t pc = pcs[i];
@@ -186,10 +195,12 @@ MTHREAD_STACKTRACE_NOINLINE stacktrace stacktrace::capture(std::size_t skip,
             }
             if (info.dli_sname != nullptr) {
                 frame.symbol = resolve_symbol_name(info.dli_sname);
-                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-                const auto base = reinterpret_cast<std::uintptr_t>(info.dli_saddr);
-                if (pc >= base) {
-                    frame.offset = static_cast<std::size_t>(pc - base);
+                if (info.dli_saddr != nullptr) {
+                    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                    const auto base = reinterpret_cast<std::uintptr_t>(info.dli_saddr);
+                    if (pc >= base) {
+                        frame.offset = static_cast<std::size_t>(pc - base);
+                    }
                 }
             }
         }

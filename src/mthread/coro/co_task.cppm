@@ -124,6 +124,7 @@ inline void resume_with_scheduler(std::coroutine_handle<> h, const ambient_ctx& 
 struct timer_cell {
     std::atomic<std::size_t> refs{1};
     waiter_state state{};
+    std::atomic<std::uint8_t> fail_code{static_cast<std::uint8_t>(errc::timed_out)};
     alignas(cache_line_size) std::atomic<void*> handle_addr{nullptr};
     coro_scheduler sched{};
     priority prio{priority::normal};
@@ -211,17 +212,12 @@ private:
     return timer_cell_ptr{raw};
 }
 
-struct timer_cell_thunk_arg {
-    timer_cell_ptr cell;
-};
-
 inline void timer_cell_thunk(void* raw, bool dropped) noexcept {
-    auto* box = static_cast<timer_cell_thunk_arg*>(raw);
-    auto cell = std::move(box->cell);
-    delete box;
-    if (cell) {
+    auto* cell = static_cast<timer_cell*>(raw);
+    if (cell != nullptr) {
         // Wake stranded timed awaiters as cancelled when stop() discards queued timers.
         cell->fire(dropped ? waiter_cancelled : waiter_timed_out);
+        cell->release();
     }
 }
 
@@ -229,28 +225,31 @@ inline void arm_timer_cell(const timer_cell_ptr& cell, deadline d) noexcept {
     if (!cell || d.when() == time_point::max()) {
         return;
     }
-    auto* box = new (std::nothrow) timer_cell_thunk_arg{.cell = cell};
-    if (box == nullptr) {
-        cell->fire(waiter_timed_out);
-        return;
-    }
+    // Retain cell directly for the timer thunk (single heap allocation per timed wait).
+    cell->retain();
     result<void> res = fail(errc::closed);
     if (cell->sched.valid() && cell->sched.schedule_at != nullptr) {
-        res = cell->sched.post_at(d.when(), cell->prio, &timer_cell_thunk, box);
+        res = cell->sched.post_at(d.when(), cell->prio, &timer_cell_thunk, cell.get());
     } else {
-        res = schedule_standalone_timer(d.when(), &timer_cell_thunk, box);
+        res = schedule_standalone_timer(d.when(), &timer_cell_thunk, cell.get());
     }
     if (!res) {
-        delete box;
+        cell->fail_code.store(static_cast<std::uint8_t>(res.error().code()),
+                              std::memory_order_release);
         cell->fire(waiter_timed_out);
+        cell->release();
     }
 }
 
-// Shared helper to map waiter_state outcome -> result<void> with strict precedence:
-// cancelled > timed_out.
-[[nodiscard]] inline error waiter_error(std::uint8_t outcome, const stop_token& tok) noexcept {
+// Shared helper to map waiter_state outcome -> error with strict precedence:
+// cancelled > timer/scheduler error (or timed_out).
+[[nodiscard]] inline error waiter_error(std::uint8_t outcome, const stop_token& tok,
+                                        const timer_cell* cell = nullptr) noexcept {
     if (outcome == waiter_cancelled || tok.requested()) {
         return error{errc::cancelled};
+    }
+    if (cell != nullptr) {
+        return error{static_cast<errc>(cell->fail_code.load(std::memory_order_acquire))};
     }
     return error{errc::timed_out};
 }

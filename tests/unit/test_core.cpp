@@ -583,6 +583,96 @@ TEST("concurrent stop request versus blocking wait stress never misses wakeup") 
 }
 
 #if MTHREAD_ENABLE_DIAG
+TEST("v0.5.4 core regressions: off-lock stop dtor, saturating_duration, unique_fn, stacktrace") {
+    // 1. Captured payload destructor may safely call tok.requested() and hook.remove().
+    {
+        struct dtor_probe {
+            mthread::stop_token tok;
+            mthread::stop_hook* hook{nullptr};
+            std::atomic<bool>* ok_flag{nullptr};
+            bool active{true};
+
+            dtor_probe(mthread::stop_token t, mthread::stop_hook* h, std::atomic<bool>* f) noexcept
+                : tok(std::move(t)), hook(h), ok_flag(f) {}
+            dtor_probe(dtor_probe&& o) noexcept
+                : tok(std::move(o.tok)), hook(std::exchange(o.hook, nullptr)),
+                  ok_flag(std::exchange(o.ok_flag, nullptr)),
+                  active(std::exchange(o.active, false)) {}
+            dtor_probe& operator=(dtor_probe&&) = delete;
+            ~dtor_probe() noexcept {
+                if (active && ok_flag != nullptr) {
+                    const bool req = tok.requested();
+                    if (hook != nullptr) {
+                        hook->remove();
+                    }
+                    ok_flag->store(req, std::memory_order_release);
+                }
+            }
+        };
+
+        mthread::stop_source src;
+        std::atomic<bool> saw_req{false};
+        mthread::stop_hook hook;
+        hook = src.token().on_request(
+            [probe = dtor_probe{src.token(), &hook, &saw_req}]() mutable noexcept {});
+        EXPECT(src.request_stop());
+        EXPECT(saw_req.load(std::memory_order_acquire));
+
+        mthread::stop_source src2;
+        std::atomic<bool> saw_unreq{true};
+        mthread::stop_hook hook2;
+        hook2 = src2.token().on_request(
+            [probe = dtor_probe{src2.token(), nullptr, &saw_unreq}]() mutable noexcept {});
+        hook2.remove();
+        EXPECT_FALSE(saw_unreq.load(std::memory_order_acquire));
+    }
+
+    // 2. saturating_duration handles picoseconds and large numerator ratios without false overflow.
+    {
+        using picoseconds = std::chrono::duration<std::int64_t, std::pico>;
+        const mthread::deadline pico_dl{picoseconds::max()};
+        EXPECT((pico_dl.when() != mthread::time_point::max() ||
+                pico_dl.remaining() > mthread::duration::zero()));
+
+        using mid_ratio = std::chrono::duration<std::int64_t, std::ratio<10, 7>>;
+        const mthread::deadline mid_dl{mid_ratio{2}};
+        const auto mid_rem = mid_dl.remaining();
+        EXPECT_GT(mid_rem, 2s);
+        EXPECT_LT(mid_rem, 4s);
+
+        using big_ratio = std::chrono::duration<std::int64_t, std::ratio<10000000000, 7>>;
+        const mthread::deadline big_dl{big_ratio{2}};
+        EXPECT_GT(big_dl.remaining(), 2'000'000'000s);
+        const mthread::deadline sat_dl{big_ratio{10}};
+        EXPECT((sat_dl.when() == mthread::time_point::max()));
+    }
+
+    // 3. unique_fn treats null function pointer as empty and handles self-owning move-assign.
+    {
+        void (*null_fp)() noexcept = nullptr;
+        mthread::fn::unique_fn<void() noexcept> empty_fn{null_fp};
+        EXPECT_FALSE(static_cast<bool>(empty_fn));
+
+        struct self_owner {
+            std::shared_ptr<mthread::fn::unique_fn<void() noexcept>> inner;
+            void operator()() noexcept {}
+        };
+        auto child = std::make_shared<mthread::fn::unique_fn<void() noexcept>>([]() noexcept {});
+        mthread::fn::unique_fn<void() noexcept> parent{self_owner{child}};
+        parent = std::move(*child);
+        EXPECT(static_cast<bool>(parent));
+    }
+
+    // 4. stacktrace saturates extreme skip values instead of wrapping to 0.
+    {
+        std::array<std::uintptr_t, 4> pcs{};
+        EXPECT_EQ(
+            mthread::stacktrace::capture_addresses(pcs, std::numeric_limits<std::size_t>::max()),
+            std::size_t{0});
+        EXPECT(mthread::stacktrace::capture(std::numeric_limits<std::size_t>::max(), 4).empty());
+    }
+}
+
 TEST("mthread.diag formatters format reworked public types") {
     EXPECT_EQ(std::format("{}", mthread::library_version()), std::string{MTHREAD_VERSION_STRING});
     EXPECT_EQ(std::format("{}", mthread::error{}), std::string{"ok"});

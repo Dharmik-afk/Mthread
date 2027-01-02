@@ -126,17 +126,16 @@ public:
     }
 
     [[nodiscard]] static inline result<manager> create(manager_options opts = {}) {
-        const auto [compute_count, hw] = resolved_compute_count(opts);
-        const auto [comp_opts, block_opts] = resolve_topology_options(opts, hw);
+        const init_plan plan = build_init_plan(opts);
 
-        auto pool_res = worker_pool::create(compute_count, comp_opts);
+        auto pool_res = worker_pool::create(plan.compute_count, plan.compute_opts);
         if (!pool_res) {
             return fail(pool_res.error());
         }
 
         std::optional<worker_pool> blocking_pool;
         if (opts.blocking_threads > 0) {
-            auto block_res = worker_pool::create(opts.blocking_threads, block_opts);
+            auto block_res = worker_pool::create(opts.blocking_threads, plan.blocking_opts);
             if (!block_res) {
                 (void)pool_res->stop();
                 return fail(block_res.error());
@@ -354,7 +353,7 @@ public:
         MTHREAD_REQUIRE(state_ != nullptr);
         const bool open = state_->counts.with([](const manager_detail::tracking_counts& c) {
             return c.phase == manager_detail::lifecycle_phase::open;
-        });
+        }) && !state_->repeating_stop.stop_requested();
         if (!open) {
             return task<void>::failed(errc::closed);
         }

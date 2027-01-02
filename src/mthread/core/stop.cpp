@@ -18,9 +18,9 @@ struct stop_state {
     std::atomic<std::size_t> strong{1};
     // +1 implicit weak reference held while strong > 0.
     std::atomic<std::size_t> weak{1};
+    std::atomic<bool> requested{false};
     std::mutex mtx;
     std::condition_variable cv;
-    bool requested{false};
     std::uint64_t next_id{1};
     std::deque<stop_callback_node> callbacks;
     stop_waiter* waiter_head{nullptr};
@@ -30,18 +30,17 @@ struct stop_state {
     std::uint64_t running_id{0};
     std::thread::id runner_thread{};
 
-    [[nodiscard]] bool is_requested() noexcept {
-        std::scoped_lock lk(mtx);
-        return requested;
+    [[nodiscard]] bool is_requested() const noexcept {
+        return requested.load(std::memory_order_acquire);
     }
 
     bool request_stop() noexcept {
         std::vector<stop_state*> children;
         std::unique_lock lk(mtx);
-        if (requested) {
+        if (requested.load(std::memory_order_relaxed)) {
             return false;
         }
-        requested = true;
+        requested.store(true, std::memory_order_release);
         children = std::move(linked_children);
         runner_thread = std::this_thread::get_id();
         cv.notify_all();
@@ -54,6 +53,8 @@ struct stop_state {
 
             if (node.fn) {
                 node.fn();
+                // Destroy captured payload off-lock so dtors may safely call requested()/remove().
+                node.fn.reset();
             }
 
             lk.lock();
@@ -143,8 +144,9 @@ struct stop_state {
     }
 
     bool register_waiter(stop_waiter& node) noexcept {
+        MTHREAD_REQUIRE(node.callback != nullptr);
         std::scoped_lock lk(mtx);
-        if (requested) {
+        if (requested.load(std::memory_order_relaxed)) {
             return false;
         }
         MTHREAD_REQUIRE(!node.registered);
@@ -184,17 +186,18 @@ struct stop_state {
     }
 
     std::uint64_t register_callback(fn::unique_fn<void() noexcept> fn) {
+        if (!fn) {
+            return 0;
+        }
         {
             std::scoped_lock lk(mtx);
-            if (!requested) {
+            if (!requested.load(std::memory_order_relaxed)) {
                 const std::uint64_t id = next_id++;
                 callbacks.push_back(stop_callback_node{.id = id, .fn = std::move(fn)});
                 return id;
             }
         }
-        if (fn) {
-            fn();
-        }
+        fn();
         return 0;
     }
 
@@ -202,10 +205,13 @@ struct stop_state {
         if (id == 0) {
             return;
         }
+        fn::unique_fn<void() noexcept> doomed{};
         std::unique_lock lk(mtx);
         for (auto it = callbacks.begin(); it != callbacks.end(); ++it) {
             if (it->id == id) {
+                doomed = std::move(it->fn);
                 callbacks.erase(it);
+                lk.unlock();
                 return;
             }
         }
@@ -216,7 +222,7 @@ struct stop_state {
 
     [[nodiscard]] bool sleep_until(time_point when) noexcept {
         std::unique_lock lk(mtx);
-        while (!requested) {
+        while (!requested.load(std::memory_order_relaxed)) {
             if (when == time_point::max()) {
                 cv.wait(lk);
                 continue;
@@ -226,9 +232,10 @@ struct stop_state {
                 break;
             }
             const auto slice = std::min(when - now, duration{std::chrono::hours{24}});
-            (void)cv.wait_until(lk, now + slice, [&] { return requested; });
+            (void)cv.wait_until(lk, now + slice,
+                                [&] { return requested.load(std::memory_order_relaxed); });
         }
-        return !requested;
+        return !requested.load(std::memory_order_relaxed);
     }
 };
 
@@ -316,7 +323,7 @@ void stop_source::link(const stop_token& parent) const {
     bool trigger_now = false;
     {
         std::scoped_lock lk(parent.state_.get()->mtx);
-        if (parent.state_.get()->requested) {
+        if (parent.state_.get()->requested.load(std::memory_order_relaxed)) {
             trigger_now = true;
         } else {
             auto& vec = parent.state_.get()->linked_children;

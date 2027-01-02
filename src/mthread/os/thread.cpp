@@ -92,7 +92,6 @@ bool os_thread::is_current_thread() const noexcept {
 }
 
 bool os_thread::start(fn::unique_fn<void() noexcept> fn) noexcept {
-    reset();
     if (should_inject_spawn_failure()) {
         return false;
     }
@@ -128,6 +127,7 @@ bool os_thread::start(fn::unique_fn<void() noexcept> fn) noexcept {
     }
 #endif
 
+    reset();
     impl_ = created;
     return true;
 }
@@ -136,6 +136,7 @@ void os_thread::join() noexcept {
     if (impl_ == nullptr) {
         return;
     }
+    MTHREAD_REQUIRE(!is_current_thread());
     auto* state = std::exchange(impl_, nullptr);
 #if defined(_WIN32)
     (void)WaitForSingleObject(state->handle, INFINITE);

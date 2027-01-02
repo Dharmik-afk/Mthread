@@ -95,7 +95,7 @@ public:
     [[nodiscard]] std::size_t approx_size() const noexcept {
         const std::size_t h = head_.load(std::memory_order_acquire);
         const std::size_t t = tail_.load(std::memory_order_acquire);
-        return h >= t ? (h - t) : 0;
+        return h - t;
     }
 
     [[nodiscard]] std::size_t ring_capacity() const noexcept { return ring_cap_; }

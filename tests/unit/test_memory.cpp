@@ -250,6 +250,28 @@ TEST("hazard_domain handles concurrent protect/retire stress cleanly") {
     EXPECT_EQ(deleted.load(std::memory_order_acquire), k_updates + 1);
 }
 
+TEST("short-lived slab and ebr domains prune TLS cache cleanly") {
+    std::atomic<int> deleted{0};
+    for (int i = 0; i < 64; ++i) {
+        auto slab = mthread::slab_allocator::create(8).value();
+        void* p = slab.allocate(64);
+        REQUIRE((p != nullptr));
+        slab.deallocate(p);
+
+        auto ebr = mthread::ebr_domain::create().value();
+        {
+            auto pin = ebr.pin();
+            EXPECT(pin.is_pinned());
+            ebr.retire(new int(i), +[](int* v) noexcept { delete v; });
+            ebr.retire(
+                &deleted,
+                +[](std::atomic<int>* d) noexcept { d->fetch_add(1, std::memory_order_relaxed); });
+        }
+        ebr.try_reclaim();
+    }
+    EXPECT_EQ(deleted.load(std::memory_order_relaxed), 64);
+}
+
 SUITE_END()
 
 #else

@@ -148,6 +148,28 @@ template <typename T> struct stream_state {
         }
         return nullptr;
     }
+
+    inline stream_waiter<T>* peek_waiting_get() noexcept {
+        while (get_head != nullptr) {
+            auto* w = get_head;
+            if (w->outcome() == waiter_waiting) {
+                return w;
+            }
+            unlink_get(w);
+        }
+        return nullptr;
+    }
+
+    inline stream_waiter<T>* peek_waiting_put() noexcept {
+        while (put_head != nullptr) {
+            auto* w = put_head;
+            if (w->outcome() == waiter_waiting) {
+                return w;
+            }
+            unlink_put(w);
+        }
+        return nullptr;
+    }
 };
 
 } // namespace mthread::coro_detail
@@ -188,15 +210,27 @@ public:
             if (state_->closed) {
                 return fail(errc::closed);
             }
-            if (auto* g = state_->pop_live_get()) {
+            while (auto* g = state_->peek_waiting_get()) {
+                // Move before winning waiter_signalled so a throwing T move never strands `g`.
                 g->value.emplace(std::move(value));
-                wake_get = g;
-            } else if (state_->count < state_->cap) {
-                state_->ring[state_->tail].emplace(std::move(value));
-                state_->tail = (state_->tail + 1) % state_->cap;
-                ++state_->count;
-            } else {
-                return fail(errc::would_block);
+                if (g->try_win(coro_detail::waiter_signalled)) {
+                    state_->unlink_get(g);
+                    wake_get = g;
+                    break;
+                }
+                value = coro_detail::take_optional(g->value);
+                g->value.reset();
+                state_->unlink_get(g);
+            }
+            if (wake_get == nullptr) {
+                if (state_->count < state_->cap) {
+                    // NOLINTNEXTLINE(bugprone-use-after-move) -- restored when try_win() fails
+                    state_->ring[state_->tail].emplace(std::move(value));
+                    state_->tail = (state_->tail + 1) % state_->cap;
+                    ++state_->count;
+                } else {
+                    return fail(errc::would_block);
+                }
             }
         }
         if (wake_get != nullptr) {
@@ -216,12 +250,20 @@ public:
                 state_->ring[state_->head].reset();
                 state_->head = (state_->head + 1) % state_->cap;
                 --state_->count;
-                if (auto* p = state_->pop_live_put()) {
+                while (auto* p = state_->peek_waiting_put()) {
+                    // Construct into ring slot before signalling `p` so throwing moves stay intact.
                     state_->ring[state_->tail].emplace(coro_detail::take_optional(p->value));
-                    p->value.reset();
-                    state_->tail = (state_->tail + 1) % state_->cap;
-                    ++state_->count;
-                    wake_put = p;
+                    if (p->try_win(coro_detail::waiter_signalled)) {
+                        p->value.reset();
+                        state_->unlink_put(p);
+                        state_->tail = (state_->tail + 1) % state_->cap;
+                        ++state_->count;
+                        wake_put = p;
+                        break;
+                    }
+                    p->value.emplace(coro_detail::take_optional(state_->ring[state_->tail]));
+                    state_->ring[state_->tail].reset();
+                    state_->unlink_put(p);
                 }
             } else if (state_->closed) {
                 return fail(errc::closed);
@@ -351,16 +393,6 @@ public:
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
                 const deadline local_dl = dl;
-                coro_detail::timer_cell_ptr local_cell;
-                if (local_dl.when() != time_point::max()) {
-                    local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
-                    if (!local_cell) {
-                        immediate_done = true;
-                        immediate_res = fail(errc::resource_exhausted);
-                        return false;
-                    }
-                    waiter.cell = local_cell;
-                }
                 // Register stop_waiter before publishing `&waiter` so we never touch `this`
                 // after another thread can resume and destroy the coroutine frame.
                 if (tok.valid()) {
@@ -374,8 +406,10 @@ public:
                         return false;
                     }
                 }
+                coro_detail::timer_cell_ptr local_cell;
                 coro_detail::stream_waiter<T>* wake_get = nullptr;
                 bool pushed = false;
+                bool alloc_failed = false;
                 {
                     std::scoped_lock lk(state->mtx);
                     if (state->closed) {
@@ -398,9 +432,21 @@ public:
                         immediate_done = true;
                         immediate_res = fail(errc::cancelled);
                     } else {
-                        state->push_put(&waiter);
-                        maybe_queued = true;
-                        pushed = true;
+                        if (local_dl.when() != time_point::max()) {
+                            local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
+                            if (!local_cell) {
+                                alloc_failed = true;
+                                immediate_done = true;
+                                immediate_res = fail(errc::resource_exhausted);
+                            } else {
+                                waiter.cell = local_cell;
+                            }
+                        }
+                        if (!alloc_failed) {
+                            state->push_put(&waiter);
+                            maybe_queued = true;
+                            pushed = true;
+                        }
                     }
                 }
                 if (!pushed) {
@@ -433,7 +479,7 @@ public:
                     return waiter.closed_flag ? fail(errc::closed) : ok();
                 }
                 unlink_if_queued();
-                return fail(coro_detail::waiter_error(out, tok));
+                return fail(coro_detail::waiter_error(out, tok, waiter.cell.get()));
             }
         };
         return put_awaiter{state_, d, tok, std::move(value)};
@@ -556,16 +602,6 @@ public:
             [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
                 waiter.caller = h;
                 const deadline local_dl = dl;
-                coro_detail::timer_cell_ptr local_cell;
-                if (local_dl.when() != time_point::max()) {
-                    local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
-                    if (!local_cell) {
-                        immediate_done = true;
-                        immediate_res = fail(errc::resource_exhausted);
-                        return false;
-                    }
-                    waiter.cell = local_cell;
-                }
                 // Register stop_waiter before publishing `&waiter` so we never touch `this`
                 // after another thread can resume and destroy the coroutine frame.
                 if (tok.valid()) {
@@ -579,8 +615,10 @@ public:
                         return false;
                     }
                 }
+                coro_detail::timer_cell_ptr local_cell;
                 coro_detail::stream_waiter<T>* wake_put = nullptr;
                 bool pushed = false;
+                bool alloc_failed = false;
                 {
                     std::scoped_lock lk(state->mtx);
                     if (state->count > 0) {
@@ -603,9 +641,21 @@ public:
                         immediate_done = true;
                         immediate_res = fail(errc::cancelled);
                     } else {
-                        state->push_get(&waiter);
-                        maybe_queued = true;
-                        pushed = true;
+                        if (local_dl.when() != time_point::max()) {
+                            local_cell = coro_detail::try_make_timer_cell(h, waiter.ctx);
+                            if (!local_cell) {
+                                alloc_failed = true;
+                                immediate_done = true;
+                                immediate_res = fail(errc::resource_exhausted);
+                            } else {
+                                waiter.cell = local_cell;
+                            }
+                        }
+                        if (!alloc_failed) {
+                            state->push_get(&waiter);
+                            maybe_queued = true;
+                            pushed = true;
+                        }
                     }
                 }
                 if (!pushed) {
@@ -641,7 +691,7 @@ public:
                     return ok(coro_detail::take_optional(waiter.value));
                 }
                 unlink_if_queued();
-                return fail(coro_detail::waiter_error(out, tok));
+                return fail(coro_detail::waiter_error(out, tok, waiter.cell.get()));
             }
         };
         return get_awaiter{state_, d, tok};

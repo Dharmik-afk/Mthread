@@ -73,24 +73,21 @@ template <typename T>
 
     // Wait on condvar if suspended on another thread / timer / async event.
     // Note: stop_waiter wakes cv immediately on cancellation without allocating a stop_hook.
-    struct wake_arg {
-        coro_detail::sync_wait_state<T>* st;
-    };
-    wake_arg arg{&state};
+    const stop_token linked_tok = linked_stop.token();
     stop_waiter sw;
-    sw.ctx = &arg;
+    sw.ctx = &state;
     sw.callback = [](stop_waiter* w) noexcept {
-        auto* a = static_cast<wake_arg*>(w->ctx);
-        std::scoped_lock lk(a->st->mtx);
-        a->st->cv.notify_all();
+        auto* st = static_cast<coro_detail::sync_wait_state<T>*>(w->ctx);
+        std::scoped_lock lk(st->mtx);
+        st->cv.notify_all();
     };
-    const bool sw_reg = register_stop_waiter(tok, sw);
+    const bool sw_reg = register_stop_waiter(linked_tok, sw);
 
     std::optional<error> early_err;
     {
         std::unique_lock lk(state.mtx);
         while (!state.done) {
-            if (tok.requested()) {
+            if (linked_tok.requested()) {
                 early_err = errc::cancelled;
                 break;
             }
@@ -109,7 +106,7 @@ template <typename T>
         }
     }
     if (sw_reg) {
-        unregister_stop_waiter(tok, sw);
+        unregister_stop_waiter(linked_tok, sw);
     }
 
     if (early_err.has_value()) {
@@ -119,10 +116,14 @@ template <typename T>
         std::unique_lock lk(state.mtx);
         state.cv.wait(lk, [&] { return state.done; });
         // Completion wins over cancellation; cancellation beats timeout.
-        if (state.outcome.has_value()) {
+        // Preserve non-cancelled errors produced by the task rather than masking them.
+        if (state.outcome.has_value() || state.outcome.error() != errc::cancelled) {
             return std::move(state.outcome);
         }
-        if (tok.requested()) {
+        if (linked_tok.requested() && *early_err == errc::cancelled) {
+            return fail(errc::cancelled);
+        }
+        if (tok.requested() || (p.ctx.tok.valid() && p.ctx.tok.requested())) {
             return fail(errc::cancelled);
         }
         return fail(*early_err);

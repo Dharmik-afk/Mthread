@@ -87,7 +87,7 @@ struct xoshiro128pp {
 
 struct alignas(cache_line_size) injection_shard {
     std::atomic<std::size_t> count{0};
-    std::mutex mtx;
+    alignas(cache_line_size) std::mutex mtx;
     std::array<std::deque<work_item*>, 3> lanes;
 };
 
@@ -474,8 +474,7 @@ struct alignas(cache_line_size) pool_shared {
         try {
 #endif
             active_worker_guard ctx_guard(this, worker_index);
-            if (opts.affinity == affinity_policy::round_robin &&
-                (requested_count > 1 || opts.affinity_offset != 0 || opts.affinity_count != 0)) {
+            if (opts.affinity == affinity_policy::round_robin) {
                 (void)os::set_current_thread_affinity(worker_index, opts.affinity_offset,
                                                       opts.affinity_count);
             }
@@ -583,6 +582,7 @@ struct alignas(cache_line_size) pool_shared {
                 }
 
                 bool should_run = false;
+                bool cancel_before_run = false;
                 const bool pool_open =
                     atomic_state.value.load(std::memory_order_acquire) == pool_state::open;
                 {
@@ -594,10 +594,11 @@ struct alignas(cache_line_size) pool_shared {
                         current->shared->running_thread = std::this_thread::get_id();
                         should_run = true;
                     } else if (!is_final(current->shared->state)) {
-                        current->shared->state = task_state::cancelled;
-                        current->shared->err = errc::cancelled;
-                        current->shared->cv.notify_all();
+                        cancel_before_run = true;
                     }
+                }
+                if (cancel_before_run) {
+                    current->shared->finish_error(errc::cancelled);
                 }
 
                 const bool keep_repeating = should_run ? current->run_once() : false;
@@ -612,6 +613,7 @@ struct alignas(cache_line_size) pool_shared {
 
                 if (current->repeat_interval) {
                     bool reschedule = false;
+                    bool cancel_after_run = false;
                     {
                         std::scoped_lock lk(mtx);
                         {
@@ -623,10 +625,7 @@ struct alignas(cache_line_size) pool_shared {
                                 current->shared->state = task_state::pending;
                                 reschedule = true;
                             } else if (!is_final(current->shared->state)) {
-                                current->shared->running_thread = {};
-                                current->shared->state = task_state::cancelled;
-                                current->shared->err = errc::cancelled;
-                                current->shared->cv.notify_all();
+                                cancel_after_run = true;
                             }
                         }
                         if (reschedule) {
@@ -640,6 +639,9 @@ struct alignas(cache_line_size) pool_shared {
                             has_scheduled.value.store(true, std::memory_order_release);
                             current = nullptr;
                         }
+                    }
+                    if (cancel_after_run) {
+                        current->shared->finish_error(errc::cancelled);
                     }
                     if (reschedule) {
                         park_ec.notify(true);
@@ -781,6 +783,32 @@ struct alignas(cache_line_size) pool_shared {
                             t.join();
                         }
                     }
+                }
+                // If an external stop() upgraded this graceful close concurrently, drain and
+                // cancel any items remaining in injection shards before publishing closed.
+                if (!immediate_stop && atomic_stop_mode.value.load(std::memory_order_acquire)) {
+                    std::vector<work_item*> late_cancelled;
+                    std::size_t late_drained = 0;
+                    for (std::size_t s = 0; s < shard_count; ++s) {
+                        auto& shard = shards[s];
+                        std::scoped_lock slk(shard.mtx);
+                        std::size_t shard_drained = 0;
+                        for (auto& lane : shard.lanes) {
+                            while (!lane.empty()) {
+                                late_cancelled.push_back(lane.front());
+                                lane.pop_front();
+                                ++shard_drained;
+                            }
+                        }
+                        if (shard_drained > 0) {
+                            shard.count.fetch_sub(shard_drained, std::memory_order_relaxed);
+                            late_drained += shard_drained;
+                        }
+                    }
+                    if (late_drained > 0) {
+                        queued_count.value.fetch_sub(late_drained, std::memory_order_acq_rel);
+                    }
+                    destroy_work_items(late_cancelled, true);
                 }
                 {
                     std::scoped_lock lk(mtx);
@@ -962,12 +990,20 @@ void task_shared_base::finish_void() noexcept {
 
 void task_shared_base::finish_error(error e) noexcept {
     bool transitioned = false;
+    std::shared_ptr<scope_state> sc;
     {
         std::scoped_lock lk(mtx);
         if (!is_final(state)) {
             err = e;
             state = (e == errc::cancelled) ? task_state::cancelled : task_state::failed;
             running_thread = {};
+            // Record scope error before releasing mtx so scope_join_and_finish never observes
+            // is_final(state) before first_error is visible (lock order t->mtx -> scope.mtx).
+            if (e.is_error() && e != errc::cancelled) {
+                if (auto locked = scope_ref.lock()) {
+                    record_scope_error(*locked, e);
+                }
+            }
             transitioned = true;
         }
     }
@@ -976,11 +1012,6 @@ void task_shared_base::finish_error(error e) noexcept {
     }
     cv.notify_all();
     notify_done_waiters();
-    if (e.is_error() && e != errc::cancelled) {
-        if (auto sc = scope_ref.lock()) {
-            record_scope_error(*sc, e);
-        }
-    }
 }
 
 void task_shared_base::finish_value_notify() noexcept {
@@ -1004,8 +1035,11 @@ stop_token scope_token(const scope_state& state) noexcept {
 
 bool scope_register_task(scope_state& state, std::shared_ptr<task_shared_base> task_shared) {
     std::scoped_lock lk(state.mtx);
+    if (state.cancelled_all) {
+        return true;
+    }
     state.tasks.push_back(std::move(task_shared));
-    return state.cancelled_all;
+    return false;
 }
 
 void scope_cancel_all(scope_state& state) noexcept {
@@ -1160,7 +1194,10 @@ result<void> enqueue_ready(const std::shared_ptr<pool_shared>& pool, priority pr
         g_active_worker.index < pool->requested_count) {
         pool->queued_count.value.fetch_add(1, std::memory_order_acq_rel);
         if (pool->atomic_state.value.load(std::memory_order_acquire) != pool_state::open) {
-            pool->queued_count.value.fetch_sub(1, std::memory_order_acq_rel);
+            if (pool->queued_count.value.fetch_sub(1, std::memory_order_acq_rel) == 1 &&
+                pool->shutdown_barrier_done.value.load(std::memory_order_acquire)) {
+                pool->park_ec.notify(true);
+            }
             delete item;
             return fail(pool_closed_error(*pool));
         }
@@ -1196,7 +1233,10 @@ result<void> enqueue_ready(const std::shared_ptr<pool_shared>& pool, priority pr
         std::scoped_lock slk(shard.mtx);
         pool->queued_count.value.fetch_add(1, std::memory_order_acq_rel);
         if (pool->atomic_state.value.load(std::memory_order_acquire) != pool_state::open) {
-            pool->queued_count.value.fetch_sub(1, std::memory_order_acq_rel);
+            if (pool->queued_count.value.fetch_sub(1, std::memory_order_acq_rel) == 1 &&
+                pool->shutdown_barrier_done.value.load(std::memory_order_acquire)) {
+                pool->park_ec.notify(true);
+            }
             rejected = true;
         } else {
             shard.lanes[static_cast<std::size_t>(item->prio)].push_back(item);

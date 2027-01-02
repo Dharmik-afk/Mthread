@@ -113,7 +113,7 @@ public:
 private:
     alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::atomic<std::uint64_t> state_{0};
 #if !defined(MTHREAD_MODEL_CHECK)
-    std::mutex mtx_{};
+    alignas(MTHREAD_EXEC_CACHE_LINE_SIZE) std::mutex mtx_{};
     std::condition_variable cv_{};
 #endif
 };

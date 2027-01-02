@@ -642,4 +642,50 @@ TEST("work-stealing pool handles nested fan-out, deque growth, and LIFO non-star
     EXPECT_EQ(pinned_task.get().value_or(0), 99);
 }
 
+TEST("scope preserves failed task errors, repeating lvalue callables, and close/stop races") {
+    for (int iter = 0; iter < 50; ++iter) {
+        mthread::worker_pool pool{2};
+        auto sr = pool.scope([](mthread::task_scope& s) {
+            auto h = s.run([]() -> mthread::result<void> {
+                return mthread::fail(mthread::errc::invalid_argument);
+            });
+            auto r = h.get();
+            EXPECT(!r && r.error() == mthread::errc::invalid_argument);
+        });
+        EXPECT(!sr && sr.error() == mthread::errc::invalid_argument);
+        EXPECT(pool.close().has_value());
+    }
+
+    // Lvalue-only callable compiles and runs via repeating_raw_return_t.
+    struct lvalue_only_ticker {
+        std::atomic<int>* count;
+        void operator()() & noexcept { count->fetch_add(1, std::memory_order_relaxed); }
+        void operator()() && = delete;
+    };
+    std::atomic<int> ticks{0};
+    {
+        mthread::worker_pool pool{1};
+        auto rep = pool.run_every(5ms, lvalue_only_ticker{&ticks});
+        std::this_thread::sleep_for(25ms);
+        rep.cancel();
+        EXPECT((rep.get().error() == mthread::errc::cancelled));
+        EXPECT(pool.close().has_value());
+    }
+    EXPECT_GE(ticks.load(std::memory_order_relaxed), 1);
+
+    // Concurrent close() + external stop() drains shards without hanging.
+    for (int iter = 0; iter < 20; ++iter) {
+        mthread::worker_pool pool{2};
+        for (int i = 0; i < 32; ++i) {
+            (void)pool.post([] { std::this_thread::sleep_for(1ms); });
+        }
+        std::thread stopper([&] {
+            std::this_thread::yield();
+            (void)pool.stop();
+        });
+        (void)pool.close();
+        stopper.join();
+    }
+}
+
 SUITE_END()
