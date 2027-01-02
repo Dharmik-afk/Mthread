@@ -4,7 +4,7 @@ A C++23 modules-first (`import std;`) multithreading, cooperative cancellation, 
 
 ## Status
 
-Currently at **v0.5.3** (`VERSION` `0.5.3`, Wave 3 patch — closes `mthread.manager` `stop()`/admission cancellation race and stabilizes `test_manager.cpp` M2 cancellation test; prior `v0.5.2` tagged at `873abd9`, `v0.5.1` at `c652990`, `v0.5.0` at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
+Currently at **v0.5.4** (`VERSION` `0.5.4`, Wave 3 patch — strictly non-breaking cross-module bugfix, race/deadlock/UAF, and hot-path patch on top of `v0.5.3`; prior `v0.5.3` tagged at `00a2c92`, `v0.5.2` at `873abd9`, `v0.5.1` at `c652990`, `v0.5.0` at `78738c3`) across **`mthread.core`**, **`mthread.sync`**, **`mthread.exec`**, **`mthread.memory`**, **`mthread.coro`**, **`mthread.sim`**, **`mthread.diag`**, **`mthread.manager`**, umbrella **`mthread`**, **`examples/`**, **`benchmarks/`**, and **`specs/`**.
 
 ### Implemented Modules
 

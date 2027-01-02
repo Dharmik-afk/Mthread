@@ -72,6 +72,18 @@ public:
         }
     }
 
+    // Rolls back k_writing -> k_empty if value construction throws, preserving k_closed_bit.
+    void abort_put() noexcept {
+        std::uint8_t s = state_.load(std::memory_order_relaxed);
+        for (;;) {
+            const auto next = static_cast<std::uint8_t>(s & ~k_phase_mask);
+            if (state_.compare_exchange_weak(s, next, std::memory_order_release,
+                                             std::memory_order_relaxed)) {
+                return;
+            }
+        }
+    }
+
     [[nodiscard]] oneshot_op try_begin_take() noexcept {
         std::uint8_t s = state_.load(std::memory_order_acquire);
         for (;;) {

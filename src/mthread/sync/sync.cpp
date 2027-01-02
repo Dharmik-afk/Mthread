@@ -96,9 +96,11 @@ struct spsc_sync_state {
     std::condition_variable cv_not_full;
     std::condition_variable cv_not_empty;
 
+    enum class notify_target : std::uint8_t { not_empty, not_full, all };
+
     explicit spsc_sync_state(std::size_t requested_capacity) noexcept : ring(requested_capacity) {}
 
-    void notify_waiters(bool wake_all) noexcept {
+    void notify_waiters(notify_target target) noexcept {
         std::atomic_thread_fence(std::memory_order_seq_cst);
         if (waiters.value.load(std::memory_order_relaxed) == 0) {
             return;
@@ -106,12 +108,17 @@ struct spsc_sync_state {
         {
             std::scoped_lock lk(mtx);
         }
-        if (wake_all) {
+        switch (target) {
+        case notify_target::not_empty:
+            cv_not_empty.notify_one();
+            break;
+        case notify_target::not_full:
+            cv_not_full.notify_one();
+            break;
+        case notify_target::all:
             cv_not_full.notify_all();
             cv_not_empty.notify_all();
-        } else {
-            cv_not_full.notify_one();
-            cv_not_empty.notify_one();
+            break;
         }
     }
 };
@@ -168,7 +175,7 @@ bool spsc_is_closed(const spsc_sync_state& state) noexcept {
 
 void spsc_close(spsc_sync_state& state) noexcept {
     state.closed.value.store(true, std::memory_order_release);
-    state.notify_waiters(true);
+    state.notify_waiters(spsc_sync_state::notify_target::all);
 }
 
 result<void> spsc_begin_push(spsc_sync_state& state, std::size_t& out_slot,
@@ -187,7 +194,7 @@ result<void> spsc_begin_push(spsc_sync_state& state, std::size_t& out_slot,
 
 void spsc_commit_push(spsc_sync_state& state, std::size_t head) noexcept {
     state.ring.commit_push(head);
-    state.notify_waiters(false);
+    state.notify_waiters(spsc_sync_state::notify_target::not_empty);
 }
 
 result<void> spsc_wait_push(spsc_sync_state& state, deadline d, const stop_token& tok,
@@ -201,32 +208,22 @@ result<void> spsc_wait_push(spsc_sync_state& state, deadline d, const stop_token
         ~waiter_guard() noexcept { cnt.fetch_sub(1, std::memory_order_relaxed); }
     } wg{state.waiters.value};
 
-    {
-        std::unique_lock lk(state.mtx);
-        bool ready = false;
-        bool is_closed = false;
-        auto waited = wait::wait_until(lk, state.cv_not_full, d, tok, [&] {
-            if (state.closed.value.load(std::memory_order_acquire)) {
-                is_closed = true;
-                return true;
-            }
-            if (state.ring.try_begin_push(out_slot, out_head)) {
-                ready = true;
-                return true;
-            }
-            return false;
-        });
-        if (!waited) {
-            return fail(waited.error());
+    std::unique_lock lk(state.mtx);
+    bool is_closed = false;
+    auto waited = wait::wait_until(lk, state.cv_not_full, d, tok, [&] {
+        if (state.closed.value.load(std::memory_order_acquire)) {
+            is_closed = true;
+            return true;
         }
-        if (is_closed) {
-            return fail(errc::closed);
-        }
-        if (ready) {
-            return ok();
-        }
+        return state.ring.try_begin_push(out_slot, out_head);
+    });
+    if (!waited) {
+        return fail(waited.error());
     }
-    return fail(errc::would_block);
+    if (is_closed) {
+        return fail(errc::closed);
+    }
+    return ok();
 }
 
 result<void> spsc_begin_pop(spsc_sync_state& state, std::size_t& out_slot,
@@ -246,7 +243,7 @@ result<void> spsc_begin_pop(spsc_sync_state& state, std::size_t& out_slot,
 
 void spsc_commit_pop(spsc_sync_state& state, std::size_t tail) noexcept {
     state.ring.commit_pop(tail);
-    state.notify_waiters(false);
+    state.notify_waiters(spsc_sync_state::notify_target::not_full);
 }
 
 result<void> spsc_wait_pop(spsc_sync_state& state, deadline d, const stop_token& tok,
@@ -259,36 +256,28 @@ result<void> spsc_wait_pop(spsc_sync_state& state, deadline d, const stop_token&
         ~waiter_guard() noexcept { cnt.fetch_sub(1, std::memory_order_relaxed); }
     } wg{state.waiters.value};
 
-    {
-        std::unique_lock lk(state.mtx);
-        bool ready = false;
-        bool is_closed = false;
-        auto waited = wait::wait_until(lk, state.cv_not_empty, d, tok, [&] {
+    std::unique_lock lk(state.mtx);
+    bool is_closed = false;
+    auto waited = wait::wait_until(lk, state.cv_not_empty, d, tok, [&] {
+        if (state.ring.try_begin_pop(out_slot, out_tail)) {
+            return true;
+        }
+        if (state.closed.value.load(std::memory_order_acquire)) {
             if (state.ring.try_begin_pop(out_slot, out_tail)) {
-                ready = true;
                 return true;
             }
-            if (state.closed.value.load(std::memory_order_acquire)) {
-                if (state.ring.try_begin_pop(out_slot, out_tail)) {
-                    ready = true;
-                    return true;
-                }
-                is_closed = true;
-                return true;
-            }
-            return false;
-        });
-        if (!waited) {
-            return fail(waited.error());
+            is_closed = true;
+            return true;
         }
-        if (ready) {
-            return ok();
-        }
-        if (is_closed) {
-            return fail(errc::closed);
-        }
+        return false;
+    });
+    if (!waited) {
+        return fail(waited.error());
     }
-    return fail(errc::would_block);
+    if (is_closed) {
+        return fail(errc::closed);
+    }
+    return ok();
 }
 
 void spsc_drain_range(const spsc_sync_state& state, std::size_t& out_tail, std::size_t& out_head,
@@ -317,6 +306,11 @@ result<void> oneshot_try_begin_put(oneshot_sync_state& state) noexcept {
 
 void oneshot_commit_put(oneshot_sync_state& state) noexcept {
     state.ctrl.commit_put();
+    state.notify_waiters();
+}
+
+void oneshot_abort_put(oneshot_sync_state& state) noexcept {
+    state.ctrl.abort_put();
     state.notify_waiters();
 }
 
@@ -688,7 +682,7 @@ std::optional<write_guard> rw_lock::try_hold() {
     MTHREAD_REQUIRE(s != nullptr);
     {
         std::scoped_lock lk(s->mtx);
-        if (s->writer_active || sync::has_readers_locked(*s)) {
+        if (s->writer_active || s->waiting_writers > 0 || sync::has_readers_locked(*s)) {
             return std::nullopt;
         }
         s->writer_active = true;
@@ -855,32 +849,38 @@ result<void> barrier::arrive_and_await_in(deadline d, const stop_token& tok) {
     return ok();
 }
 
-sharded_counter::sharded_counter() : state_(std::make_shared<sync::sharded_counter_state>()) {}
+namespace sync {
+
+void destroy_sharded_counter_state(sharded_counter_state* state) noexcept {
+    delete state;
+}
+
+} // namespace sync
+
+sharded_counter::sharded_counter() : state_(new sync::sharded_counter_state()) {}
 
 void sharded_counter::add(std::int64_t delta) noexcept {
-    auto s = state_;
-    MTHREAD_REQUIRE(s != nullptr);
-    s->shards[sync::current_shard_index(s->shard_mask)].value.fetch_add(delta,
-                                                                        std::memory_order_relaxed);
+    MTHREAD_REQUIRE(state_ != nullptr);
+    state_->shards[sync::current_shard_index(state_->shard_mask)].value.fetch_add(
+        delta, std::memory_order_relaxed);
 }
 
 std::int64_t sharded_counter::load() const noexcept {
-    auto s = state_;
-    MTHREAD_REQUIRE(s != nullptr);
+    MTHREAD_REQUIRE(state_ != nullptr);
     std::uint64_t total = 0;
-    for (std::size_t i = 0; i < s->shard_count; ++i) {
-        total += static_cast<std::uint64_t>(s->shards[i].value.load(std::memory_order_relaxed));
+    for (std::size_t i = 0; i < state_->shard_count; ++i) {
+        total +=
+            static_cast<std::uint64_t>(state_->shards[i].value.load(std::memory_order_relaxed));
     }
     return static_cast<std::int64_t>(total);
 }
 
 std::int64_t sharded_counter::take() noexcept {
-    auto s = state_;
-    MTHREAD_REQUIRE(s != nullptr);
+    MTHREAD_REQUIRE(state_ != nullptr);
     std::uint64_t total = 0;
-    for (std::size_t i = 0; i < s->shard_count; ++i) {
-        total +=
-            static_cast<std::uint64_t>(s->shards[i].value.exchange(0, std::memory_order_relaxed));
+    for (std::size_t i = 0; i < state_->shard_count; ++i) {
+        total += static_cast<std::uint64_t>(
+            state_->shards[i].value.exchange(0, std::memory_order_relaxed));
     }
     return static_cast<std::int64_t>(total);
 }

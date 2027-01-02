@@ -22,7 +22,7 @@ resolve_topology_options(const manager_options& opts,
                          std::size_t hardware_cpus = std::thread::hardware_concurrency()) noexcept {
     return manager_detail::resolve_pool_options(opts.topology, opts.compute_threads, opts.compute,
                                                 opts.blocking_threads, opts.blocking,
-                                                hardware_cpus);
+                                                std::max<std::size_t>(1, hardware_cpus));
 }
 
 } // namespace mthread

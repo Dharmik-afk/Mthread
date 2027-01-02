@@ -1,4 +1,5 @@
 module;
+#include <cstdio>
 #include <mthread/macros.hpp>
 
 module mthread.core;
@@ -9,10 +10,11 @@ extern "C" {
 
 [[noreturn]] MTHREAD_CORE_API void
 mthread_on_assert_fail(const char* file, int line, const char* func, const char* expr) noexcept {
-    std::cerr << "Mthread assertion failed: (" << (expr ? expr : "<unknown>") << ") at "
-              << (file ? file : "<unknown>") << ':' << line << " in " << (func ? func : "<unknown>")
-              << '\n';
-    std::cerr.flush();
+    // Use stdio rather than std::cerr to avoid iostream locking/allocation/destruction-order traps.
+    (void)std::fprintf(stderr, "Mthread assertion failed: (%s) at %s:%d in %s\n",
+                       expr != nullptr ? expr : "<unknown>", file != nullptr ? file : "<unknown>",
+                       line, func != nullptr ? func : "<unknown>");
+    (void)std::fflush(stderr);
     std::abort();
 }
 

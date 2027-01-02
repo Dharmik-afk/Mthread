@@ -141,6 +141,23 @@ TEST("sim_manager supports adopted sim_scheduler and run_every never blocks wait
     EXPECT(mgr.token().requested());
     EXPECT((rep.get().error() == mthread::errc::cancelled));
     EXPECT_EQ(mgr.in_flight(), std::size_t{0});
+
+    // Non-coro wrapper links root_stop, and run_in saturates huge durations safely.
+    mthread::sim_manager stop_mgr{303};
+    bool saw_root_stop = false;
+    auto st_task = stop_mgr.run([&](const mthread::stop_token& tok) {
+        (void)stop_mgr.stop();
+        saw_root_stop = tok.requested();
+    });
+    EXPECT(st_task.get().has_value());
+    EXPECT(saw_root_stop);
+
+    mthread::sim_manager sat_mgr{404};
+    auto cls = sat_mgr.add_class(1).value();
+    auto sat_res = sat_mgr.run_in(std::chrono::seconds::max(), cls, [] { return 11; });
+    REQUIRE(sat_res.has_value());
+    EXPECT_EQ(sat_res->get().value(), 11);
+    EXPECT(sat_mgr.close().has_value());
 }
 
 SUITE_END()

@@ -72,9 +72,7 @@ export namespace mthread {
 
 class worker_pool {
     template <typename R> [[nodiscard]] static task<R> make_failed_task(error err) {
-        auto t_shared = std::make_shared<exec::task_shared<R>>();
-        t_shared->finish_error(err);
-        return task<R>{std::move(t_shared)};
+        return task<R>::failed(err);
     }
 
     explicit inline worker_pool(std::shared_ptr<exec::pool_shared> shared) noexcept
@@ -169,13 +167,30 @@ public:
     [[nodiscard]] auto run_after(std::chrono::duration<Rep, Period> delay, Fn&& fn,
                                  Args&&... args) {
         MTHREAD_REQUIRE(shared_ != nullptr);
-        const auto now = clock::now();
         if (delay <= std::chrono::duration<Rep, Period>::zero()) {
             return run(priority::normal, std::forward<Fn>(fn), std::forward<Args>(args)...);
         }
+        const auto now = clock::now();
         const auto dur = time::saturating_duration(delay);
-        return run_at(time::saturating_deadline(now, dur), std::forward<Fn>(fn),
-                      std::forward<Args>(args)...);
+        const auto when = time::saturating_deadline(now, dur);
+        using R = exec::task_value_t<Fn, Args...>;
+        if (!exec::is_pool_open(*shared_)) {
+            return make_failed_task<R>(exec::pool_closed_error(*shared_));
+        }
+        auto t_shared = std::make_shared<exec::task_shared<R>>();
+        t_shared->state = task_state::pending;
+        auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
+        auto bound_args = std::make_tuple(std::forward<Args>(args)...);
+        fn::unique_fn<bool() noexcept> run_once{
+            [t_shared, f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
+                exec::execute_task_body<R>(t_shared, f, a);
+                return false;
+            }};
+        auto res = exec::enqueue_scheduled(shared_, when, now, t_shared, std::move(run_once));
+        if (!res) {
+            t_shared->finish_error(res.error());
+        }
+        return task<R>{std::move(t_shared)};
     }
 
     template <typename Fn, typename... Args>
@@ -219,7 +234,7 @@ public:
         requires exec::repeating_invocable<Fn, Args...>
     [[nodiscard]] task<void> run_every(std::chrono::duration<Rep, Period> interval, Fn&& fn,
                                        Args&&... args) {
-        using raw_ret = exec::task_raw_return_t<Fn, Args...>;
+        using raw_ret = exec::repeating_raw_return_t<Fn, Args...>;
         static_assert(std::is_void_v<raw_ret> || std::same_as<raw_ret, result<void>>,
                       "worker_pool::run_every callable must return void or result<void>");
         MTHREAD_REQUIRE(shared_ != nullptr);

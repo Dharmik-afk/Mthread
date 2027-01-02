@@ -92,7 +92,6 @@ bool os_thread::is_current_thread() const noexcept {
 }
 
 bool os_thread::start(fn::unique_fn<void() noexcept> fn) noexcept {
-    reset();
     if (should_inject_spawn_failure()) {
         return false;
     }
@@ -128,6 +127,7 @@ bool os_thread::start(fn::unique_fn<void() noexcept> fn) noexcept {
     }
 #endif
 
+    reset();
     impl_ = created;
     return true;
 }
@@ -135,6 +135,10 @@ bool os_thread::start(fn::unique_fn<void() noexcept> fn) noexcept {
 void os_thread::join() noexcept {
     if (impl_ == nullptr) {
         return;
+    }
+    // mthread_os sits below mthread_core, so abort directly instead of calling MTHREAD_REQUIRE.
+    if (is_current_thread()) {
+        std::abort();
     }
     auto* state = std::exchange(impl_, nullptr);
 #if defined(_WIN32)

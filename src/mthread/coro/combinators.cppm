@@ -486,12 +486,14 @@ template <typename T>
 [[nodiscard]] co_task<T> transfer(co_task<T> task, coro_scheduler target, stop_token tok = {}) {
     struct hop_awaiter {
         coro_scheduler sched;
-        std::coroutine_handle<> caller{};
+        std::coroutine_handle<> handle{};
+        bool dropped{false};
 
-        static inline void thunk(void* arg, bool /*dropped*/) noexcept {
-            auto h = std::coroutine_handle<>::from_address(arg);
-            if (h) {
-                h.resume();
+        static inline void thunk(void* arg, bool was_dropped) noexcept {
+            auto* self = static_cast<hop_awaiter*>(arg);
+            self->dropped = was_dropped;
+            if (self->handle) {
+                self->handle.resume();
             }
         }
 
@@ -500,18 +502,20 @@ template <typename T>
         }
 
         [[nodiscard]] inline bool await_suspend(std::coroutine_handle<> h) noexcept {
-            caller = h;
-            return sched.post(priority::normal, &thunk, h.address()).has_value();
+            handle = h;
+            return sched.post(priority::normal, &thunk, this).has_value();
         }
 
-        inline void await_resume() const noexcept {}
+        [[nodiscard]] inline bool await_resume() const noexcept { return !dropped; }
     };
 
     if (tok.requested()) {
         co_return fail(errc::cancelled);
     }
     auto res = co_await std::move(task);
-    co_await hop_awaiter{.sched = target};
+    if (!co_await hop_awaiter{.sched = target}) {
+        co_return fail(errc::cancelled);
+    }
     if (tok.requested() && res.has_value()) {
         co_return fail(errc::cancelled);
     }
@@ -525,18 +529,54 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] co_task<T> transfer(co_task<T> task, strand& target, stop_token tok = {}) {
-    auto body = [](co_task<T> inner, strand* st, stop_token tk) -> co_task<T> {
+    struct strand_hop_awaiter {
+        struct owner_node : coro_detail::strand_node {
+            strand_hop_awaiter* owner{nullptr};
+        };
+
+        std::shared_ptr<coro_detail::strand_state> state;
+        owner_node node{};
+        std::coroutine_handle<> caller{};
+        bool dropped{false};
+
+        static inline void resume_node(coro_detail::strand_node* self, bool was_dropped) noexcept {
+            auto* n = static_cast<owner_node*>(self);
+            n->owner->dropped = was_dropped;
+            auto h = n->owner->caller;
+            if (h) {
+                h.resume();
+            }
+        }
+
+        [[nodiscard]] inline bool await_ready() const noexcept { return false; }
+
+        inline void await_suspend(std::coroutine_handle<> h) noexcept {
+            caller = h;
+            node.owner = this;
+            node.invoke = &resume_node;
+            state->enqueue(&node, true);
+        }
+
+        [[nodiscard]] inline bool await_resume() const noexcept { return !dropped; }
+    };
+
+    // Capture shared_ptr<strand_state> (never raw strand*) so lazy transfer stays valid even if
+    // `target` is moved or destroyed before the returned co_task is awaited.
+    auto body = [](co_task<T> inner, std::shared_ptr<coro_detail::strand_state> st,
+                   stop_token tk) -> co_task<T> {
         if (tk.requested()) {
             co_return fail(errc::cancelled);
         }
         auto res = co_await std::move(inner);
-        co_await st->schedule();
+        if (!co_await strand_hop_awaiter{.state = std::move(st)}) {
+            co_return fail(errc::cancelled);
+        }
         if (tk.requested() && res.has_value()) {
             co_return fail(errc::cancelled);
         }
         co_return res;
     };
-    return body(std::move(task), &target, std::move(tok));
+    return body(std::move(task), strand_state_of(target), std::move(tok));
 }
 
 template <typename... Ts>

@@ -122,8 +122,10 @@ public:
     ~chase_lev_deque() noexcept = default;
 #else
     explicit chase_lev_deque(std::size_t initial_capacity = 64) noexcept {
+        constexpr std::size_t max_cap = (static_cast<std::size_t>(-1) >> 1U) + 1U;
+        const std::size_t target = initial_capacity > max_cap ? max_cap : initial_capacity;
         std::size_t cap = 16;
-        while (cap < initial_capacity) {
+        while (cap < target) {
             cap *= 2;
         }
         buffer_.store(ring_buffer::create(static_cast<std::int64_t>(cap)),

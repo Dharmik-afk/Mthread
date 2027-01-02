@@ -13,13 +13,6 @@ inline constexpr std::size_t k_ebr_reclaim_threshold = 32;
 
 std::atomic<std::uint64_t> g_next_ebr_domain_id{1};
 
-struct ebr_retire_node {
-    void* ptr{nullptr};
-    void (*deleter)(void*) noexcept {nullptr};
-    std::uint64_t retire_epoch{0};
-    ebr_retire_node* next{nullptr};
-};
-
 } // namespace
 
 struct alignas(cache_line_size) ebr_slot {
@@ -29,13 +22,18 @@ struct alignas(cache_line_size) ebr_slot {
     bool claimed{false};
     ebr_retire_node* local_head{nullptr};
     std::size_t local_count{0};
+    ebr_slot* next{nullptr};
 };
 
 struct ebr_state {
+    // mthread-packed-atomics: control-block strong/weak refcounts share one cache line.
+    std::atomic<std::size_t> strong{1};
+    // +1 implicit weak reference held while strong > 0.
+    std::atomic<std::size_t> weak{1};
     std::uint64_t domain_id;
     cache_aligned<std::atomic<std::uint64_t>> global_epoch{0};
     std::mutex slots_mtx;
-    std::vector<std::unique_ptr<ebr_slot>> slots;
+    ebr_slot* slots_head{nullptr};
     std::mutex retired_mtx;
     ebr_retire_node* orphan_head{nullptr};
 
@@ -44,13 +42,13 @@ struct ebr_state {
 
     ~ebr_state() noexcept {
         // Drain all remaining retired nodes on domain destruction.
-        for (auto& slot : slots) {
-            if (!slot) {
-                continue;
-            }
+        ebr_slot* slot = slots_head;
+        slots_head = nullptr;
+        while (slot != nullptr) {
+            ebr_slot* next = slot->next;
             drain_list(slot->local_head);
-            slot->local_head = nullptr;
-            slot->local_count = 0;
+            delete slot;
+            slot = next;
         }
         drain_list(orphan_head);
         orphan_head = nullptr;
@@ -59,43 +57,72 @@ struct ebr_state {
     ebr_state(const ebr_state&) = delete;
     ebr_state& operator=(const ebr_state&) = delete;
 
+    static void retain_weak(ebr_state* st) noexcept {
+        st->weak.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static void release_weak(ebr_state* st) noexcept {
+        if (st->weak.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            delete st;
+        }
+    }
+
+    static void retain_strong(ebr_state* st) noexcept {
+        st->strong.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static void release_strong(ebr_state* st) noexcept {
+        if (st->strong.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            // Drain retired nodes synchronously when the last owner/guard dies, even if TLS caches
+            // still hold a weak reference to this control block.
+            st->drain_all_retired();
+            release_weak(st);
+        }
+    }
+
+    void drain_all_retired() noexcept {
+        for (ebr_slot* slot = slots_head; slot != nullptr; slot = slot->next) {
+            ebr_retire_node* local = std::exchange(slot->local_head, nullptr);
+            slot->local_count = 0;
+            drain_list(local);
+        }
+        ebr_retire_node* orphans = std::exchange(orphan_head, nullptr);
+        drain_list(orphans);
+    }
+
+    static bool is_alive(const ebr_state* st) noexcept {
+        return st->strong.load(std::memory_order_acquire) != 0;
+    }
+
     static void drain_list(ebr_retire_node* head) noexcept {
         while (head != nullptr) {
             ebr_retire_node* next = head->next;
-            if (head->deleter != nullptr) {
-                head->deleter(head->ptr);
+            // Node callback deletes the concrete derived node to avoid non-virtual base delete UB.
+            if (head->run != nullptr) {
+                head->run(head);
             }
-            delete head;
             head = next;
         }
     }
 
     [[nodiscard]] ebr_slot* acquire_slot() noexcept {
         std::scoped_lock lk(slots_mtx);
-        for (auto& slot : slots) {
-            if (slot && !slot->claimed) {
+        for (ebr_slot* slot = slots_head; slot != nullptr; slot = slot->next) {
+            if (!slot->claimed) {
                 slot->claimed = true;
                 slot->pin_depth = 0;
                 slot->epoch_and_pin.store(0, std::memory_order_release);
-                return slot.get();
+                return slot;
             }
         }
-        auto slot = std::unique_ptr<ebr_slot>(new (std::nothrow) ebr_slot{});
-        if (!slot) {
+        auto* slot = new (std::nothrow) ebr_slot{};
+        if (slot == nullptr) {
             return nullptr;
         }
         slot->claimed = true;
-        ebr_slot* raw = slot.get();
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            slots.push_back(std::move(slot));
-        } catch (...) {
-            return nullptr;
-        }
-#else
-        slots.push_back(std::move(slot));
-#endif
-        return raw;
+        slot->next = slots_head;
+        slots_head = slot;
+        return slot;
     }
 
     void release_slot(ebr_slot* slot) noexcept {
@@ -129,10 +156,7 @@ struct ebr_state {
         std::atomic_thread_fence(std::memory_order_seq_cst);
         {
             std::scoped_lock lk(slots_mtx);
-            for (const auto& slot : slots) {
-                if (!slot) {
-                    continue;
-                }
+            for (const ebr_slot* slot = slots_head; slot != nullptr; slot = slot->next) {
                 const std::uint64_t val = slot->epoch_and_pin.load(std::memory_order_acquire);
                 if ((val & 1ULL) != 0ULL && (val >> 1ULL) != g) {
                     can_advance = false;
@@ -199,57 +223,90 @@ struct ebr_state {
 namespace {
 
 struct tls_ebr_entry {
-    std::weak_ptr<ebr_state> state;
+    std::uint64_t domain_id{0};
+    ebr_state* state{nullptr};
     ebr_slot* slot{nullptr};
+    tls_ebr_entry* next{nullptr};
 };
 
 struct tls_ebr_cache {
-    std::vector<std::pair<std::uint64_t, tls_ebr_entry>> entries;
+    tls_ebr_entry* head{nullptr};
 
     ~tls_ebr_cache() noexcept {
-        for (auto& [id, entry] : entries) {
-            (void)id;
-            if (auto st = entry.state.lock()) {
-                st->release_slot(entry.slot);
+        tls_ebr_entry* cur = head;
+        head = nullptr;
+        while (cur != nullptr) {
+            tls_ebr_entry* next = cur->next;
+            if (cur->state != nullptr) {
+                std::size_t s = cur->state->strong.load(std::memory_order_acquire);
+                while (s != 0) {
+                    if (cur->state->strong.compare_exchange_weak(
+                            s, s + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                        cur->state->release_slot(cur->slot);
+                        ebr_state::release_strong(cur->state);
+                        break;
+                    }
+                }
+                ebr_state::release_weak(cur->state);
             }
+            delete cur;
+            cur = next;
         }
-        entries.clear();
     }
 
-    [[nodiscard]] ebr_slot* get_or_create(const std::shared_ptr<ebr_state>& st) noexcept {
+    [[nodiscard]] ebr_slot* get_or_create(ebr_state* st) noexcept {
         const std::uint64_t id = st->domain_id;
-        for (auto& [entry_id, entry] : entries) {
-            if (entry_id == id) {
-                if (!entry.state.expired()) {
-                    return entry.slot;
+        tls_ebr_entry** link = &head;
+        while (*link != nullptr) {
+            tls_ebr_entry* cur = *link;
+            if (cur->state == nullptr || !ebr_state::is_alive(cur->state)) {
+                *link = cur->next;
+                if (cur->state != nullptr) {
+                    ebr_state::release_weak(cur->state);
                 }
-                entry.state = st;
-                entry.slot = st->acquire_slot();
-                return entry.slot;
+                delete cur;
+                continue;
             }
+            if (cur->domain_id == id) {
+                return cur->slot;
+            }
+            link = &cur->next;
         }
         ebr_slot* slot = st->acquire_slot();
         if (slot == nullptr) {
             return nullptr;
         }
-#if !MTHREAD_NO_EXCEPTIONS
-        try {
-            entries.emplace_back(id, tls_ebr_entry{.state = st, .slot = slot});
-        } catch (...) {
+        auto* entry = new (std::nothrow) tls_ebr_entry{
+            .domain_id = id,
+            .state = st,
+            .slot = slot,
+            .next = head,
+        };
+        if (entry == nullptr) {
             st->release_slot(slot);
             return nullptr;
         }
-#else
-        entries.emplace_back(id, tls_ebr_entry{.state = st, .slot = slot});
-#endif
+        ebr_state::retain_weak(st);
+        head = entry;
         return slot;
     }
 
     [[nodiscard]] ebr_slot* find(std::uint64_t id) noexcept {
-        for (auto& [entry_id, entry] : entries) {
-            if (entry_id == id && !entry.state.expired()) {
-                return entry.slot;
+        tls_ebr_entry** link = &head;
+        while (*link != nullptr) {
+            tls_ebr_entry* cur = *link;
+            if (cur->state == nullptr || !ebr_state::is_alive(cur->state)) {
+                *link = cur->next;
+                if (cur->state != nullptr) {
+                    ebr_state::release_weak(cur->state);
+                }
+                delete cur;
+                continue;
             }
+            if (cur->domain_id == id) {
+                return cur->slot;
+            }
+            link = &cur->next;
         }
         return nullptr;
     }
@@ -262,6 +319,18 @@ struct tls_ebr_cache {
 
 } // namespace
 
+void retain_ebr_state(ebr_state* state) noexcept {
+    if (state != nullptr) {
+        ebr_state::retain_strong(state);
+    }
+}
+
+void release_ebr_state(ebr_state* state) noexcept {
+    if (state != nullptr) {
+        ebr_state::release_strong(state);
+    }
+}
+
 void unpin_ebr_slot(ebr_slot* slot) noexcept {
     if (slot == nullptr) {
         return;
@@ -273,18 +342,14 @@ void unpin_ebr_slot(ebr_slot* slot) noexcept {
     }
 }
 
-void retire_ebr_node(ebr_state& state, void* ptr, void (*deleter)(void*) noexcept) noexcept {
-    auto* node = new (std::nothrow) ebr_retire_node{
-        .ptr = ptr,
-        .deleter = deleter,
-        .retire_epoch = state.global_epoch.value.load(std::memory_order_acquire),
-        .next = nullptr,
-    };
-    if (node == nullptr) {
-        // Fallback: unable to allocate tracking node, deferring would leak memory.
-        MTHREAD_REQUIRE(false);
-        return;
-    }
+void reclaim_ebr_state(ebr_state& state) noexcept {
+    ebr_slot* slot = thread_ebr_cache().find(state.domain_id);
+    state.try_advance_and_reclaim(slot);
+}
+
+void enqueue_ebr_node(ebr_state& state, ebr_retire_node* node) noexcept {
+    MTHREAD_REQUIRE(node != nullptr);
+    node->retire_epoch = state.global_epoch.value.load(std::memory_order_acquire);
 
     ebr_slot* slot = thread_ebr_cache().find(state.domain_id);
     if (slot != nullptr) {
@@ -309,14 +374,14 @@ void retire_ebr_node(ebr_state& state, void* ptr, void (*deleter)(void*) noexcep
 
 namespace mthread {
 
-ebr_domain::ebr_domain() : state_(std::make_shared<memory::ebr_state>()) {}
+ebr_domain::ebr_domain() : state_(new memory::ebr_state()) {}
 
 result<ebr_domain> ebr_domain::create() {
-    auto st = std::shared_ptr<memory::ebr_state>(new (std::nothrow) memory::ebr_state());
-    if (!st) {
+    auto* st = new (std::nothrow) memory::ebr_state();
+    if (st == nullptr) {
         return fail(errc::resource_exhausted);
     }
-    return ok(ebr_domain{std::move(st)});
+    return ok(ebr_domain{st});
 }
 
 ebr_guard ebr_domain::pin() noexcept {
@@ -336,13 +401,13 @@ ebr_guard ebr_domain::pin() noexcept {
         }
     }
     ++slot->pin_depth;
+    memory::retain_ebr_state(state_);
     return ebr_guard{state_, slot};
 }
 
 void ebr_domain::try_reclaim() noexcept {
     MTHREAD_REQUIRE(state_ != nullptr);
-    memory::ebr_slot* slot = memory::thread_ebr_cache().find(state_->domain_id);
-    state_->try_advance_and_reclaim(slot);
+    memory::reclaim_ebr_state(*state_);
 }
 
 std::uint64_t ebr_domain::current_epoch() const noexcept {

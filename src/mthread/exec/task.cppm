@@ -53,11 +53,11 @@ namespace mthread::exec {
 
 struct scope_state;
 
-MTHREAD_EXEC_API void record_scope_error(scope_state& scope, error err) noexcept;
-
 template <typename T> struct is_result : std::false_type {};
 
 template <typename T> struct is_result<result<T>> : std::true_type {};
+
+template <typename T> inline constexpr bool is_result_v = is_result<std::remove_cv_t<T>>::value;
 
 template <typename T> struct unwrap_result {
     using type = T;
@@ -79,6 +79,18 @@ concept repeating_invocable =
     (std::constructible_from<std::decay_t<Args>, Args> && ...) &&
     (std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...> ||
      std::invocable<std::decay_t<Fn>&, std::decay_t<Args>&...>);
+
+template <typename Fn, typename... Args> struct invoke_repeating_return {
+    static constexpr bool takes_stop =
+        std::invocable<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...>;
+    using raw_invoke = std::conditional_t<
+        takes_stop, std::invoke_result<std::decay_t<Fn>&, stop_token, std::decay_t<Args>&...>,
+        std::invoke_result<std::decay_t<Fn>&, std::decay_t<Args>&...>>;
+    using raw_type = typename raw_invoke::type;
+};
+
+template <typename Fn, typename... Args>
+using repeating_raw_return_t = typename invoke_repeating_return<Fn, Args...>::raw_type;
 
 template <typename Fn, typename... Args> struct invoke_task_return {
     static constexpr bool takes_stop =
@@ -164,7 +176,9 @@ template <typename T>
         if (!s->value.has_value()) {
             return fail(errc::misuse);
         }
-        return ok(std::move(*s->value));
+        T out = std::move(*s->value);
+        s->value.reset();
+        return ok(std::move(out));
     }
 }
 
@@ -224,7 +238,7 @@ void execute_task_body(const std::shared_ptr<task_shared<T>>& shared, Fn& fn,
                 auto local_fn = std::move(fn);
                 auto local_args = std::move(args);
                 using raw_ret = decltype(invoke_local(local_fn, local_args));
-                if constexpr (is_result<raw_ret>::value) {
+                if constexpr (is_result_v<raw_ret>) {
                     auto res = invoke_local(local_fn, local_args);
                     if (!res) {
                         failure = res.error();
@@ -245,7 +259,7 @@ void execute_task_body(const std::shared_ptr<task_shared<T>>& shared, Fn& fn,
                 auto local_fn = std::move(fn);
                 auto local_args = std::move(args);
                 using raw_ret = decltype(invoke_local(local_fn, local_args));
-                if constexpr (is_result<raw_ret>::value) {
+                if constexpr (is_result_v<raw_ret>) {
                     auto res = invoke_local(local_fn, local_args);
                     if (!res) {
                         failure = res.error();
@@ -259,13 +273,19 @@ void execute_task_body(const std::shared_ptr<task_shared<T>>& shared, Fn& fn,
             if (failure) {
                 shared->finish_error(*failure);
             } else {
+                bool transitioned = false;
                 {
                     std::scoped_lock lk(shared->mtx);
-                    shared->value.emplace(std::move(*out_value));
-                    shared->state = task_state::completed;
-                    shared->running_thread = {};
+                    if (!is_final(shared->state)) {
+                        shared->value.emplace(std::move(*out_value));
+                        shared->state = task_state::completed;
+                        shared->running_thread = {};
+                        transitioned = true;
+                    }
                 }
-                shared->finish_value_notify();
+                if (transitioned) {
+                    shared->finish_value_notify();
+                }
             }
         }
 #if !MTHREAD_NO_EXCEPTIONS

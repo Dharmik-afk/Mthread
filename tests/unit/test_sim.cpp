@@ -181,6 +181,21 @@ TEST("fault_policy validates rates and deterministically injects delay, drop, an
     }
     EXPECT(sched_fifo.run_until_idle().has_value());
     EXPECT((fifo_out == std::vector<int>{0, 1, 2, 3, 4, 5}));
+
+    // Trace sequence numbers are strictly contiguous starting at 1.
+    std::uint64_t expected_seq = 1;
+    for (const auto& ev : sched_fifo.trace()) {
+        EXPECT_EQ(ev.seq, expected_seq++);
+    }
+
+    // Calling stop() from inside a running task cancels remaining queued work.
+    auto sched_self =
+        mthread::sim_scheduler::create(123, {.faults = {.reorder_window = 1}}).value();
+    bool second_ran = false;
+    EXPECT(sched_self.post([&] { (void)sched_self.stop(); }).has_value());
+    EXPECT(sched_self.post([&] { second_ran = true; }).has_value());
+    EXPECT(sched_self.run_until_idle().has_value());
+    EXPECT_FALSE(second_ran);
 }
 
 SUITE_END()

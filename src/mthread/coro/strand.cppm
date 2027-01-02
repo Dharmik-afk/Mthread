@@ -114,14 +114,11 @@ struct strand_state : std::enable_shared_from_this<strand_state> {
                 running = true;
                 start_drain = true;
                 keepalive = shared_from_this();
+                inflight_keepalive = keepalive;
             }
         }
         if (!start_drain) {
             return;
-        }
-        {
-            std::scoped_lock lk(mtx);
-            inflight_keepalive = keepalive;
         }
         if (sched.valid()) {
             auto res = sched.post(prio, &drain_thunk, this);
@@ -323,7 +320,16 @@ public:
         auto bound_fn = std::decay_t<Fn>(std::forward<Fn>(fn));
         auto bound_args = std::make_tuple(std::forward<Args>(args)...);
         auto closure = [f = std::move(bound_fn), a = std::move(bound_args)]() mutable noexcept {
+#if !MTHREAD_NO_EXCEPTIONS
+            try {
+                std::apply([&](auto&... xs) { std::invoke(std::move(f), std::move(xs)...); }, a);
+                // NOLINTNEXTLINE(bugprone-empty-catch) -- fire-and-forget post() must stay noexcept
+            } catch (...) {
+                // Keep fire-and-forget post() noexcept without terminating the worker.
+            }
+#else
             std::apply([&](auto&... xs) { std::invoke(std::move(f), std::move(xs)...); }, a);
+#endif
         };
         auto* node =
             new (std::nothrow) coro_detail::strand_post_node<decltype(closure)>{std::move(closure)};
@@ -387,6 +393,11 @@ public:
     }
 
 private:
+    friend inline const std::shared_ptr<coro_detail::strand_state>&
+    strand_state_of(const strand& s) noexcept {
+        return s.state_;
+    }
+
     std::shared_ptr<coro_detail::strand_state> state_;
 };
 
