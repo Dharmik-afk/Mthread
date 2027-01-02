@@ -23,7 +23,7 @@ flowchart LR
     V040["Wave 2: v0.4.0\nSim Core, Fault Injection\n& sim_manager (M3)"]
     V050["Wave 3: v0.5.0–v0.5.3 (Current)\nCoroutines, Async Sync,\nCombinators & Manager M4"]
     V054["v0.5.4 (Planned Patch)\nBugfixes, Races, UAFs,\nPerf & Dead Exports"]
-    V060["v0.6.0 (Planned)\nClean-Code Refactor,\nMonolith Splits & API Rework"]
+    V060["v0.6.0 (Planned)\nClean-Code Rewrite,\nMonolith Splits & API Rework"]
     V070["Wave 4: v0.7.0\nTiming Wheel, IO Driver, Net,\nFiles, IPC, Process & Manager M5"]
     V080["Wave 5: v0.8.0\nData Parallelism, Task Graphs,\nsync::lock_all & Manager M6"]
     V090["Wave 6: v0.9.0\nDiagnostics, Fuzzing,\nManager M7 & opt. M8"]
@@ -63,7 +63,7 @@ Parallelizable tracks: `v0.4.0` (`mthread.sim`) progressed alongside `v0.3.0` (`
 | `v0.5.2` | Wave 3 | Patch: intrusive `async_scope_state` refcounts (TSan), `clang-tidy` optional-access guard, `main`/`dev` workflow with Repository Rulesets & fast `dev` CI presets | `v0.5.1` | Completed & CI Verified (16/16 jobs green on `d087675`) | `v0.5.2` (`873abd9`) |
 | `v0.5.3` | Wave 3 *(Current)* | Patch: `mthread.manager` `stop()`/admission cancellation race fix & M2 cancellation test stabilization | `v0.5.2` | Release Candidate (`main` 16/16 CI gate) | `v0.5.3` |
 | `v0.5.4` | Wave 3 | Patch: strictly non-breaking bugfixes (deadlocks, lost-error race, UAF-on-OOM, dangling `strand*`, `dropped` thunks, `sim_manager` silent `ok()`/stop-link/overflow, `sharded_counter` bouncing, TLS leaks, dead exports) | `v0.5.3` | Planned | — |
-| `v0.6.0` | Cleanup | Clean-Code Refactor, Monolith Splits (`exec.cpp`, `sync.cpp`, `sim/*`, `coro/*`), Deduplication, Manual-Equivalence for `sim_manager` & Targeted Public API Rework | `v0.5.4` | Planned | — |
+| `v0.6.0` | Cleanup | Clean-Code Architecture Rewrite (`schedule_handle`, unified `basic_manager.hpp`, `lock_order.hpp`, `submit_scope`, `cancellable_wait_queue`), Monolith Splits, `result<T>` `try_*`/`run*`, Manual-Equivalence & Gate #9 | `v0.5.4` | Planned | — |
 | `v0.7.0` | Wave 4 | Timing Wheel, I/O Driver, Networking, Files, IPC, Processes & Manager M5 (`mthread.io`, `mthread.sim.io`) | `v0.4.0`, `v0.6.0` | Planned | — |
 | `v0.8.0` | Wave 5 | Data Parallelism, Task Graphs, `sync::lock_all` & Manager M6 (`mthread.par`) | `v0.2.0` *(M6: `v0.3.0-beta.3`)* | Planned | — |
 | `v0.9.0` | Wave 6 | Diagnostics (`deadlock`, `metrics`), Fuzzing, Debugger Tooling, Manager M7 & opt. M8 | `v0.7.0`, `v0.8.0` | Planned | — |
@@ -79,3 +79,4 @@ Full gate definitions and blocking criteria live in [roadmap.md](roadmap.md#mand
 - **Manual Parity** (`v0.3.0+`, from M1: `test_manager_parity.cpp`, `scripts/check_manager_imports.py`, `compile_fail` `manager_private_*`)
 - **Deterministic Replay** (`v0.4.0+`: `tests/sim/` 64-bit `--seed` sweep)
 - **Manager Shutdown Determinism** (`v0.4.0+`, from M3: `tests/sim/` `close` / `stop` / `shutdown_in` race sweep)
+- **Readability & Complexity** (`v0.6.0+`: `.clang-tidy` cognitive complexity + `scripts/CheckHygiene.py` `.cppm` LOC/detail-leak budgets)
