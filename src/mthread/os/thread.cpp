@@ -136,7 +136,10 @@ void os_thread::join() noexcept {
     if (impl_ == nullptr) {
         return;
     }
-    MTHREAD_REQUIRE(!is_current_thread());
+    // mthread_os sits below mthread_core, so abort directly instead of calling MTHREAD_REQUIRE.
+    if (is_current_thread()) {
+        std::abort();
+    }
     auto* state = std::exchange(impl_, nullptr);
 #if defined(_WIN32)
     (void)WaitForSingleObject(state->handle, INFINITE);

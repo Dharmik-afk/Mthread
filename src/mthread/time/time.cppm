@@ -56,7 +56,7 @@ saturating_duration(std::chrono::duration<Rep, Period> d) noexcept {
         const umax raw = static_cast<umax>(d.count());
 #if defined(__SIZEOF_INT128__)
         // Avoid std::ratio_divide<Period, std::nano> overflow and keep every intermediate < 2^128.
-        using u128 = unsigned __int128;
+        __extension__ using u128 = unsigned __int128;
         const u128 raw128 = static_cast<u128>(raw);
         const u128 num128 = static_cast<u128>(r_num) * static_cast<u128>(ns_factor); // < 2^93
         const u128 den128 = static_cast<u128>(den);                                  // < 2^63
