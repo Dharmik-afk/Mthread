@@ -93,7 +93,7 @@ saturating_to_duration(std::chrono::duration<Rep, Period> d) noexcept {
         constexpr umax den = static_cast<umax>(ratio::den);
         const umax raw = static_cast<umax>(d.count());
 #if defined(__SIZEOF_INT128__)
-        using u128 = unsigned __int128;
+        __extension__ using u128 = unsigned __int128;
         const u128 whole = static_cast<u128>(raw) / static_cast<u128>(den);
         if (whole > static_cast<u128>(max_ns_u) / static_cast<u128>(num)) {
             return duration::max();
